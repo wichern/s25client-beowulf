@@ -75,7 +75,7 @@ bfs::path RttrConfig::GetPrefixPath()
           (rttrBinDir.is_absolute() ? rttrBinDir : prefixPath / rttrBinDir) / fullExeFilepath.filename();
         if(!bfs::is_regular_file(exePath))
             LOG.write("Warning: Executable not found with prefix path %1%. Expected: %2%\n"
-                      "This may lead to file-not-found errors. Please report this!",
+                      "This may lead to file-not-found errors. Please report this!\n",
                       LogTarget::Stderr)
               % prefixPath % exePath;
     }

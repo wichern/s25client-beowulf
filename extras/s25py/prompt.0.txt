@@ -1,0 +1,8 @@
+Ich entwickle eine eigene C++-Engine für ein Spiel ähnlich zu The Settlers II.
+
+Ich möchte Machine Learning / Reinforcement Learning einsetzen, um einen Agenten zu trainieren, der das Spiel spielt.
+
+Ich bin mir noch nicht sicher, ob ich einen Agent trainieren sollte, der alles kann, oder ob der Bot aus mehreren spezialisierten Agenten bestehen sollte (BuildOrder, BuildLocationSelection, RoadPlanner, AttackPlanner,...)
+
+
+Bitte hilf mir dabei, eine geeignete ML-/RL-Architektur für diesen Anwendungsfall zu entwerfen und die benötigten Features, Trainingsdaten, Rewards und Netzarchitekturen zu diskutieren.

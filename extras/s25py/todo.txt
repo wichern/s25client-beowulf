@@ -1,0 +1,56 @@
+# Plan
+
+The bot consists of multiple agents, each handling a part of the decision making.
+
+Initial agent list
+------------------
+
+1. Economy Agent        (fixed build order initially)
+2. Build Location Agent
+3. Road Network Agent   (rule-based with A* initially)
+
+Full agent list
+---------------
+
+4. Scout Agent
+5. Attack Agent
+6. Coin Agent
+7. Geologist Agent
+8. Metalworks Agent
+9. Storehouse Agent
+
+
+
+
+## Imitation Learning
+
+
+Phase 1: Dataset Generation
+---------------------------
+
+Replays laden, Spiele spielen und daraus folgende Daten extrahieren:
+* geforderter BuildingType
+* aktuelle Observation (Strategische Features und Kandidatenfeatures)
+* resultierende Entscheidung
+
+[ ] Write program to load replays and generate npy files
+    - https://github.com/llohse/libnpy
+
+Phase 2: Behavior Cloning
+-------------------------
+
+Trainiere ein Netz auf Basis der Daten
+
+
+Phase 3: Inference testing
+-------------------------
+
+
+
+
+
+TODO
+====================
+
+[ ] Replace replay-sim with https://github.com/Return-To-The-Roots/s25client/pull/1950 once it is merged
+
