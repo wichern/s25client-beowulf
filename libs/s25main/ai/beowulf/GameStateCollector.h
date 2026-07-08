@@ -21,10 +21,10 @@ public:
     GameStateCollector(Game& game, unsigned playerId, unsigned gf);
     virtual ~GameStateCollector() = default;
     
-    Observation GetBuildLocationObservation(BuildingType type) const;
+    Observation GetBuildLocationObservation(BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
 
 private:
-    void GetBuildLocationObservation(Observation& result, const MapPoint& pt, unsigned distance_to_hq) const;
+    void GetBuildLocationObservation(Observation& result, BuildingType type, const MapPoint& pt, unsigned distance_to_hq) const;
 
     Game& game_;
     unsigned playerId_;

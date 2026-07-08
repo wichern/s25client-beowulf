@@ -5,18 +5,23 @@
 #include "ReplaySimulator.h"
 
 #include "EventManager.h"
-#include "GameCommandViewer.h"
 #include "GamePlayer.h"
 #include "ILocalGameState.h"
 #include "PlayerInfo.h"
 #include "random/Random.h"
 #include "Savegame.h"
+#include "notifications/BuildingNote.h"
+#include "notifications/ExpeditionNote.h"
+#include "notifications/NodeNote.h"
+#include "notifications/PlayerNodeNote.h"
+#include "notifications/ResourceNote.h"
+#include "notifications/RoadNote.h"
+#include "notifications/ShipNote.h"
+#include "notifications/ToolNote.h"
 #include "variant.h"
 #include "s25util/tmpFile.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
-
-#include <boost/nowide/iostream.hpp>
 
 #include <stdexcept>
 #include <string>
@@ -55,16 +60,7 @@ ReplaySimulator::ReplaySimulator(const boost::filesystem::path& replay)
     LoadGameFromReplay();
     game_->world_.InitAfterLoad();
     game_->Start(mapInfo_.savegame != nullptr);
-
-    try
-    {
-        nextReplayGF_ = replay_.ReadGF();
-        if(!nextReplayGF_)
-            reachedReplayEnd_ = true;
-    } catch(const std::exception& e)
-    {
-        throw std::runtime_error("Replay is corrupt: " + replayPath_.string() + " (" + e.what() + ")");
-    }
+    RegisterNotificationHooks();
 }
 
 void ReplaySimulator::LoadGameFromReplay()
@@ -93,28 +89,34 @@ void ReplaySimulator::LoadGameFromReplay()
 
 void ReplaySimulator::Run()
 {
-    auto& em = *static_cast<EventManager*>(game_->em_.get());
-    while(!reachedReplayEnd_)
+    std::optional<unsigned> nextReplayGF;
+    try
     {
-        ExecuteReplayCommandsForCurrentGF();
-        game_->RunGF();
+        nextReplayGF = replay_.ReadGF();
+    } catch(const std::exception& e)
+    {
+        throw std::runtime_error("Replay is corrupt: " + replayPath_.string() + " (" + e.what() + ")");
     }
 
-    bnw::cout << "Replay simulation finished: GF=" << em.GetCurrentGF()
-              << ", commands_executed=" << commandsExecuted_ << '\n';
+    while(ExecuteReplayCommandsForCurrentGF(nextReplayGF))
+    {
+        game_->RunGF();
+    }
 }
 
-void ReplaySimulator::ExecuteReplayCommandsForCurrentGF()
+bool ReplaySimulator::ExecuteReplayCommandsForCurrentGF(std::optional<unsigned>& nextReplayGF)
 {
-    const auto& em = *static_cast<EventManager*>(game_->em_.get());
-    const unsigned curGF = em.GetCurrentGF();
+    if(!nextReplayGF)
+        return false;
+
+    const unsigned curGF = GetCurrentGF();
     AsyncChecksum checksum;
     try
     {
-        if(nextReplayGF_ && *nextReplayGF_ == curGF)
+        if(*nextReplayGF == curGF)
             checksum = AsyncChecksum::create(*game_);
 
-        while(nextReplayGF_ && *nextReplayGF_ == curGF)
+        while(nextReplayGF && *nextReplayGF == curGF)
         {
             const auto command = replay_.ReadCommand();
             visit(composeVisitor([](const Replay::ChatCommand&) {},
@@ -123,46 +125,94 @@ void ReplaySimulator::ExecuteReplayCommandsForCurrentGF()
                                  }),
                   command);
 
-            nextReplayGF_ = replay_.ReadGF();
-            if(!nextReplayGF_)
-                reachedReplayEnd_ = true;
+            nextReplayGF = replay_.ReadGF();
         }
     } catch(const std::exception& e)
     {
         throw std::runtime_error("Replay is corrupt: " + replayPath_.string() + " at GF " + std::to_string(curGF)
                                  + " (" + e.what() + ")");
     }
+
+    return true;
 }
 
-void ReplaySimulator::HandleReplayCommand(const Replay::GameCommand& cmd, const AsyncChecksum& expectedChecksum,
-                                          const unsigned curGF)
+void ReplaySimulator::HandleReplayCommand(
+    const Replay::GameCommand& cmd, 
+    const AsyncChecksum& expectedChecksum,
+    const unsigned curGF)
 {
-    GameWorld& world = game_->world_;
     for(const gc::GameCommandPtr& gc : cmd.cmds.gcs)
     {
         OnGameCommand(gc, curGF, cmd.player);
-        gc->Execute(world, cmd.player);
+        gc->Execute(game_->world_, cmd.player);
     }
-
-    ++commandsExecuted_;
 
     const AsyncChecksum& replayChecksum = cmd.cmds.checksum;
     if(replayChecksum.randChecksum != 0 && replayChecksum != expectedChecksum)
         throw std::runtime_error("Replay async checksum mismatch at GF " + std::to_string(curGF));
 }
 
-void ReplaySimulator::OnGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId)
+unsigned ReplaySimulator::GetCurrentGF() const
 {
-    gc::GameCommandViewer viewer(cmd);
+        return game_->em_->GetCurrentGF();
+}
 
-    switch (viewer.GetType())
-    {
-    case gc::GCType::SetBuildingsite:
-        bnw::cout << "GF=" << curGF << " player=" << static_cast<unsigned>(playerId)
-                  << " gc_type=" << static_cast<unsigned>(viewer.GetType())
-                  << " building=" << static_cast<unsigned>(viewer.GetBuildingType()) << '\n';
-        break;
-    default:
-        break;
-    }
+void ReplaySimulator::RegisterNotificationHooks()
+{
+    auto& notifications = game_->world_.GetNotifications();
+
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<BuildingNote>([this](const BuildingNote& note) { OnBuildingNote(note, GetCurrentGF()); }));
+    notificationSubscriptions_.push_back(notifications.subscribe<ExpeditionNote>([this](const ExpeditionNote& note) {
+            OnExpeditionNote(note, GetCurrentGF());
+    }));
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<NodeNote>([this](const NodeNote& note) { OnNodeNote(note, GetCurrentGF()); }));
+    notificationSubscriptions_.push_back(notifications.subscribe<PlayerNodeNote>([this](const PlayerNodeNote& note) {
+            OnPlayerNodeNote(note, GetCurrentGF());
+    }));
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<ResourceNote>([this](const ResourceNote& note) { OnResourceNote(note, GetCurrentGF()); }));
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<RoadNote>([this](const RoadNote& note) { OnRoadNote(note, GetCurrentGF()); }));
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<ShipNote>([this](const ShipNote& note) { OnShipNote(note, GetCurrentGF()); }));
+    notificationSubscriptions_.push_back(
+        notifications.subscribe<ToolNote>([this](const ToolNote& note) { OnToolNote(note, GetCurrentGF()); }));
+}
+
+void ReplaySimulator::OnGameCommand(const gc::GameCommandPtr&, unsigned, uint8_t)
+{
+}
+
+void ReplaySimulator::OnBuildingNote(const BuildingNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnExpeditionNote(const ExpeditionNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnNodeNote(const NodeNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnPlayerNodeNote(const PlayerNodeNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnResourceNote(const ResourceNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnRoadNote(const RoadNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnShipNote(const ShipNote&, unsigned)
+{
+}
+
+void ReplaySimulator::OnToolNote(const ToolNote&, unsigned)
+{
 }

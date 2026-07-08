@@ -52,7 +52,7 @@ public:
 
     // Remove all roads and flags that are not used anymore,
     // connect buildings that are disconnected
-    // void Cleanup();
+    // void FixRoadNetwork();
 
 private:
     const GameWorldBase& gwb_;

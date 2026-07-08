@@ -42,11 +42,14 @@ void DepthFirstSearch(
     pts.push_back(start);
     visited[world.GetIdx(start)] = true;
 
+    static int i = 0;
+
     while (!pts.empty()) {
         MapPoint cur(pts.back());
         pts.pop_back();
 
         action(cur);
+        i++;
 
         for (const auto dir : helpers::EnumRange<Direction>{}) {
             MapPoint next = world.GetNeighbour(cur, dir);

@@ -10,8 +10,15 @@
 
 namespace beowulf {
 
-BuildLocations::BuildLocations(const GameWorldBase& gwb, unsigned char playerId)
-: gwb_(gwb), playerId_(playerId)
+BuildLocations::BuildLocations(
+    const GameWorldBase& gwb,
+    unsigned char playerId,
+    bool confirm,
+    unsigned maxLocations)
+: gwb_(gwb)
+, playerId_(playerId)
+, confirm_(confirm)
+, maxLocations_(maxLocations)
 {
     map_.Resize(gwb_.GetSize());
 }
@@ -21,7 +28,7 @@ BuildLocations::~BuildLocations()
 
 }
 
-void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, bool confirm, unsigned maxLocations)
+void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance)
 {
     RTTR_Assert(start.isValid());
 
@@ -34,8 +41,10 @@ void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, boo
     // condition
     [&](const MapPoint& pt, Direction dir)
     {
-        // If we have already found the maximum number of locations, skip this point
-        if (locations_.size() >= maxLocations)
+        if (locations_.size() >= maxLocations_)
+            return false;
+
+        if (gwb_.CalcDistance(start, pt) > maxDistance)
             return false;
 
         // Check if there is a road already OR we could build one.
@@ -46,7 +55,7 @@ void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, boo
     {
         RTTR_Assert(pt.isValid());
         RTTR_Assert(!map_[pt].visited);
-        if (locations_.size() >= maxLocations)
+        if (locations_.size() >= maxLocations_)
             return;
 
         map_[pt].visited = true;
@@ -59,7 +68,7 @@ void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, boo
             return;
         
         // If we don't need to confirm, just add the location
-        if (!confirm) {
+        if (!confirm_) {
             locations_.push_back({ pt, BuildingQuality::House });
             return;
         }

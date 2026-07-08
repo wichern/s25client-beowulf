@@ -7,6 +7,7 @@
 #include "Game.h"
 #include "Replay.h"
 #include "gameTypes/MapInfo.h"
+#include "notifications/Subscription.h"
 
 #include <boost/filesystem/path.hpp>
 
@@ -17,6 +18,14 @@
 
 class EventManager;
 class GameWorld;
+struct BuildingNote;
+struct ExpeditionNote;
+struct NodeNote;
+struct PlayerNodeNote;
+struct ResourceNote;
+struct RoadNote;
+struct ShipNote;
+struct ToolNote;
 
 class ReplaySimulator
 {
@@ -28,18 +37,28 @@ public:
 
 protected:
     virtual void OnGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId);
+    virtual void OnBuildingNote(const BuildingNote& note, unsigned curGF);
+    virtual void OnExpeditionNote(const ExpeditionNote& note, unsigned curGF);
+    virtual void OnNodeNote(const NodeNote& note, unsigned curGF);
+    virtual void OnPlayerNodeNote(const PlayerNodeNote& note, unsigned curGF);
+    virtual void OnResourceNote(const ResourceNote& note, unsigned curGF);
+    virtual void OnRoadNote(const RoadNote& note, unsigned curGF);
+    virtual void OnShipNote(const ShipNote& note, unsigned curGF);
+    virtual void OnToolNote(const ToolNote& note, unsigned curGF);
+
     std::unique_ptr<Game> game_;
 
 private:
+    unsigned GetCurrentGF() const;
+    void RegisterNotificationHooks();
+
     void LoadGameFromReplay();
-    void ExecuteReplayCommandsForCurrentGF();
+    bool ExecuteReplayCommandsForCurrentGF(std::optional<unsigned>& nextReplayGF);
     void HandleReplayCommand(const Replay::GameCommand& cmd, const AsyncChecksum& expectedChecksum, unsigned curGF);
 
     boost::filesystem::path replayPath_;
     Replay replay_;
     MapInfo mapInfo_;
 
-    std::optional<unsigned> nextReplayGF_;
-    bool reachedReplayEnd_ = false;
-    unsigned commandsExecuted_ = 0;
+    std::vector<Subscription> notificationSubscriptions_;
 };

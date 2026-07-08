@@ -28,12 +28,15 @@ class World;
 class BuildLocations
 {
 public:
-    BuildLocations(const GameWorldBase& gwb, unsigned char playerId);
+    BuildLocations(
+        const GameWorldBase& gwb,
+        unsigned char playerId,
+        bool confirm = true, // if true, we will check if the road network can still be connected if we build a building at that location
+        unsigned maxLocations = 100);
     ~BuildLocations();
 
     /// Calculate all possible build locations starting from a flag of the road network we want to build for.
-    /// If confirm is true, we will check if the road network can still be connected if we build a building at that location.
-    void Calculate(const MapPoint& start, BuildingQuality minBq, bool confirm = true, unsigned maxLocations = 1000);
+    void Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 100);
 
     std::vector<MapPoint> Get(BuildingQuality minBq = BuildingQuality::Hut) const;
     std::vector<std::pair<MapPoint, BuildingQuality>> GetAll() const { return locations_; }
@@ -45,6 +48,8 @@ public:
 private:
     const GameWorldBase& gwb_;
     const unsigned char playerId_;
+    const bool confirm_;
+    const unsigned maxLocations_;
 
     struct Node
     {
