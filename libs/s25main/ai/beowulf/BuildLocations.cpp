@@ -57,6 +57,8 @@ void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, uns
         RTTR_Assert(!map_[pt].visited);
         if (locations_.size() >= maxLocations_)
             return;
+        if (gwb_.IsInsideComputerBarrier(pt))
+            return;
 
         map_[pt].visited = true;
         BuildingQuality bq = gwb_.GetBQ(pt, playerId_);

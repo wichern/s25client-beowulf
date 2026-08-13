@@ -32,14 +32,14 @@ public:
         const GameWorldBase& gwb,
         unsigned char playerId,
         bool confirm = true, // if true, we will check if the road network can still be connected if we build a building at that location
-        unsigned maxLocations = 100);
+        unsigned maxLocations = 256);
     ~BuildLocations();
 
     /// Calculate all possible build locations starting from a flag of the road network we want to build for.
-    void Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 100);
+    void Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 30);
 
     std::vector<MapPoint> Get(BuildingQuality minBq = BuildingQuality::Hut) const;
-    std::vector<std::pair<MapPoint, BuildingQuality>> GetAll() const { return locations_; }
+    const std::vector<std::pair<MapPoint, BuildingQuality>>& GetAll() const { return locations_; }
 
     /// Get total amount of building quality available.
     unsigned GetSum() const;

@@ -42,14 +42,10 @@ void DepthFirstSearch(
     pts.push_back(start);
     visited[world.GetIdx(start)] = true;
 
-    static int i = 0;
-
     while (!pts.empty()) {
         MapPoint cur(pts.back());
         pts.pop_back();
-
         action(cur);
-        i++;
 
         for (const auto dir : helpers::EnumRange<Direction>{}) {
             MapPoint next = world.GetNeighbour(cur, dir);
@@ -123,9 +119,16 @@ bool FindPath(
         { return std::get<1>(l) > std::get<1>(r); }
     };
     std::priority_queue<front_pos_t, std::vector<front_pos_t>, PosCompare> frontier;
-    std::map<MapPoint, Direction, MapPointComp> came_from; // @performance: use array?
-    std::map<MapPoint, cost_t, MapPointComp> cost_so_far;
-    cost_so_far[start] = 0;
+
+    // Flat, index-based state (world.GetIdx) instead of std::map for O(1) access.
+    const unsigned numNodes = world.GetSize().x * world.GetSize().y;
+    std::vector<bool> visited(numNodes, false);
+    std::vector<cost_t> cost_so_far(numNodes, 0);
+    std::vector<Direction> came_from(numNodes, Direction::West);
+
+    const unsigned startIdx = world.GetIdx(start);
+    visited[startIdx] = true;
+    cost_so_far[startIdx] = 0;
     MapPoint dest;
 
     frontier.push({ start, 0, 1 });
@@ -141,18 +144,21 @@ bool FindPath(
             break;
         }
 
+        const cost_t curCost = cost_so_far[world.GetIdx(cur)];
+
         for (const auto dir : helpers::EnumRange<Direction>{}) {
             if (!condition(cur, dir, len))
                 continue;
 
-            cost_t new_cost = cost_so_far[cur] + cost(cur, dir);
             MapPoint next = world.GetNeighbour(cur, dir);
-            if (cost_so_far.find(next) == cost_so_far.end() ||
-                    new_cost < cost_so_far[next])
+            const unsigned nextIdx = world.GetIdx(next);
+            const cost_t new_cost = curCost + cost(cur, dir);
+            if (!visited[nextIdx] || new_cost < cost_so_far[nextIdx])
             {
-                cost_so_far[next] = new_cost;
+                visited[nextIdx] = true;
+                cost_so_far[nextIdx] = new_cost;
                 frontier.push({ next, new_cost + heuristic(next), len + 1 });
-                came_from[next] = dir;
+                came_from[nextIdx] = dir;
             }
         }
     }
@@ -164,7 +170,7 @@ bool FindPath(
         std::vector<Direction> reverse;
         MapPoint cur = dest;
         while (cur != start) {
-            Direction dir = came_from[cur];
+            Direction dir = came_from[world.GetIdx(cur)];
             reverse.push_back(dir);
             cur = world.GetNeighbour(cur, OppositeDirection(dir));
         }

@@ -61,9 +61,10 @@ bool RoadBuilder::CanConnect(
 
 bool RoadBuilder::CanConnectToAFlag(const MapPoint& start) const
 {
-    return beowulf::FindPath(start, gwb_, nullptr,
+    bool ret = false;
+    BreadthFirstSearch(gwb_, start,
     // Condition
-    [&](const MapPoint& pt, Direction dir, unsigned /*len*/)
+    [&](const MapPoint& pt, Direction dir)
     {
         return IsRoadPossible(pt, dir);
     },
@@ -71,18 +72,10 @@ bool RoadBuilder::CanConnectToAFlag(const MapPoint& start) const
     [&](const MapPoint& pt)
     {
         auto* no = gwb_.GetNO(pt);
-        return no && no->GetType() == NodalObjectType::Flag;
-    },
-    // Heuristic
-    [&](const MapPoint& pt)
-    {
-        return gwb_.CalcDistance(pt, start);
-    },
-    // Cost
-    [&](const MapPoint& /*pt*/, Direction /*dir*/)
-    {
-        return 1;
+        ret = no && no->GetType() == NodalObjectType::Flag;
+        return ret;
     });
+    return ret;
 }
 
 bool RoadBuilder::IsRoadPossible(

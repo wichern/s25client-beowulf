@@ -8,26 +8,61 @@
 
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
+#include "gameTypes/Resource.h"
 
+#include <cstdint>
 #include <vector>
 
 class Game;
 
 namespace beowulf {
 
-class GameStateCollector
+// Collects the current game state for a given player and GF and provides it in a format that can be used by the AI
+class GameObserver
 {
+    static constexpr unsigned MaxBuildLocationDistance = 40;
+    static constexpr unsigned MaxEarlyGameDurationGf = 100000; // after this GF, we consider the game to be in the "late" phase
+    static constexpr unsigned MaxDistanceToHQ = 1000; // after this distance, we consider the building to be "far away" from the HQ
+    static constexpr unsigned MaxDistanceToNearestBuilding = 100; // after this distance, we consider the building to be "far away" from the nearest building of the same type
+    static constexpr unsigned MaxDistanceToNearestEnemyMilitary = 100; // after this distance, we consider the building to be "far away" from the nearest enemy military building
+    static constexpr unsigned MaxDistanceToNearestEnemyBorder = 30; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
+    static constexpr unsigned MaxDistanceToNearestEnemyCatapult = 100; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
+    static constexpr unsigned MaxDistanceToBorder = 30; // after this distance, we consider the building to be "far away" from the nearest border
+    static constexpr unsigned MaxDistanceToNearestWarehouse = 100; // after this distance, we consider the building to be "far away" from the nearest warehouse
+    static constexpr unsigned MaxDistanceToNearestMilitary = 10; // after this distance, we consider the building to be "far away" from the nearest military building
+    static constexpr unsigned MaxResources = 100; // after this amount, we consider the resource to be "abundant" in the surrounding area
+
 public:
-    GameStateCollector(Game& game, unsigned playerId, unsigned gf);
-    virtual ~GameStateCollector() = default;
+    GameObserver(Game& game, uint8_t playerId, unsigned gf);
+    virtual ~GameObserver() = default;
     
-    Observation GetBuildLocationObservation(BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
+    // Create an observation we can use to determine the best build location for a given building type.
+    // If buildLocationPoints is not null, it will be filled with the points of the candidate locations.
+    Observation BuildLocations(const MapPoint& pt, BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
+
+    // Create an observation we can use to determine the best attack location for a given enemy.
+    Observation AttackLocations(unsigned enemyPlayerId) const;
 
 private:
+    void FillGenericGlobalState(Observation& result) const;
+    void FillPlayerInventory(Observation& result) const;
+    void FillPlayerBuildings(Observation& result) const;
+    void FillPlayerMilitary(Observation& result) const;
+
+    void FillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const;
+
     void GetBuildLocationObservation(Observation& result, BuildingType type, const MapPoint& pt, unsigned distance_to_hq) const;
 
+    float Normalize(unsigned value, unsigned min, unsigned max) const;
+
+    unsigned DistanceToNearest(const MapPoint& pt, uint8_t playerId, const std::vector<BuildingType>& buildingTypes) const;
+    
+    unsigned AvailableResources(const MapPoint& pt, BuildingType type) const;
+    unsigned AvailableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
+    unsigned AvailableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
+
     Game& game_;
-    unsigned playerId_;
+    uint8_t playerId_;
     unsigned gf_;
 };
 

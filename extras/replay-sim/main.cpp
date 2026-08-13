@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "ReplaySimulator.h"
+#include "DatasetWriter.h"
 
 #include "AsciiMap.h"
 #include "GameCommands.h"
@@ -12,6 +13,7 @@
 #include "s25util/System.h"
 #include "GameCommandViewer.h"
 #include "ai/beowulf/GameStateCollector.h"
+#include "buildings/nobHQ.h"
 #include "PointOutput.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
@@ -39,8 +41,8 @@ namespace po = boost::program_options;
 class ReplaySimulatorBuildLocationObserver : public ReplaySimulator
 {
 public:
-    ReplaySimulatorBuildLocationObserver(const bfs::path& replayPath)
-        : ReplaySimulator(replayPath)
+    ReplaySimulatorBuildLocationObserver(const bfs::path& replayPath, DatasetWriter& datasetWriter)
+        : ReplaySimulator(replayPath), datasetWriter_(datasetWriter)
     {
     }
 
@@ -50,49 +52,31 @@ public:
 
         if (viewer.GetType() == gc::GCType::SetBuildingsite)
         {
+            const MapPoint warehousePos = GetNearestWarehouse(viewer.GetPoint(), playerId);
+
+            beowulf::GameObserver observer(*game_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
-            beowulf::GameStateCollector collector(*game_, playerId, curGF);
-            beowulf::Observation obs = collector.GetBuildLocationObservation(viewer.GetBuildingType(), &buildLocationPoints);
-            // bnw::cout << "GF=" << curGF << " player=" << static_cast<unsigned>(playerId)
-            //           << " gc_type=" << static_cast<unsigned>(viewer.GetType())
-            //           << " building=" << static_cast<unsigned>(viewer.GetBuildingType())
-            //           << " num_candidates=" << obs.numCandidates
-            //           << " candidate_feature_dim=" << obs.candidateFeatureDim
-            //           << " global_features=" << obs.global.size()
-            //           << " candidate_features=" << obs.candidates.size() << '\n';
-            
-            // check if the command position is in the candidate list
+            beowulf::Observation obs = observer.BuildLocations(viewer.GetBuildingType(), &buildLocationPoints);
+                
+            // It may happen, that the command position is not in the candidate list, 
+            // e.g. if the player has set an invalid position 
+            // (too far away from a warehouse, not connectable).
             const auto cmdPt = viewer.GetPoint();
-            bool found = false;
-            for (const auto& pt : buildLocationPoints)
+            for (unsigned i = 0; i < buildLocationPoints.size(); ++i)
             {
-                if (pt == cmdPt)
+                if (buildLocationPoints[i] == cmdPt)
                 {
-                    found = true;
+                    // dump the observation to numpy format
+                    BuildLocationSample sample;
+                    sample.warehousePos = warehousePos;
+                    sample.type = viewer.GetBuildingType();
+                    sample.obs = std::move(obs);
+                    sample.candidateIndex = i;
+                    datasetWriter_.AddBuildLocationSample(sample);
                     break;
                 }
             }
-
-            if (!found)
-            {
-                // @todo: we just ignore those aijh decisions for training data collection
-                bnw::cout << "WARNING: Command position " << cmdPt << " not found in candidate build locations!\n";
-                // AsciiMap asciiMap(game_->world_, cmdPt, 5);
-                // asciiMap.drawPlayer(playerId);
-                // asciiMap.write();
-            }
-        } 
-        // else if (viewer.GetType() == gc::GCType::DestroyBuilding)
-        // {
-        //     bnw::cout << "GF=" << curGF << " DESTROY BUILDING player=" << static_cast<unsigned>(playerId)
-        //               << " gc_type=" << static_cast<unsigned>(viewer.GetType())
-        //               << " position=" << viewer.GetPoint() << '\n';
-        // } else if (viewer.GetType() == gc::GCType::DestroyFlag)
-        // {
-        //     bnw::cout << "GF=" << curGF << " DESTROY FLAG player=" << static_cast<unsigned>(playerId)
-        //               << " gc_type=" << static_cast<unsigned>(viewer.GetType())
-        //               << " position=" << viewer.GetPoint() << '\n';
-        // }
+        }
     }
 
     void OnBuildingNote(const BuildingNote& note, unsigned curGF) override
@@ -123,11 +107,6 @@ public:
     {
         RTTR_UNUSED(note);
         RTTR_UNUSED(curGF);
-#if 0
-        bnw::cout << "GF=" << curGF << " ROAD NOTE player=" << static_cast<unsigned>(note.player)
-                  << " type=" << static_cast<unsigned>(note.type)
-                  << " position=" << note.pos << '\n';
-#endif
     }
 
     void OnShipNote(const ShipNote& note, unsigned curGF) override
@@ -142,6 +121,11 @@ public:
         RTTR_UNUSED(curGF);
     }
 
+    const GlobalGameSettings& GetGameSettings() const
+    {
+        return game_->ggs_;
+    }
+
 private:
     struct BuildTraceState
     {
@@ -151,6 +135,30 @@ private:
         bool waitingForRoadFail = false;
         bool roadFailureAfterSet = false;
     };
+
+    MapPoint GetNearestWarehouse(const MapPoint& pt, uint8_t playerId) const
+    {
+        MapPoint nearestWarehouse = MapPoint::Invalid();
+        unsigned minDistance = std::numeric_limits<unsigned>::max();
+
+        const auto& world = game_->world_;
+        const GamePlayer& player = world.GetPlayer(playerId);
+
+        const auto& buildings = player.GetBuildingRegister();
+        for (const auto* bld : buildings.GetStorehouses())
+        {
+            unsigned distance = world.CalcDistance(pt, bld->GetPos());
+            if (distance < minDistance)
+            {
+                minDistance = distance;
+                nearestWarehouse = bld->GetPos();
+            }
+        }
+
+        return nearestWarehouse;
+    }
+
+    DatasetWriter& datasetWriter_;
 };
 
 int main(int argc, char** argv)
@@ -208,8 +216,21 @@ int main(int argc, char** argv)
     {
         RTTRCONFIG.Init();
 
-        ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.ExpandPath(replayPath));
-        simulator.Run();
+        DatasetWriter datasetWriter;
+        ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.ExpandPath(replayPath), datasetWriter);
+
+        datasetWriter.Begin();
+        simulator.Run(datasetWriter);
+
+        // create output_directory if it does not exist
+        bfs::path output_directory = RTTRCONFIG.ExpandPath("build_location_dataset");
+        if (!bfs::exists(output_directory))
+            bfs::create_directories(output_directory);
+        
+        // create basename from replay filename
+        std::string basename = bfs::path(replayPath).stem().string();
+
+        datasetWriter.Finish(output_directory, basename, simulator.GetGameSettings());
     } catch(const std::exception& e)
     {
         bnw::cerr << e.what() << '\n';
