@@ -24,6 +24,7 @@
 #include "notifications/ShipNote.h"
 #include "notifications/ToolNote.h"
 
+#include <boost/filesystem/operations.hpp>
 #include <boost/nowide/args.hpp>
 #include <boost/nowide/filesystem.hpp>
 #include <boost/nowide/iostream.hpp>
@@ -53,26 +54,22 @@ public:
         if (viewer.GetType() == gc::GCType::SetBuildingsite)
         {
             const MapPoint warehousePos = GetNearestWarehouse(viewer.GetPoint(), playerId);
+            if (!warehousePos.isValid())
+                return;
 
             beowulf::GameObserver observer(*game_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
-            beowulf::Observation obs = observer.BuildLocations(viewer.GetBuildingType(), &buildLocationPoints);
-                
-            // It may happen, that the command position is not in the candidate list, 
-            // e.g. if the player has set an invalid position 
+            beowulf::Observation obs = observer.BuildLocations(warehousePos, viewer.GetBuildingType(), &buildLocationPoints);
+
+            // It may happen, that the command position is not in the candidate list,
+            // e.g. if the player has set an invalid position
             // (too far away from a warehouse, not connectable).
-            const auto cmdPt = viewer.GetPoint();
+            const MapPoint cmdPt = viewer.GetPoint();
             for (unsigned i = 0; i < buildLocationPoints.size(); ++i)
             {
                 if (buildLocationPoints[i] == cmdPt)
                 {
-                    // dump the observation to numpy format
-                    BuildLocationSample sample;
-                    sample.warehousePos = warehousePos;
-                    sample.type = viewer.GetBuildingType();
-                    sample.obs = std::move(obs);
-                    sample.candidateIndex = i;
-                    datasetWriter_.AddBuildLocationSample(sample);
+                    datasetWriter_.AddBuildLocationSample(viewer.GetBuildingType(), obs, i);
                     break;
                 }
             }
@@ -220,7 +217,7 @@ int main(int argc, char** argv)
         ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.ExpandPath(replayPath), datasetWriter);
 
         datasetWriter.Begin();
-        simulator.Run(datasetWriter);
+        simulator.Run();
 
         // create output_directory if it does not exist
         bfs::path output_directory = RTTRCONFIG.ExpandPath("build_location_dataset");

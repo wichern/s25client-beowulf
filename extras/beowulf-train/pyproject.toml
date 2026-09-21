@@ -1,0 +1,10 @@
+[project]
+name = "beowulf-train"
+version = "0.1.0"
+description = "Imitation-learning training for the Beowulf build-location model (replay-sim datasets)."
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.23", "torch>=2.0"]
+
+# Usage (from this directory):
+#   uv sync
+#   uv run python train.py --data-dir ../../build_Debug/build_location_dataset --out out/model

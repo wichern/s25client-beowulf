@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "global_dim": 84,
+  "candidate_dim": 14,
+  "num_layers": 3,
+  "layers": [
+    {
+      "in": 98,
+      "out": 128
+    },
+    {
+      "in": 128,
+      "out": 128
+    },
+    {
+      "in": 128,
+      "out": 1
+    }
+  ],
+  "activation": "relu",
+  "use_embed": false,
+  "embed_dim": 0,
+  "input_order": "global++candidate",
+  "num_building_types": 40,
+  "val_top1": 0.165137617549765,
+  "val_top3": 0.275229357934873,
+  "epoch": 1
+}
