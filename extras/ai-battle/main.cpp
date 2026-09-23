@@ -96,6 +96,7 @@ int main(int argc, char** argv)
         ("random_init", po::value(&random_init),"Seed value for the random number generator (optional)")
         ("random_ai_init", po::value(&random_ai_init),"Seed value for the AI random number generator (optional)")
         ("maxGF", po::value<unsigned>()->default_value(std::numeric_limits<unsigned>::max()),"Maximum number of game frames to run (optional)")
+        ("ascii-map", po::bool_switch()->default_value(false), "Print the final game state as an ASCII map (optional)")
         ("version", "Show version information and exit")
         ;
     // clang-format on
@@ -218,6 +219,8 @@ int main(int argc, char** argv)
             game.RecordReplay(RTTRCONFIG.ExpandPath(*replay_path), random_init);
 
         game.Run(options["maxGF"].as<unsigned>());
+        if(options["ascii-map"].as<bool>())
+            game.PrintAsciiMap();
         game.Close();
         if(savegame_path)
             game.SaveGame(RTTRCONFIG.ExpandPath(*savegame_path));

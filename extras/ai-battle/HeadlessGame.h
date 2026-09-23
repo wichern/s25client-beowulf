@@ -32,6 +32,9 @@ public:
     void RecordReplay(const boost::filesystem::path& path, unsigned random_init);
     void SaveGame(const boost::filesystem::path& path) const;
 
+    /// Print the current game state as an ASCII map to stdout.
+    void PrintAsciiMap() const;
+
 private:
     void PrintState();
 
@@ -56,4 +59,5 @@ private:
 
     unsigned lastReportGf_ = 0;
     std::chrono::steady_clock::time_point gameStartTime_;
+    std::chrono::steady_clock::time_point lastReportTime_;
 };

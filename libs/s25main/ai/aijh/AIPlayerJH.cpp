@@ -72,6 +72,11 @@ void HandleBuildingNote(AIEventManager& eventMgr, const BuildingNote& note)
         case BuildingNote::LuaOrder:
             ev = std::make_unique<AIEvent::Building>(EventType::LuaConstructionOrder, note.pos, note.bld);
             break;
+        // AIJH doesn't need these (it tracks building-site placement synchronously via
+        // AIConstruction::ConstructionOrdered instead of waiting for a notification), so just ignore them.
+        case BuildingNote::BuildingSiteAdded:
+        case BuildingNote::SetBuildingSiteFailed:
+        case BuildingNote::DestructionFailed: return;
         default: RTTR_Assert(false); return;
     }
     eventMgr.AddAIEvent(std::move(ev));

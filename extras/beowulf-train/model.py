@@ -37,3 +37,24 @@ class CandidateScorer(nn.Module):
             x = torch.cat([x, e], dim=-1)
         scores = self.mlp(x).squeeze(-1)  # [B,C]
         return scores.masked_fill(~mask, float("-inf"))
+
+
+class BuildOrderClassifier(nn.Module):
+    """Plain multi-class classifier for the "what to build next" decision.
+
+    Unlike CandidateScorer this is a simple state -> building_type classifier: there are no
+    candidates to rank, just a fixed-size output over all building types.
+    """
+
+    def __init__(self, global_dim: int, num_building_types: int, hidden: Sequence[int] = (128, 128)):
+        super().__init__()
+        layers, d = [], global_dim
+        for h in hidden:
+            layers += [nn.Linear(d, h), nn.ReLU()]
+            d = h
+        layers += [nn.Linear(d, num_building_types)]
+        self.mlp = nn.Sequential(*layers)
+
+    def forward(self, global_feats):
+        # global_feats [B,G] -> logits [B, num_building_types]
+        return self.mlp(global_feats)

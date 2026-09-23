@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "HeadlessGame.h"
+#include "AsciiMap.h"
 #include "EventManager.h"
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
@@ -25,6 +26,11 @@
 std::vector<PlayerInfo> GeneratePlayerInfo(const std::vector<AI::Info>& ais);
 std::string ToString(const std::chrono::milliseconds& time);
 std::string HumanReadableNumber(unsigned num);
+
+/// How often the live progress display is refreshed. Kept short so that even fast games (which
+/// can process thousands of GF per second) still show a few intermediate frames instead of
+/// jumping straight from 0% to ~100% between the first and only redraw.
+constexpr auto kProgressReportInterval = std::chrono::milliseconds(100);
 
 namespace bfs = boost::filesystem;
 namespace bnw = boost::nowide;
@@ -78,7 +84,8 @@ void HeadlessGame::Run(unsigned maxGF)
 {
     AsyncChecksum checksum;
     gameStartTime_ = std::chrono::steady_clock::now();
-    auto nextReport = gameStartTime_ + std::chrono::seconds(1);
+    lastReportTime_ = gameStartTime_;
+    auto nextReport = gameStartTime_ + kProgressReportInterval;
 
     game_.Start(false);
 
@@ -119,7 +126,7 @@ void HeadlessGame::Run(unsigned maxGF)
 
         if(std::chrono::steady_clock::now() > nextReport)
         {
-            nextReport += std::chrono::seconds(1);
+            nextReport += kProgressReportInterval;
             PrintState();
         }
     }
@@ -162,6 +169,14 @@ void HeadlessGame::RecordReplay(const bfs::path& path, unsigned random_init)
     replay_.ggs = game_.ggs_;
     if(!replay_.StartRecording(path, mapInfo, random_init))
         throw std::runtime_error("Replayfile could not be opened!");
+}
+
+void HeadlessGame::PrintAsciiMap() const
+{
+    AsciiMap map(world_);
+    for(unsigned playerId = 0; playerId < world_.GetNumPlayers(); ++playerId)
+        map.drawPlayer(playerId);
+    map.write(bnw::cout);
 }
 
 void HeadlessGame::SaveGame(const bfs::path& path) const
@@ -208,13 +223,18 @@ void HeadlessGame::PrintState()
     else
         printConsole("\x1b[%dA", 8 + world_.GetNumPlayers()); // Move cursor back up
 
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsedSecs = std::chrono::duration<double>(now - lastReportTime_).count();
+    const unsigned gfPerSec =
+      elapsedSecs > 0.0 ? static_cast<unsigned>((em_.GetCurrentGF() - lastReportGf_) / elapsedSecs) : 0;
+
     printConsole("┌───────────────┬───────────────────────┬───────────────────────┬────────────────┐\n");
     printConsole(
       "│ GF %10s │ Game Clock  %s │ Wall Clock  %s │ %7s GF/sec │\n", HumanReadableNumber(em_.GetCurrentGF()).c_str(),
       ToString(SPEED_GF_LENGTHS[GameSpeed::Normal] * em_.GetCurrentGF()).c_str(), // elapsed time
-      ToString(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - gameStartTime_))
-        .c_str(),                                                       // wall clock
-      HumanReadableNumber(em_.GetCurrentGF() - lastReportGf_).c_str()); // GF per second
+      ToString(std::chrono::duration_cast<std::chrono::milliseconds>(now - gameStartTime_))
+        .c_str(),                                    // wall clock
+      HumanReadableNumber(gfPerSec).c_str());         // GF per second
     printConsole("└───────────────┴───────────────────────┴───────────────────────┴────────────────┘\n");
     printConsole("\n");
     printConsole("┌────────────────────────┬─────────────────┬─────────────┬───────────┬───────────┐\n");
@@ -232,6 +252,7 @@ void HeadlessGame::PrintState()
     printConsole("└────────────────────────┴─────────────────┴─────────────┴───────────┴───────────┘\n");
 
     lastReportGf_ = em_.GetCurrentGF();
+    lastReportTime_ = now;
 }
 
 std::vector<PlayerInfo> GeneratePlayerInfo(const std::vector<AI::Info>& ais)
@@ -245,6 +266,7 @@ std::vector<PlayerInfo> GeneratePlayerInfo(const std::vector<AI::Info>& ais)
         switch(ai.type)
         {
             case AI::Type::Default: pi.name = "AIJH " + std::to_string(ret.size()); break;
+            case AI::Type::Beowulf: pi.name = "Beowulf " + std::to_string(ret.size()); break;
             case AI::Type::Dummy:
             default: pi.name = "Dummy " + std::to_string(ret.size()); break;
         }

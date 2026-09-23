@@ -11,6 +11,7 @@
 
 #include <boost/filesystem/path.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -56,9 +57,16 @@ private:
     bool ExecuteReplayCommandsForCurrentGF(std::optional<unsigned>& nextReplayGF);
     void HandleReplayCommand(const Replay::GameCommand& cmd, const AsyncChecksum& expectedChecksum, unsigned curGF);
 
+    /// Print a live-updating progress display (game frame, percent done, wall clock, GF/sec) similar to ai-battle.
+    void PrintProgress();
+
     boost::filesystem::path replayPath_;
     Replay replay_;
     MapInfo mapInfo_;
 
     std::vector<Subscription> notificationSubscriptions_;
+
+    std::chrono::steady_clock::time_point startTime_;
+    std::chrono::steady_clock::time_point lastReportTime_;
+    unsigned lastReportGf_ = 0;
 };

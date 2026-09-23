@@ -4,6 +4,14 @@
 
 #include "ai/beowulf/Beowulf.h"
 
+#include "ai/beowulf/BuildLocations.h"
+#include "ai/beowulf/GameObserver.h"
+#include "ai/beowulf/RoadBuilder.h"
+#include "buildings/nobHQ.h"
+#include "gameData/BuildingConsts.h"
+#include "gameData/BuildingProperties.h"
+#include "world/GameWorld.h"
+#include "RttrConfig.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
@@ -14,6 +22,11 @@
 #include "notifications/ToolNote.h"
 
 namespace beowulf {
+
+namespace {
+// How often (in game frames) we (re-)evaluate whether a new building should be queued.
+constexpr unsigned DecisionIntervalGf = 50;
+} // namespace
 
 Beowulf::Beowulf(const unsigned char playerId,
                  const GameWorldBase& gwb,
@@ -37,6 +50,14 @@ Beowulf::Beowulf(const unsigned char playerId,
         [this, playerId](const ShipNote& note) { if(note.player == playerId) OnNotification(note); }));
     notificationSubscriptions_.push_back(notifications.subscribe<ToolNote>(
         [this, playerId](const ToolNote& note) { if(note.player == playerId) OnNotification(note); }));
+
+    // Automatically pick up a trained model without requiring callers to pass a path explicitly. If no
+    // model has been placed there (yet), we silently keep using the rule-based BuildLocations fallback.
+    LoadBuildLocationModel(GetDefaultBuildLocationModelPath());
+
+    // Same auto-load pattern for the build-order model; silently falls back to the fixed
+    // EconomyBuildOrder if no (compatible) model file is present.
+    LoadBuildOrderModel(GetDefaultBuildOrderModelPath());
 }
 
 Beowulf::~Beowulf()
@@ -45,14 +66,150 @@ Beowulf::~Beowulf()
 
 void Beowulf::RunGF(const unsigned gf, bool gfisnwf)
 {
-    (void)gf;
     (void)gfisnwf;
+    if(gf % DecisionIntervalGf == 0)
+        TryBuildNext(gf);
 }
+
+bool Beowulf::LoadBuildLocationModel(const boost::filesystem::path& file)
+{
+    return buildLocationModel_.Load(file);
+}
+
+boost::filesystem::path Beowulf::GetDefaultBuildLocationModelPath()
+{
+    return RttrConfig::GetSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "model.bin";
+}
+
+bool Beowulf::LoadBuildOrderModel(const boost::filesystem::path& file)
+{
+    return buildOrderModel_.Load(file);
+}
+
+boost::filesystem::path Beowulf::GetDefaultBuildOrderModelPath()
+{
+    return RttrConfig::GetSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "buildorder_model.bin";
+}
+
+void Beowulf::TryBuildNext(unsigned gf)
+{
+    const nobHQ* hq = getAIInterface().GetHeadquarter();
+    if(!hq)
+        return;
+
+    if(!buildOrderModel_.IsLoaded())
+    {
+        WarnNoBuildOrderModel();
+        return;
+    }
+
+    // AIPlayer only exposes the abstract GameWorldBase, but every real caller (AIFactory::Create
+    // is only ever invoked with Game::world_, and all test fixtures use GameWorld too) actually
+    // constructs it with a concrete GameWorld, which GameObserver needs internally.
+    const GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
+    const Observation obs = observer.BuildOrder();
+    const std::vector<BuildingType> ranked = buildOrderModel_.RankBuildingTypes(obs);
+    if(ranked.empty())
+    {
+        // Model loaded but couldn't produce a usable ranking (e.g. dimension mismatch).
+        WarnNoBuildOrderModel();
+        return;
+    }
+
+    for(const BuildingType type : ranked)
+    {
+        if(!BuildingProperties::IsValid(type))
+            continue;
+        if(TryBuildType(type, *hq, gf))
+            return;
+    }
+}
+
+void Beowulf::WarnNoBuildOrderModel()
+{
+    if(buildOrderModelWarningSent_)
+        return;
+    buildOrderModelWarningSent_ = true;
+    getAIInterface().Chat("Beowulf: no usable build-order model available, will not build anything.");
+}
+
+bool Beowulf::TryBuildType(BuildingType type, const nobHQ& hq, unsigned gf)
+{
+    if(!getAIInterface().CanBuildBuildingtype(type))
+        return false;
+
+    const MapPoint startFlag = hq.GetFlagPos();
+    const MapPoint chosen = SelectBuildLocation(type, startFlag, gf);
+    if(!chosen.isValid())
+        return false;
+
+    getAIInterface().SetBuildingSite(chosen, type);
+
+    // The road is only built once BuildingNote::BuildingSiteAdded confirms that the site was
+    // actually placed (SetBuildingSite is only queued here and may fail silently, e.g. because the
+    // BQ changed in the meantime) -- see OnNotification(const BuildingNote&) / ConnectBuildingSite().
+    return true; // one building decision per interval is enough for now
+}
+
+void Beowulf::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
+{
+    const MapPoint flagPt = gwb.GetNeighbour(pos, Direction::SouthEast);
+    getAIInterface().SetFlag(flagPt);
+
+    RoadBuilder roadBuilder(gwb, pos, BUILDING_SIZE[type]);
+    std::vector<Direction> route;
+    if(roadBuilder.FindConnectionToNearestFlag(flagPt, &route))
+    {
+        getAIInterface().BuildRoad(flagPt, false, route);
+        return;
+    }
+
+    // No connection possible (e.g. the surrounding area changed while the command was queued) --
+    // tear the now-useless building site down again instead of leaving it stranded and unreachable.
+    getAIInterface().DestroyBuilding(pos);
+}
+
+MapPoint Beowulf::SelectBuildLocation(BuildingType type, const MapPoint& startFlag, unsigned gf) const
+{
+    if(buildLocationModel_.IsLoaded())
+    {
+        // AIPlayer only exposes the abstract GameWorldBase, but every real caller (AIFactory::Create
+        // is only ever invoked with Game::world_, and all test fixtures use GameWorld too) actually
+        // constructs it with a concrete GameWorld, which GameObserver needs internally.
+        const GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
+        std::vector<MapPoint> candidatePoints;
+        const Observation obs = observer.BuildLocations(startFlag, type, &candidatePoints);
+        const MapPoint modelChoice = buildLocationModel_.SelectBuildLocation(obs, type, candidatePoints);
+        if(modelChoice.isValid())
+            return modelChoice;
+        // Model loaded but couldn't score this observation (e.g. dimension mismatch or no
+        // candidates) -> fall through to the rule-based fallback below.
+    }
+
+    BuildLocations locations(gwb, playerId);
+    locations.Calculate(startFlag, BUILDING_SIZE[type]);
+    const std::vector<MapPoint> candidates = locations.Get(BUILDING_SIZE[type]);
+    return candidates.empty() ? MapPoint::Invalid() : candidates.front();
+}
+
 
 void Beowulf::OnNotification(const BuildingNote& note)
 {
     switch (note.type)
     {
+    case BuildingNote::BuildingSiteAdded:
+    {
+        ConnectBuildingSite(note.pos, note.bld);
+    } break;
+    case BuildingNote::SetBuildingSiteFailed:
+    {
+        // Nothing to do here -- the next decision tick will just rank and try building again.
+    } break;
+    case BuildingNote::DestructionFailed:
+    {
+        // We tried to tear down a building site that couldn't be connected to the road system, but
+        // even that failed (e.g. race with another player). Nothing more we can do about it.
+    } break;
     case BuildingNote::Constructed:
     {
 

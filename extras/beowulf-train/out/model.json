@@ -22,7 +22,7 @@
   "embed_dim": 0,
   "input_order": "global++candidate",
   "num_building_types": 40,
-  "val_top1": 0.165137617549765,
-  "val_top3": 0.275229357934873,
-  "epoch": 1
+  "val_top1": 0.2414167263842444,
+  "val_top3": 0.4287235131575149,
+  "epoch": 21
 }

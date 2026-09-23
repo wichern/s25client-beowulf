@@ -19,13 +19,23 @@
 #include "notifications/ShipNote.h"
 #include "notifications/ToolNote.h"
 #include "variant.h"
+#include <boost/nowide/iostream.hpp>
 #include "s25util/tmpFile.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
+#include "gameData/GameConsts.h"
 
+#include <cstdarg>
+#include <cstdio>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef WIN32
+#    include "Windows.h"
+#endif
 
 namespace bnw = boost::nowide;
 
@@ -38,6 +48,66 @@ public:
     std::string FormatGFTime(unsigned) const override { return {}; }
     void SystemChat(const std::string&) override {}
 };
+
+#ifdef WIN32
+HANDLE setupStdOut()
+{
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    SetConsoleMode(h, ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    SetConsoleOutputCP(65001);
+    return h;
+}
+#endif
+
+#if defined(__MINGW32__) && !defined(__clang__)
+void printConsole(const char* fmt, ...) __attribute__((format(gnu_printf, 1, 2)));
+#elif defined __GNUC__
+void printConsole(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+#else
+void printConsole(const char* fmt, ...);
+#endif
+
+void printConsole(const char* fmt, ...)
+{
+    char buffer[512];
+    va_list args;
+    va_start(args, fmt);
+    const int len = vsnprintf(buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+    if(len > 0 && static_cast<size_t>(len) < sizeof(buffer))
+    {
+#ifdef WIN32
+        static auto h = setupStdOut();
+        WriteConsoleA(h, buffer, len, 0, 0);
+#else
+        bnw::cout << buffer;
+#endif
+    }
+}
+
+std::string ToString(const std::chrono::milliseconds& time)
+{
+    char buffer[90];
+    const auto hours = std::chrono::duration_cast<std::chrono::hours>(time);
+    const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(time % std::chrono::hours(1));
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(time % std::chrono::minutes(1));
+    snprintf(buffer, std::size(buffer), "%03ld:%02ld:%02ld", static_cast<long int>(hours.count()),
+             static_cast<long int>(minutes.count()), static_cast<long int>(seconds.count()));
+    return std::string(buffer);
+}
+
+std::string HumanReadableNumber(unsigned num)
+{
+    std::stringstream ss;
+    ss.imbue(std::locale(""));
+    ss << std::fixed << num;
+    return ss.str();
+}
+
+/// How often the live progress display is refreshed. Kept short so that even fast replays (which
+/// can process thousands of GF per second) still show a few intermediate frames instead of
+/// jumping straight from 0% to ~100% between the first and only redraw.
+constexpr auto kProgressReportInterval = std::chrono::milliseconds(100);
 } // namespace
 
 ReplaySimulator::ReplaySimulator(const boost::filesystem::path& replay)
@@ -98,10 +168,23 @@ void ReplaySimulator::Run()
         throw std::runtime_error("Replay is corrupt: " + replayPath_.string() + " (" + e.what() + ")");
     }
 
+    startTime_ = std::chrono::steady_clock::now();
+    lastReportTime_ = startTime_;
+    auto nextReport = startTime_ + kProgressReportInterval;
+    PrintProgress();
+
     while(ExecuteReplayCommandsForCurrentGF(nextReplayGF))
     {
         game_->RunGF();
+
+        if(std::chrono::steady_clock::now() > nextReport)
+        {
+            nextReport += kProgressReportInterval;
+            PrintProgress();
+        }
     }
+    PrintProgress();
+    bnw::cout << '\n';
 }
 
 bool ReplaySimulator::ExecuteReplayCommandsForCurrentGF(std::optional<unsigned>& nextReplayGF)
@@ -215,4 +298,34 @@ void ReplaySimulator::OnShipNote(const ShipNote&, unsigned)
 
 void ReplaySimulator::OnToolNote(const ToolNote&, unsigned)
 {
+}
+
+void ReplaySimulator::PrintProgress()
+{
+    static bool firstRun = true;
+    if(firstRun)
+        firstRun = false;
+    else
+        printConsole("\x1b[%dA", 3); // Move cursor back up
+
+    const unsigned curGF = GetCurrentGF();
+    const unsigned totalGF = replay_.GetLastGF();
+    const double percent = totalGF > 0 ? 100.0 * curGF / totalGF : 0.0;
+
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsedSecs = std::chrono::duration<double>(now - lastReportTime_).count();
+    const unsigned gfPerSec = elapsedSecs > 0.0 ? static_cast<unsigned>((curGF - lastReportGf_) / elapsedSecs) : 0;
+
+    printConsole("┌───────────────┬────────────┬───────────────────────┬───────────────────────┬────────────────┐\n");
+    printConsole(
+      "│ GF %10s │ %9.1f%% │ Game Clock  %s │ Wall Clock  %s │ %7s GF/sec │\n",
+      HumanReadableNumber(curGF).c_str(), percent,
+      ToString(SPEED_GF_LENGTHS[GameSpeed::Normal] * curGF).c_str(), // elapsed game time
+      ToString(std::chrono::duration_cast<std::chrono::milliseconds>(now - startTime_))
+        .c_str(), // wall clock
+      HumanReadableNumber(gfPerSec).c_str()); // GF per second
+    printConsole("└───────────────┴────────────┴───────────────────────┴───────────────────────┴────────────────┘\n");
+
+    lastReportGf_ = curGF;
+    lastReportTime_ = now;
 }

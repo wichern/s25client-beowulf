@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <vector>
 
-class Game;
+class GameWorld;
 
 namespace beowulf {
 
@@ -31,14 +31,22 @@ class GameObserver
     static constexpr unsigned MaxDistanceToNearestWarehouse = 100; // after this distance, we consider the building to be "far away" from the nearest warehouse
     static constexpr unsigned MaxDistanceToNearestMilitary = 10; // after this distance, we consider the building to be "far away" from the nearest military building
     static constexpr unsigned MaxResources = 100; // after this amount, we consider the resource to be "abundant" in the surrounding area
+    static constexpr unsigned MaxTerritoryResourceAmount = 3000; // after this amount, we consider a raw resource (ore/stone/water/fish) to be "abundant" within the player's whole territory
+    static constexpr unsigned MaxTerritoryObjectCount = 300; // after this count, we consider trees/animals to be "abundant" within the player's whole territory
+    static constexpr unsigned MaxBuildLocationsPerQuality = 300; // after this count, we consider a building quality to be "abundant" within the player's whole territory
 
 public:
-    GameObserver(Game& game, uint8_t playerId, unsigned gf);
+    GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf);
     virtual ~GameObserver() = default;
     
     // Create an observation we can use to determine the best build location for a given building type.
     // If buildLocationPoints is not null, it will be filled with the points of the candidate locations.
     Observation BuildLocations(const MapPoint& pt, BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
+
+    // Create an observation we can use to determine which building type to build next (the "build
+    // order" decision). Unlike BuildLocations this is a plain global state (no per-candidate data):
+    // numCandidates/candidateFeatureDim are left at 0.
+    Observation BuildOrder() const;
 
     // Create an observation we can use to determine the best attack location for a given enemy.
     Observation AttackLocations(unsigned enemyPlayerId) const;
@@ -48,6 +56,7 @@ private:
     void FillPlayerInventory(Observation& result) const;
     void FillPlayerBuildings(Observation& result) const;
     void FillPlayerMilitary(Observation& result) const;
+    void FillPlayerTerritory(Observation& result) const;
 
     void FillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const;
 
@@ -61,7 +70,7 @@ private:
     unsigned AvailableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
     unsigned AvailableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
 
-    Game& game_;
+    const GameWorld& world_;
     uint8_t playerId_;
     unsigned gf_;
 };

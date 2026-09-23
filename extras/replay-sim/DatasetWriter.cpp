@@ -43,6 +43,7 @@ nlohmann::json SettingsToJson(const GlobalGameSettings& settings)
 void DatasetWriter::Begin()
 {
     samples_.clear();
+    buildOrderSamples_.clear();
 }
 
 void DatasetWriter::AddBuildLocationSample(BuildingType type, const beowulf::Observation& obs, unsigned chosenCandidateIndex)
@@ -57,7 +58,15 @@ void DatasetWriter::AddBuildLocationSample(BuildingType type, const beowulf::Obs
     samples_.push_back(std::move(sample));
 }
 
-void DatasetWriter::Finish(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings)
+void DatasetWriter::AddBuildOrderSample(BuildingType chosenType, const beowulf::Observation& obs)
+{
+    BuildOrderSample sample;
+    sample.global = obs.global;
+    sample.chosenBuilding = static_cast<unsigned>(chosenType);
+    buildOrderSamples_.push_back(std::move(sample));
+}
+
+void DatasetWriter::FinishBuildLocation(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings)
 {
     const size_t numSamples = samples_.size();
 
@@ -120,4 +129,33 @@ void DatasetWriter::Finish(const boost::filesystem::path& output_directory, cons
     cnpy::npz_save(npzFile, "chosen_candidate", chosenCandidate.data(), {numSamples}, "a");
 }
 
+void DatasetWriter::FinishBuildOrder(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings)
+{
+    const size_t numSamples = buildOrderSamples_.size();
 
+    uint32_t globalSize = 0;
+    for (const auto& sample : buildOrderSamples_)
+        globalSize = std::max(globalSize, static_cast<uint32_t>(sample.global.size()));
+
+    nlohmann::json j;
+    j["settings"] = SettingsToJson(settings);
+    j["metadata"]["num_samples"] = numSamples;
+    j["metadata"]["global_size"] = globalSize;
+
+    std::ofstream ofs(output_directory / (basename + ".json"));
+    ofs << j.dump(4);
+
+    std::vector<uint32_t> chosenBuilding(numSamples);
+    std::vector<float> global(numSamples * globalSize, 0.0f);
+
+    for (size_t i = 0; i < numSamples; ++i)
+    {
+        const BuildOrderSample& sample = buildOrderSamples_[i];
+        chosenBuilding[i] = sample.chosenBuilding;
+        std::copy(sample.global.begin(), sample.global.end(), global.begin() + i * globalSize);
+    }
+
+    const std::string npzFile = (output_directory / (basename + ".npz")).string();
+    cnpy::npz_save(npzFile, "global", global.data(), {numSamples, static_cast<size_t>(globalSize)}, "w");
+    cnpy::npz_save(npzFile, "chosen_building", chosenBuilding.data(), {numSamples}, "a");
+}

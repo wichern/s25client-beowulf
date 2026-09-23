@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "ai/beowulf/GameStateCollector.h"
+#include "ai/beowulf/GameObserver.h"
 
 #include "ai/AIInterface.h"
 #include "ai/AIPlayer.h"
@@ -17,13 +17,16 @@
 #include "gameData/GameConsts.h"
 #include "gameData/JobConsts.h"
 #include "gameData/MapConsts.h"
+#include "gameTypes/BuildingQuality.h"
 #include "pathfinding/PathConditionHuman.h"
 #include "figures/nofFarmer.h"
 #include "figures/nofFarmhand.h"
 #include "figures/nofForester.h"
 #include "buildings/nobUsual.h"
+#include "NodalObjectTypes.h"
+#include "RttrForeachPt.h"
 
-#include "Game.h"
+#include "world/GameWorld.h"
 #include "GamePlayer.h"
 
 namespace {
@@ -39,8 +42,8 @@ std::vector<BuildingType> GetBuildingsExpectingGood(GoodType good)
 
 namespace beowulf {
 
-GameObserver::GameObserver(Game& game, uint8_t playerId, unsigned gf)
-    : game_(game), playerId_(playerId), gf_(gf)
+GameObserver::GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf)
+    : world_(world), playerId_(playerId), gf_(gf)
 {
 }
 
@@ -53,7 +56,7 @@ Observation GameObserver::BuildLocations(
     FillGenericGlobalState(result);
     FillPlayerInventory(result);
 
-    beowulf::BuildLocations buildLocations(game_.world_, playerId_);
+    beowulf::BuildLocations buildLocations(world_, playerId_);
     buildLocations.Calculate(pt, BUILDING_SIZE[type], MaxBuildLocationDistance);
 
     // @todo: what are reasonable max values?
@@ -82,9 +85,23 @@ Observation GameObserver::BuildLocations(
     return result;
 }
 
+Observation GameObserver::BuildOrder() const
+{
+    Observation result;
+    FillGenericGlobalState(result);
+    FillPlayerInventory(result);
+    FillPlayerBuildings(result);
+    FillPlayerTerritory(result);
+
+    result.numCandidates = 0;
+    result.candidateFeatureDim = 0;
+
+    return result;
+}
+
 void GameObserver::FillGenericGlobalState(Observation& result) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
 
     result.global.push_back(Normalize(gf_, 0, MaxEarlyGameDurationGf));
     result.global.push_back(Normalize(world.GetWidth(), 0, MAX_MAP_SIZE));
@@ -94,7 +111,7 @@ void GameObserver::FillGenericGlobalState(Observation& result) const
 
 void GameObserver::FillPlayerInventory(Observation& result) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
     const GamePlayer& player = world.GetPlayer(playerId_);
 
     const auto& inv = player.GetInventory();
@@ -106,13 +123,102 @@ void GameObserver::FillPlayerInventory(Observation& result) const
 
 void GameObserver::FillPlayerBuildings(Observation& result) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
     const GamePlayer& player = world.GetPlayer(playerId_);
 
-    const auto& buildings = player.GetBuildingRegister();
+    // GetBuildingRegister().GetBuildings(bt) only supports "usual" building types (it asserts
+    // otherwise); GetBuildingNums() aggregates counts for all categories (usual, warehouses,
+    // military, harbors) and is therefore safe to call for every valid BuildingType.
+    const BuildingCount counts = player.GetBuildingRegister().GetBuildingNums();
     for(auto bt : helpers::enumRange<BuildingType>())
         if (BuildingProperties::IsValid(bt))
-            result.global.push_back(static_cast<float>(buildings.GetBuildings(bt).size()));
+            result.global.push_back(static_cast<float>(counts.buildings[bt]));
+}
+
+void GameObserver::FillPlayerTerritory(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.GetPlayer(playerId_);
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+    const MapPoint hqPos = player.GetHQPos();
+
+    // Available raw resources within the player's territory
+    unsigned trees = 0;
+    unsigned animals = 0;
+    unsigned iron = 0;
+    unsigned gold = 0;
+    unsigned coal = 0;
+    unsigned granite = 0;
+    unsigned water = 0;
+    unsigned fish = 0;
+
+    // Available build locations per BuildingQuality within the player's territory
+    unsigned bqFlag = 0;
+    unsigned bqMine = 0;
+    unsigned bqHut = 0;
+    unsigned bqHouse = 0;
+    unsigned bqCastle = 0;
+    unsigned bqHarbor = 0;
+
+    unsigned distanceToNearestEnemy = std::numeric_limits<unsigned>::max();
+
+    RTTR_FOREACH_PT(MapPoint, world.GetSize())
+    {
+        const MapNode& node = world.GetNode(pt);
+        if (node.owner == playerOwner)
+        {
+            const Resource resource = node.resources;
+            switch (resource.getType())
+            {
+                case ResourceType::Iron: iron += resource.getAmount(); break;
+                case ResourceType::Gold: gold += resource.getAmount(); break;
+                case ResourceType::Coal: coal += resource.getAmount(); break;
+                case ResourceType::Granite: granite += resource.getAmount(); break;
+                case ResourceType::Water: water += resource.getAmount(); break;
+                case ResourceType::Fish: fish += resource.getAmount(); break;
+                case ResourceType::Nothing: break;
+            }
+
+            if (const auto* obj = world.GetNO(pt))
+            {
+                if (obj->GetType() == NodalObjectType::Tree)
+                    ++trees;
+                else if (obj->GetType() == NodalObjectType::Animal)
+                    ++animals;
+            }
+
+            switch (world.GetBQ(pt, playerId_))
+            {
+                case BuildingQuality::Flag: ++bqFlag; break;
+                case BuildingQuality::Mine: ++bqMine; break;
+                case BuildingQuality::Hut: ++bqHut; break;
+                case BuildingQuality::House: ++bqHouse; break;
+                case BuildingQuality::Castle: ++bqCastle; break;
+                case BuildingQuality::Harbor: ++bqHarbor; break;
+                case BuildingQuality::Nothing: break;
+            }
+        }
+        else if (node.owner != 0)
+            distanceToNearestEnemy = std::min(distanceToNearestEnemy, world.CalcDistance(hqPos, pt));
+    }
+
+    result.global.push_back(Normalize(trees, 0, MaxTerritoryObjectCount));
+    result.global.push_back(Normalize(animals, 0, MaxTerritoryObjectCount));
+    result.global.push_back(Normalize(iron, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(gold, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(coal, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(granite, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(water, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(fish, 0, MaxTerritoryResourceAmount));
+
+    result.global.push_back(Normalize(bqFlag, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqMine, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHut, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHouse, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqCastle, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHarbor, 0, MaxBuildLocationsPerQuality));
+
+    result.global.push_back(Normalize(distanceToNearestEnemy, 0, MAX_MAP_SIZE));
 }
 
 void GameObserver::FillBuildLocationsCandidateState(
@@ -120,7 +226,7 @@ void GameObserver::FillBuildLocationsCandidateState(
     const MapPoint& pt,
     BuildingType type) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
     const GamePlayer& player = world.GetPlayer(playerId_);
     const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
 
@@ -223,14 +329,14 @@ unsigned GameObserver::DistanceToNearest(const MapPoint& pt, uint8_t playerId, c
     unsigned distance = std::numeric_limits<unsigned>::max();
     for (const BuildingType buildingType : buildingTypes)
         if (BuildingProperties::IsUsual(buildingType))
-            for (const auto* bld : game_.world_.GetPlayer(playerId).GetBuildingRegister().GetBuildings(buildingType))
-                distance = std::min(distance, game_.world_.CalcDistance(pt, bld->GetPos()));
+            for (const auto* bld : world_.GetPlayer(playerId).GetBuildingRegister().GetBuildings(buildingType))
+                distance = std::min(distance, world_.CalcDistance(pt, bld->GetPos()));
     return distance;
 }
 
 unsigned GameObserver::AvailableResources(const MapPoint& pt, BuildingType type) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
     const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
 
     switch (type)
@@ -280,9 +386,9 @@ unsigned GameObserver::AvailableResources(const MapPoint& pt, BuildingType type)
 unsigned GameObserver::AvailableResources(const MapPoint& pt, ResourceType type, unsigned radius) const
 {
     unsigned amount = 0;
-    for (const MapPoint& curPt : game_.world_.GetPointsInRadiusWithCenter(pt, radius))
+    for (const MapPoint& curPt : world_.GetPointsInRadiusWithCenter(pt, radius))
     {
-        const Resource resource = game_.world_.GetNode(curPt).resources;
+        const Resource resource = world_.GetNode(curPt).resources;
         if (type == ResourceType::Nothing)
         {
             if (resource.getType() == ResourceType::Nothing)
@@ -296,7 +402,7 @@ unsigned GameObserver::AvailableResources(const MapPoint& pt, ResourceType type,
 
 unsigned GameObserver::AvailableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const
 {
-    const auto& world = game_.world_;
+    const auto& world = world_;
     PathConditionHuman walkable(world);
     unsigned amount = 0;
 

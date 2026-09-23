@@ -12,7 +12,7 @@
 #include "files.h"
 #include "s25util/System.h"
 #include "GameCommandViewer.h"
-#include "ai/beowulf/GameStateCollector.h"
+#include "ai/beowulf/GameObserver.h"
 #include "buildings/nobHQ.h"
 #include "PointOutput.h"
 #include "notifications/BuildingNote.h"
@@ -53,11 +53,19 @@ public:
 
         if (viewer.GetType() == gc::GCType::SetBuildingsite)
         {
+            // Build-order sample: what building type did the player choose to build next, given the
+            // current game/economy state?
+            {
+                beowulf::GameObserver observer(game_->world_, playerId, curGF);
+                const beowulf::Observation buildOrderObs = observer.BuildOrder();
+                datasetWriter_.AddBuildOrderSample(viewer.GetBuildingType(), buildOrderObs);
+            }
+
             const MapPoint warehousePos = GetNearestWarehouse(viewer.GetPoint(), playerId);
             if (!warehousePos.isValid())
                 return;
 
-            beowulf::GameObserver observer(*game_, playerId, curGF);
+            beowulf::GameObserver observer(game_->world_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
             beowulf::Observation obs = observer.BuildLocations(warehousePos, viewer.GetBuildingType(), &buildLocationPoints);
 
@@ -219,15 +227,19 @@ int main(int argc, char** argv)
         datasetWriter.Begin();
         simulator.Run();
 
+        // create basename from replay filename
+        std::string basename = bfs::path(replayPath).stem().string();
+
         // create output_directory if it does not exist
         bfs::path output_directory = RTTRCONFIG.ExpandPath("build_location_dataset");
         if (!bfs::exists(output_directory))
             bfs::create_directories(output_directory);
-        
-        // create basename from replay filename
-        std::string basename = bfs::path(replayPath).stem().string();
+        datasetWriter.FinishBuildLocation(output_directory, basename, simulator.GetGameSettings());
 
-        datasetWriter.Finish(output_directory, basename, simulator.GetGameSettings());
+        bfs::path buildOrderOutputDirectory = RTTRCONFIG.ExpandPath("build_order_dataset");
+        if (!bfs::exists(buildOrderOutputDirectory))
+            bfs::create_directories(buildOrderOutputDirectory);
+        datasetWriter.FinishBuildOrder(buildOrderOutputDirectory, basename, simulator.GetGameSettings());
     } catch(const std::exception& e)
     {
         bnw::cerr << e.what() << '\n';

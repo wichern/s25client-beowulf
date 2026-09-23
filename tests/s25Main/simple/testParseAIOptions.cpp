@@ -45,6 +45,16 @@ BOOST_AUTO_TEST_CASE(ParsingDummy)
     BOOST_TEST(aiInfos[2].type == AI::Type::Dummy);
 }
 
+BOOST_AUTO_TEST_CASE(ParsingBeowulf)
+{
+    std::vector<std::string> options = {"beowulf", "Beowulf", "BEOWULF"};
+    std::vector<AI::Info> aiInfos = ParseAIOptions(options);
+    BOOST_TEST_REQUIRE(aiInfos.size() == 3u);
+    BOOST_TEST(aiInfos[0].type == AI::Type::Beowulf);
+    BOOST_TEST(aiInfos[1].type == AI::Type::Beowulf);
+    BOOST_TEST(aiInfos[2].type == AI::Type::Beowulf);
+}
+
 BOOST_AUTO_TEST_CASE(ParsingMultiple)
 {
     std::vector<std::string> options = {"dummy", "aijh", "dummy", "aijh"};

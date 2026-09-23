@@ -1,6 +1,16 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.9"
+# dependencies = [
+#     "numpy>=1.23",
+#     "torch>=2.0",
+#     "plotext>=5.2.8,<6",
+# ]
+# ///
 import argparse
 import os
 import random
+import sys
 
 import numpy as np
 import torch
@@ -9,6 +19,95 @@ from torch.utils.data import DataLoader
 from dataset import BuildLocationDataset, collate, discover_npz, read_schema
 from export import export_model
 from model import CandidateScorer
+
+try:
+    import plotext as tplt
+
+    _HAVE_PLOTEXT = True
+except ImportError:
+    _HAVE_PLOTEXT = False
+
+
+class LivePlot:
+    """Live ASCII line charts (via `plotext`) of the most important training metrics, redrawn
+    in place in the terminal once per epoch: cross-entropy loss (train vs val) and top-1/top-3
+    accuracy (train vs val). No files are written; the last frame simply stays on screen.
+
+    When stdout isn't a real terminal (e.g. output redirected to a log file), redrawing in place
+    doesn't make sense, so only a single final chart is printed once training ends.
+    """
+
+    def __init__(self, enabled: bool):
+        self.enabled = enabled and _HAVE_PLOTEXT
+        self.isatty = sys.stdout.isatty()
+        self._prev_lines = 0
+        self.history = {k: [] for k in ("epoch", "train_loss", "val_loss", "train_top1", "val_top1",
+                                         "train_top3", "val_top3")}
+        if enabled and not _HAVE_PLOTEXT:
+            print("note: live plot disabled (plotext not installed)")
+
+    def _render(self) -> str:
+        h = self.history
+        width = max(40, min(100, tplt.tw() - 2))
+
+        tplt.clear_figure()
+        tplt.plotsize(width, 14)
+        tplt.plot(h["epoch"], h["train_loss"], label="train", color="cyan")
+        tplt.plot(h["epoch"], h["val_loss"], label="val", color="orange")
+        tplt.title("loss")
+        tplt.xlabel("epoch")
+        loss_chart = tplt.build()
+        loss_caption = ("  loss = cross-entropy loss L (Bishop, PRML eq. 4.108; lower is better); "
+                         "epoch = one full pass over the training set")
+
+        tplt.clear_figure()
+        tplt.plotsize(width, 14)
+        tplt.plot(h["epoch"], h["train_top1"], label="train top1", color="cyan")
+        tplt.plot(h["epoch"], h["val_top1"], label="val top1", color="orange")
+        tplt.plot(h["epoch"], h["train_top3"], label="train top3", color="cyan+", marker="dot")
+        tplt.plot(h["epoch"], h["val_top3"], label="val top3", color="orange+", marker="dot")
+        tplt.title("top-1 / top-3 accuracy")
+        tplt.xlabel("epoch")
+        acc_chart = tplt.build()
+        acc_caption = ("  top1/top3 = Top-1 / Top-3 accuracy (as in image-classification benchmarks, e.g.\n"
+                        "  ImageNet): fraction of decisions where the human/AIJH-chosen location is the\n"
+                        "  model's single highest-scored (top-1) or among its 3 highest-scored (top-3)\n"
+                        "  candidates; train/val = computed on the training/validation split, see README")
+
+        return loss_chart + "\n" + loss_caption + "\n\n" + acc_chart + "\n" + acc_caption
+
+    def erase(self):
+        """Clear the previously drawn chart (if any) so new scrolling log lines can be printed
+        above where the (redrawn) chart will reappear."""
+        if not self.enabled or not self.isatty or not self._prev_lines:
+            return
+        sys.stdout.write(f"\x1b[{self._prev_lines}A\x1b[J")
+        sys.stdout.flush()
+        self._prev_lines = 0
+
+    def update(self, epoch, tr, va):
+        h = self.history
+        h["epoch"].append(epoch)
+        h["train_loss"].append(tr[0])
+        h["val_loss"].append(va[0])
+        h["train_top1"].append(tr[1])
+        h["val_top1"].append(va[1])
+        h["train_top3"].append(tr[2])
+        h["val_top3"].append(va[2])
+        if not self.enabled or not self.isatty:
+            return
+        frame = self._render()
+        sys.stdout.write(frame + "\n")
+        sys.stdout.flush()
+        self._prev_lines = frame.count("\n") + 1
+
+    def close(self):
+        if not self.enabled or self.history["epoch"] == []:
+            return
+        if not self.isatty:
+            # Non-interactive output (e.g. redirected to a file): print one final, plain
+            # (color-code-free) chart instead of redrawing every epoch.
+            print(tplt.uncolorize(self._render()))
 
 
 def set_seed(seed: int):
@@ -38,6 +137,24 @@ def build_loaders(args):
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate)
     return train_loader, val_loader
+
+
+def print_model_summary(model: CandidateScorer, g_dim: int, c_dim: int):
+    """Print the network architecture (layer-by-layer, à la `torchsummary`/`print(model)`) plus
+    the input feature breakdown and parameter counts, so you can see what you're about to train
+    before waiting through any epochs."""
+    embed_dim = model.embed.embedding_dim if model.use_embed else 0
+    in_dim = g_dim + c_dim + embed_dim
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+    print("Model architecture (CandidateScorer, a permutation-invariant MLP scorer):")
+    print(f"  input features: global G={g_dim} + candidate F={c_dim}"
+          + (f" + building_embed E={embed_dim}" if model.use_embed else "")
+          + f"  =>  D={in_dim}")
+    print(model)
+    print(f"  parameters: {total_params:,} total, {trainable_params:,} trainable")
+    print()
 
 
 def topk_accuracy(scores, chosen, k):
@@ -85,10 +202,12 @@ def main():
     ap.add_argument("--building-embed", type=int, default=0, help="Building-type embedding dim (0 disables)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--no-plot", action="store_true",
+                     help="Disable the live training-curve plot (loss/top1/top3 per epoch)")
     args = ap.parse_args()
 
     set_seed(args.seed)
-    device = torch.device(args.device)
+    device = torch.device("cuda" if args.device == "gpu" else args.device)
 
     g_dim, c_dim = read_schema(args.data_dir)
     train_loader, val_loader = build_loaders(args)
@@ -96,22 +215,37 @@ def main():
     model = CandidateScorer(g_dim, c_dim, tuple(args.hidden),
                             args.num_building_types, args.building_embed).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    print_model_summary(model, g_dim, c_dim)
 
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     best = -1.0
-    for epoch in range(1, args.epochs + 1):
-        tr = run_epoch(model, train_loader, device, opt)
-        va = run_epoch(model, val_loader, device, None)
-        print(f"epoch {epoch:3d} | train loss {tr[0]:.4f} top1 {tr[1]:.3f} top3 {tr[2]:.3f} "
-              f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f}")
-        if va[1] > best:
-            best = va[1]
-            export_model(model, args.out, g_dim, c_dim, extra_meta={
-                "num_building_types": args.num_building_types,
-                "val_top1": va[1], "val_top3": va[2], "epoch": epoch})
-            print(f"  saved best -> {args.out}.npz/.json/.bin (val top1 {va[1]:.3f})")
+    best_epoch = 0
+    epoch = 0
+    plot = LivePlot(enabled=not args.no_plot)
+    interrupted = False
+    try:
+        for epoch in range(1, args.epochs + 1):
+            tr = run_epoch(model, train_loader, device, opt)
+            va = run_epoch(model, val_loader, device, None)
+            plot.erase()
+            print(f"epoch {epoch:3d} | train loss {tr[0]:.4f} top1 {tr[1]:.3f} top3 {tr[2]:.3f} "
+                  f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f}")
+            if va[1] > best:
+                best, best_epoch = va[1], epoch
+                export_model(model, args.out, g_dim, c_dim, extra_meta={
+                    "num_building_types": args.num_building_types,
+                    "val_top1": va[1], "val_top3": va[2], "epoch": epoch})
+                print(f"  saved best -> {args.out}.npz/.json/.bin (val top1 {va[1]:.3f})")
+            plot.update(epoch, tr, va)
+    except KeyboardInterrupt:
+        interrupted = True
+        print(f"\ninterrupted by user, stopping after epoch {epoch} "
+              f"(best model so far: epoch {best_epoch}, val top1 {best:.3f})")
+    finally:
+        plot.close()
 
-    print(f"done. best val top1 = {best:.3f}")
+    status = "interrupted" if interrupted else "done"
+    print(f"{status}. best val top1 = {best:.3f} (epoch {best_epoch}) -> {args.out}.npz/.json/.bin")
 
 
 if __name__ == "__main__":
