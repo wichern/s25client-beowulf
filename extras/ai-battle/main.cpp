@@ -78,6 +78,7 @@ int main(int argc, char** argv)
     optional<std::string> savegame_path;
     optional<std::string> lua_path;
     optional<std::string> settings_path;
+    optional<std::string> result_json_path;
     unsigned random_init = static_cast<unsigned>(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     unsigned random_ai_init = random_init;
 
@@ -92,6 +93,7 @@ int main(int argc, char** argv)
         ("settings", po::value(&settings_path),"INI file with an [addons] section to configure addon settings (optional)")
         ("replay", po::value(&replay_path),"Filename to write replay to (optional)")
         ("save", po::value(&savegame_path),"Filename to write savegame to (optional)")
+        ("result-json", po::value(&result_json_path),"Filename to write a JSON game result (winner, per-player statistics) to (optional)")
         ("lua", po::value(&lua_path),"Lua script to execute during the game (optional)")
         ("random_init", po::value(&random_init),"Seed value for the random number generator (optional)")
         ("random_ai_init", po::value(&random_ai_init),"Seed value for the AI random number generator (optional)")
@@ -218,7 +220,10 @@ int main(int argc, char** argv)
         if(replay_path)
             game.RecordReplay(RTTRCONFIG.ExpandPath(*replay_path), random_init);
 
-        game.Run(options["maxGF"].as<unsigned>());
+        const unsigned maxGF = options["maxGF"].as<unsigned>();
+        game.Run(maxGF);
+        if(result_json_path)
+            game.WriteResultJson(RTTRCONFIG.ExpandPath(*result_json_path), maxGF);
         if(options["ascii-map"].as<bool>())
             game.PrintAsciiMap();
         game.Close();

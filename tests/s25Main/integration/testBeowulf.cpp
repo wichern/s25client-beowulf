@@ -5,15 +5,24 @@
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/RoadBuilder.h"
 #include "ai/beowulf/Beowulf.h"
+#include "ai/beowulf/GameObserver.h"
+#include "enum_cast.hpp"
 #include "AsciiMap.h"
 #include "factories/AIFactory.h"
 #include "buildings/nobHQ.h"
 #include "buildings/noBuildingSite.h"
+#include "factories/BuildingFactory.h"
+#include "notifications/BuildingNote.h"
+#include "nodeObjs/noFlag.h"
 #include "gameData/BuildingProperties.h"
 #include "network/GameMessage_Chat.h"
 #include "nodeObjs/noTree.h"
 #include "worldFixtures/WorldWithGCExecution.h"
+#include <boost/filesystem/operations.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <boost/test/unit_test.hpp>
+#include <array>
+#include <cstdint>
 
 BOOST_AUTO_TEST_SUITE(BeowulfBuildLocations)
 
@@ -181,6 +190,33 @@ namespace {
 /// A building site's flag always has a route to the building itself (Direction::NorthWest, set up
 /// by noBaseBuilding's constructor). Any *other* route means Beowulf successfully connected the site
 /// to the road network (see Beowulf::TryConnectPendingBuildingSite).
+void WriteU32(boost::nowide::ofstream& os, uint32_t v)
+{
+    const std::array<char, 4> bytes = {static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF),
+                                       static_cast<char>((v >> 16) & 0xFF), static_cast<char>((v >> 24) & 0xFF)};
+    os.write(bytes.data(), bytes.size());
+}
+
+/// Writes a single-layer BuildOrderModel (".bin", see BuildOrderModel::Load) that ignores its input
+/// and always scores 'type' highest and NoOp lowest, i.e. always builds 'type'.
+boost::filesystem::path WriteAlwaysBuildModel(size_t globalDim, BuildingType type)
+{
+    const unsigned numOut = beowulf::BuildOrderNoOpIndex + 1;
+    const boost::filesystem::path file =
+      boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("bwbo-%%%%-%%%%.bin");
+    boost::nowide::ofstream os(file.string(), std::ios::binary);
+    os.write("BWBO", 4);
+    for(const uint32_t v : {1u, static_cast<uint32_t>(globalDim), numOut, 1u, static_cast<uint32_t>(globalDim), numOut})
+        WriteU32(os, v); // version, global_dim, num_building_types, num_layers, layer0 in/out
+    const std::vector<float> weights(numOut * globalDim, 0.f);
+    std::vector<float> bias(numOut, 0.f);
+    bias[rttr::enum_cast(type)] = 10.f;
+    bias[beowulf::BuildOrderNoOpIndex] = -10.f;
+    os.write(reinterpret_cast<const char*>(weights.data()), static_cast<std::streamsize>(weights.size() * sizeof(float)));
+    os.write(reinterpret_cast<const char*>(bias.data()), static_cast<std::streamsize>(bias.size() * sizeof(float)));
+    return file;
+}
+
 bool IsConnectedToRoadNetwork(const noBuildingSite& site)
 {
     const noFlag* flag = site.GetFlag();
@@ -237,6 +273,12 @@ BOOST_FIXTURE_TEST_CASE(RunGFBuildsAndConnectsMultipleBuildings, BiggerWorldWith
     world.InitAfterLoad();
 
     auto ai = AIFactory::Create(AI::Info(AI::Type::Beowulf, AI::Level::Hard), curPlayer, world);
+    // Use a synthetic model that always wants woodcutters: this test checks the wiring, not the
+    // trained model (whose decisions on this tiny synthetic world are arbitrary).
+    const boost::filesystem::path modelFile = WriteAlwaysBuildModel(
+      beowulf::GameObserver(world, curPlayer, 0).BuildOrder().global.size(), BuildingType::Woodcutter);
+    BOOST_TEST_REQUIRE(static_cast<beowulf::Beowulf&>(*ai).LoadBuildOrderModel(modelFile));
+    boost::filesystem::remove(modelFile);
 
     const auto& buildingSites = world.GetPlayer(curPlayer).GetBuildingRegister().GetBuildingSites();
     for(unsigned gf = 0; gf < 4000;)
@@ -262,11 +304,79 @@ BOOST_FIXTURE_TEST_CASE(RunGFBuildsAndConnectsMultipleBuildings, BiggerWorldWith
         em.ExecuteNextGF();
         ai->RunGF(em.GetCurrentGF(), i == 0);
     }
-    for(gc::GameCommandPtr& gc : ai->FetchGameCommands())
-        gc->Execute(world, curPlayer);
+    // Twice: sites placed by the first batch only get their road commands (queued from the
+    // BuildingSiteAdded notification) in the second one.
+    for(unsigned i = 0; i < 2; ++i)
+    {
+        for(gc::GameCommandPtr& gc : ai->FetchGameCommands())
+            gc->Execute(world, curPlayer);
+    }
 
     for(const noBuildingSite* site : buildingSites)
         BOOST_TEST(IsConnectedToRoadNetwork(*site));
+}
+
+namespace {
+/// Creates a woodcutter whose flag is connected to the HQ flag by a straight road to the east and
+/// returns the woodcutter's position.
+MapPoint CreateConnectedWoodcutter(GameWorld& world, unsigned char player, const MapPoint& hqPos)
+{
+    const MapPoint hqFlag = world.GetNeighbour(hqPos, Direction::SouthEast);
+    const MapPoint flagPos = hqFlag + MapPoint(4, 0);
+    const MapPoint bldPos = world.GetNeighbour(flagPos, Direction::NorthWest);
+    BuildingFactory::CreateBuilding(world, BuildingType::Woodcutter, bldPos, player, Nation::Romans);
+    world.BuildRoad(player, false, hqFlag, std::vector<Direction>(4, Direction::East));
+    BOOST_REQUIRE(world.GetSpecObj<noFlag>(flagPos)->GetRoute(Direction::West));
+    return bldPos;
+}
+
+void PublishNoResourcesAndExecute(GameWorld& world, AIPlayer& ai, unsigned char player, const MapPoint& pos,
+                                  BuildingType type)
+{
+    world.GetNotifications().publish(BuildingNote(BuildingNote::NoRessources, player, pos, type));
+    for(gc::GameCommandPtr& gc : ai.FetchGameCommands())
+        gc->Execute(world, player);
+}
+} // namespace
+
+// A building without resources whose flag is a dead end is removed together with its flag/road.
+BOOST_FIXTURE_TEST_CASE(NoResourcesDemolishesBuildingAndDeadEndFlag, BiggerWorldWithGCExecution)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint bldPos = CreateConnectedWoodcutter(world, curPlayer, hqPos);
+    const MapPoint flagPos = world.GetNeighbour(bldPos, Direction::SouthEast);
+
+    PublishNoResourcesAndExecute(world, ai, curPlayer, bldPos, BuildingType::Woodcutter);
+
+    BOOST_TEST(!world.GetSpecObj<noBuilding>(bldPos));
+    BOOST_TEST(!world.GetSpecObj<noFlag>(flagPos));
+}
+
+// If the flag is still part of the road network (more than one other road), only the building goes.
+BOOST_FIXTURE_TEST_CASE(NoResourcesKeepsFlagOfThroughRoad, BiggerWorldWithGCExecution)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint bldPos = CreateConnectedWoodcutter(world, curPlayer, hqPos);
+    const MapPoint flagPos = world.GetNeighbour(bldPos, Direction::SouthEast);
+    world.BuildRoad(curPlayer, false, flagPos, std::vector<Direction>(2, Direction::East));
+
+    PublishNoResourcesAndExecute(world, ai, curPlayer, bldPos, BuildingType::Woodcutter);
+
+    BOOST_TEST(!world.GetSpecObj<noBuilding>(bldPos));
+    BOOST_TEST(world.GetSpecObj<noFlag>(flagPos));
+}
+
+// Woodcutters close to a forester are kept, since the forester will replant (same rule as AIJH).
+BOOST_FIXTURE_TEST_CASE(NoResourcesKeepsWoodcutterNearForester, BiggerWorldWithGCExecution)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint bldPos = CreateConnectedWoodcutter(world, curPlayer, hqPos);
+    BuildingFactory::CreateBuilding(world, BuildingType::Forester, bldPos + MapPoint(0, 4), curPlayer,
+                                    Nation::Romans);
+
+    PublishNoResourcesAndExecute(world, ai, curPlayer, bldPos, BuildingType::Woodcutter);
+
+    BOOST_TEST(world.GetSpecObj<noBuilding>(bldPos));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

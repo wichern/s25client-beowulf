@@ -9,6 +9,7 @@
 #include "gameTypes/BuildingType.h"
 
 #include <boost/filesystem/path.hpp>
+#include "nlohmann/json_fwd.hpp"
 
 #include <string>
 #include <vector>
@@ -32,11 +33,20 @@ class GlobalGameSettings;
 //
 // BuildOrder: each sample corresponds to a single "what to build next" decision. There are no
 // candidates (it's a plain classification over building types), just the global state and the
-// building type that was actually built.
+// building type that was actually built -- or beowulf::BuildOrderNoOpIndex if the player built
+// nothing in that decision interval (see main.cpp).
 //
 // Layout of the resulting build_order .npz:
 //   global           float32 [N, G]
-//   chosen_building  uint32  [N]
+//   chosen_building  uint32  [N]   (BuildingType value, or BuildOrderNoOpIndex = "build nothing")
+//   gf               uint32  [N]   (game frame of the observation)
+//   player_id        uint32  [N]
+//
+// Both files additionally contain the per-player economy metrics time series (see
+// beowulf::EconomyMetric; names in the .json "metric_names"), used to weight samples for AWR:
+//   metrics          float32 [T, P, M]  (sampled every BuildOrderDecisionIntervalGf)
+//   metrics_gf       uint32  [T]
+// The build_location .npz also has "gf" and "player_id" per sample for that purpose.
 class DatasetWriter
 {
 public:
@@ -44,8 +54,20 @@ public:
     ~DatasetWriter() = default;
 
     void Begin();
-    void AddBuildLocationSample(BuildingType type, const beowulf::Observation& obs, unsigned chosenCandidateIndex);
-    void AddBuildOrderSample(BuildingType chosenType, const beowulf::Observation& obs);
+    void AddBuildLocationSample(BuildingType type, const beowulf::Observation& obs, unsigned chosenCandidateIndex,
+                                unsigned gf, unsigned playerId);
+    /// Record one step of the metrics time series: 'metrics' holds numPlayers * NumEconomyMetrics
+    /// values (player-major).
+    void AddMetricsStep(unsigned gf, std::vector<float> metrics);
+    /// Players of the game (index = player id) as stored in the .json metadata.
+    struct PlayerDesc
+    {
+        std::string name;
+        std::string ai;
+    };
+    void SetPlayers(std::vector<PlayerDesc> players) { players_ = std::move(players); }
+    void AddBuildOrderSample(BuildingType chosenType, const beowulf::Observation& obs, unsigned gf, unsigned playerId);
+    void AddBuildOrderNoOpSample(const beowulf::Observation& obs, unsigned gf, unsigned playerId);
 
     void FinishBuildLocation(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings);
     void FinishBuildOrder(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings);
@@ -59,14 +81,26 @@ private:
         unsigned numCandidates = 0;
         unsigned candidateFeatureDim = 0;
         unsigned chosenCandidate = 0;
+        unsigned gf = 0;
+        unsigned playerId = 0;
     };
 
     struct BuildOrderSample
     {
         std::vector<float> global;
         unsigned chosenBuilding = 0;
+        unsigned gf = 0;
+        unsigned playerId = 0;
     };
+
+    void AddBuildOrderSample(unsigned label, const beowulf::Observation& obs, unsigned gf, unsigned playerId);
 
     std::vector<BuildLocationSample> samples_;
     std::vector<BuildOrderSample> buildOrderSamples_;
+    std::vector<PlayerDesc> players_;
+    std::vector<unsigned> metricsGf_;
+    std::vector<float> metrics_; // [T, P, M] flattened
+
+    void WriteMetrics(const std::string& npzFile) const;
+    void AddMetricsMetadata(nlohmann::json& j) const;
 };

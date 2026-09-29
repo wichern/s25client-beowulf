@@ -133,6 +133,12 @@ void GameObserver::FillPlayerBuildings(Observation& result) const
     for(auto bt : helpers::enumRange<BuildingType>())
         if (BuildingProperties::IsValid(bt))
             result.global.push_back(static_cast<float>(counts.buildings[bt]));
+    // Open building sites per type (and in total): without them, a pending site is indistinguishable
+    // from "not built at all", which makes the model order the same building type again and again.
+    for(auto bt : helpers::enumRange<BuildingType>())
+        if (BuildingProperties::IsValid(bt))
+            result.global.push_back(static_cast<float>(counts.buildingSites[bt]));
+    result.global.push_back(static_cast<float>(player.GetBuildingRegister().GetBuildingSites().size()));
 }
 
 void GameObserver::FillPlayerTerritory(Observation& result) const

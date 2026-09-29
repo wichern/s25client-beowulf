@@ -37,6 +37,8 @@ public:
     void Run();
 
 protected:
+    /// Called once per GF, before that GF's replay commands are executed.
+    virtual void OnGFStart(unsigned curGF);
     virtual void OnGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId);
     virtual void OnBuildingNote(const BuildingNote& note, unsigned curGF);
     virtual void OnExpeditionNote(const ExpeditionNote& note, unsigned curGF);

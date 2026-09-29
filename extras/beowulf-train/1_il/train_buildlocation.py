@@ -11,14 +11,18 @@ import argparse
 import os
 import random
 import sys
+from pathlib import Path
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from dataset import BuildLocationDataset, collate, discover_npz, read_schema
-from export import export_model
-from model import CandidateScorer
+# Scripts live in subfolders; make the shared `common` package importable when run directly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common.dataset import BuildLocationDataset, collate, discover_npz, read_schema
+from common.export import export_model
+from common.model import CandidateScorer
 
 try:
     import plotext as tplt
@@ -72,7 +76,7 @@ class LivePlot:
         acc_caption = ("  top1/top3 = Top-1 / Top-3 accuracy (as in image-classification benchmarks, e.g.\n"
                         "  ImageNet): fraction of decisions where the human/AIJH-chosen location is the\n"
                         "  model's single highest-scored (top-1) or among its 3 highest-scored (top-3)\n"
-                        "  candidates; train/val = computed on the training/validation split, see README")
+                        "  candidates; train/val = computed on the training/validation split, see AGENTS.md")
 
         return loss_chart + "\n" + loss_caption + "\n\n" + acc_chart + "\n" + acc_caption
 
@@ -192,7 +196,7 @@ def run_epoch(model, loader, device, optimizer=None):
 def main():
     ap = argparse.ArgumentParser(description="Train the Beowulf build-location model (imitation learning).")
     ap.add_argument("--data-dir", required=True, help="Directory with replay-sim *.npz/*.json datasets")
-    ap.add_argument("--out", default="out/model", help="Output prefix for exported model (.npz/.json)")
+    ap.add_argument("--out", default="out/buildlocation_model", help="Output prefix for exported model (.npz/.json)")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-3)

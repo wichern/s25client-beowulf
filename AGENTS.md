@@ -1,0 +1,118 @@
+# Agent Notes for s25client (Return To The Roots)
+
+This file collects practical, codebase-specific knowledge to make future AI-assisted
+sessions faster. It is not user-facing documentation (see `README.md` for that).
+
+For build/test/format/static-analysis workflows, see the `s25-dev-workflow` skill
+(`.github/skills/s25-dev-workflow/SKILL.md`) — it stays in sync with this section and with
+`tools/dev/*.sh`.
+
+## Build
+
+Two build dirs typically exist:
+- `build/` — `CMAKE_BUILD_TYPE` empty (NOT Release) → `RTTR_Assert` is **active**. Prefer
+  this for development; it catches bugs (asserts) that Release silently ignores.
+- `build_Debug/` — `CMAKE_BUILD_TYPE=Debug`.
+
+Incremental build of a single target (fast, only rebuilds what's needed):
+```
+cd build && cmake --build . --target s25Main -j$(nproc)
+```
+Useful targets: `s25Main` (core lib), `Test_integration` (all integration/unit tests,
+there is no separate `Test_simple`), `ai-battle`, `replay-sim`, `s25client`.
+
+Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`replay-sim` since they
+link against it.
+
+## Running tests
+
+```
+cd build/bin && ./Test_integration --run_test=<SuiteName> --log_level=all
+```
+Run the full suite (no `--run_test`) to check for regressions after touching shared
+code (e.g. `GameWorld.cpp`, notification headers) — many disabled suites are skipped
+automatically ("Test suite X is skipped because disabled"), that's expected/normal.
+
+## Static analysis / CI expectations (see `.github/workflows/static-analysis.yml`)
+
+- `clang-format` (v10) is enforced on `extras libs tests external/lib*` — run
+  `tools/dev/format-changed.sh` before committing (resolves/installs a real v10 binary
+  itself; don't rely on a bare `clang-format` on PATH, it's often the wrong version or
+  missing entirely).
+- Include guards checked via `tools/ci/checkIncludeGuards.sh`.
+- `tools/ci/staticValidation.sh` also fails on UTF-8 violations and buggy
+  `boost::filesystem::canonical(` usage (use `using bfs::canonical; canonical(...)`
+  instead on non-Windows).
+- SPDX license header required at top of every source file:
+  `// SPDX-License-Identifier: GPL-2.0-or-later`.
+
+## Architecture gotchas learned so far
+
+- **AIInterface command queuing is asynchronous.** `AIInterface::SetBuildingSite`,
+  `SetFlag`, `BuildRoad`, `DestroyBuilding` etc. just queue a `gc::GameCommand` into the
+  AI's own `gcs` vector; they are executed later when the game loop calls
+  `FetchGameCommands()` and then `gc->Execute(world, playerId)`. Never assume a queued
+  command already happened in the world on the same tick.
+- **Use `BuildingNote` notifications, not polling**, to react to build outcomes.
+  `GameWorld::SetBuildingSite()` publishes `BuildingNote::BuildingSiteAdded` on success
+  and `BuildingNote::SetBuildingSiteFailed` on each failure branch;
+  `GameWorld::DestroyBuilding()` publishes `BuildingNote::DestructionFailed` when
+  destruction isn't allowed. Notifications fire **synchronously** during
+  `gc->Execute(...)`, i.e. while executing the previously-fetched (now-empty-swapped)
+  command batch — so any new commands queued from inside a notification handler go into
+  a *fresh* `gcs` vector and are picked up on the *next* `FetchGameCommands()` cycle.
+  This is safe (no iterator invalidation) and is the correct way to chain
+  build → connect-road / demolish logic (see `Beowulf::OnNotification`).
+- **`BuildingNote` consumers use `switch(note.type)`.** Whenever a new `BuildingNote`
+  enum value is added, grep for all switch-based consumers and add explicit
+  (no-op-is-fine) cases — a `default: RTTR_Assert(false)` will crash in Debug/plain
+  builds. Known consumers as of this writing: `desktops/dskGameInterface.cpp` (safe
+  `default: break;`), `ai/aijh/AIPlayerJH.cpp::HandleBuildingNote` (was unsafe, fixed),
+  `ai/beowulf/Beowulf.cpp::OnNotification`.
+- **`BuildingRegister::GetBuildings(BuildingType)` asserts `BuildingProperties::IsUsual`**
+  — only valid for "usual"/production buildings, NOT HQ/military/warehouse/harbor. For
+  counts across *all* building categories use
+  `player.GetBuildingRegister().GetBuildingNums().buildings[bt]` /
+  `.buildingSites[bt]` instead.
+- **Beowulf's `BuildOrderModel`/`BuildLocationModel` input dimension is coupled to
+  `GameObserver`'s iteration order/filter** (`BuildingProperties::IsValid`, per-type
+  counts). Changing that filter/order breaks compatibility with the bundled trained
+  model `libs/s25main/ai/beowulf/buildorder_model.bin` — fix bugs by adjusting what
+  value is read per type, not by changing which types are iterated.
+- **`BuildOrderModel::RankBuildingTypes()` output indices map directly to `BuildingType`
+  enum values** (`static_cast<BuildingType>(idx)`); this mapping is also used by
+  `extras/replay-sim/DatasetWriter.cpp` when generating training data — don't break it.
+- **`noBaseBuilding` constructor auto-creates the flag** at `GetFlagPos()` if none
+  exists yet; an explicit `SetFlag()` call beforehand is harmless (no-op if a flag is
+  already there) but technically redundant.
+- **Test harness pattern** (`WorldWithGCExecution` fixture, used e.g. in
+  `tests/s25Main/integration/testBeowulf.cpp`): fetch `ai->FetchGameCommands()` *before*
+  running N more game-frames, then execute the previously-fetched commands *after* —
+  this introduces an inherent delay of a few GFs between an AI decision and its
+  execution in the test world, distinct from the real `HeadlessGame`'s ~20-GF network
+  frame cadence. Notification-driven follow-up actions (e.g. road building right after
+  `BuildingSiteAdded`) still work correctly with this pattern.
+- **`extras/ai-battle`** is a headless CLI to run AI-vs-AI games
+  (`extras/ai-battle/main.cpp`, `HeadlessGame.{h,cpp}`). It supports `--ascii-map` to
+  dump the final map state via `AsciiMap` (drawing all players first via
+  `drawPlayer()`), useful for quickly inspecting end states without a GUI.
+
+## Where things live (quick map)
+
+- `libs/s25main/ai/beowulf/` — the ML-driven "Beowulf" AI (build-order/build-location
+  models + `Beowulf.{h,cpp}` decision loop, `GameObserver.cpp` feature extraction,
+  `RoadBuilder`/`BuildLocations` for placement logic).
+- `libs/s25main/ai/aijh/` — the classic rule-based AI ("AIJH"); `Jobs.cpp` has the
+  reference pattern for deferred road-building via polling
+  (`gwb.GetSpecObj<noBuildingSite>()`), which Beowulf has since replaced with
+  notifications.
+- `libs/s25main/notifications/` — notification type definitions (`*Note.h`); check for
+  all switch-based consumers whenever adding new enum values.
+- `libs/s25main/world/GameWorld.cpp` — core world mutation entry points
+  (`SetBuildingSite`, `DestroyBuilding`, ...) and where most `BuildingNote`s originate.
+- `tests/s25Main/integration/` — integration tests using real world fixtures; only
+  binary is `Test_integration` (built via the `Test_integration` CMake target).
+- `extras/ai-battle/`, `extras/replay-sim/`, `extras/beowulf-train/` — standalone CLI
+  tools for running/training/evaluating the AIs outside the full game client.
+  `extras/beowulf-train/AGENTS.md` has the detailed training-pipeline notes (layout:
+  `data/`, `common/`, numbered steps `1_il/` → `2_awr/` → `3_rl/`, `analysis/`).

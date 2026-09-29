@@ -7,6 +7,7 @@
 #include "ai/AIPlayer.h"
 #include "ai/beowulf/BuildLocationModel.h"
 #include "ai/beowulf/BuildOrderModel.h"
+#include "ai/beowulf/DeconstructionPlanner.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
 #include "notifications/Subscription.h"
@@ -56,6 +57,10 @@ public:
     /// trained model.
     static boost::filesystem::path GetDefaultBuildOrderModelPath();
 
+    /// Temperature for sampling the building type from softmax(scores / T) instead of taking the
+    /// best-ranked one. 0 (default) = no exploration. Used to generate more diverse training data.
+    void SetExplorationTemperature(float temperature) { explorationTemperature_ = temperature; }
+
 private:
     void OnNotification(const BuildingNote& note);
     void OnNotification(const ExpeditionNote& note);
@@ -94,6 +99,11 @@ private:
     /// Whether WarnNoBuildOrderModel() already sent its chat message (avoid spamming the chat every
     /// decision interval).
     bool buildOrderModelWarningSent_ = false;
+
+    DeconstructionPlanner deconstructionPlanner_;
+
+    /// See SetExplorationTemperature().
+    float explorationTemperature_ = 0.f;
 };
 
 } // namespace beowulf

@@ -193,6 +193,7 @@ bool ReplaySimulator::ExecuteReplayCommandsForCurrentGF(std::optional<unsigned>&
         return false;
 
     const unsigned curGF = GetCurrentGF();
+    OnGFStart(curGF);
     AsyncChecksum checksum;
     try
     {
@@ -263,6 +264,8 @@ void ReplaySimulator::RegisterNotificationHooks()
     notificationSubscriptions_.push_back(
         notifications.subscribe<ToolNote>([this](const ToolNote& note) { OnToolNote(note, GetCurrentGF()); }));
 }
+
+void ReplaySimulator::OnGFStart(unsigned) {}
 
 void ReplaySimulator::OnGameCommand(const gc::GameCommandPtr&, unsigned, uint8_t)
 {

@@ -1,7 +1,7 @@
 import glob
 import json
 import os
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -93,41 +93,65 @@ def read_buildorder_schema(data_dir: str) -> int:
     return int(meta["global_size"])
 
 
-class BuildOrderDataset(Dataset):
-    """Flattened build-order samples from one or more replay-sim .npz files.
+# Datasets written before the NoOp class existed have no "num_classes"/"noop_label" metadata; they
+# only contain "build X" samples over the 40 BuildingType values.
+LEGACY_BUILDORDER_NUM_CLASSES = 40
 
-    Item = one "what to build next" decision:
+
+def read_buildorder_classes(data_dir: str) -> Tuple[int, Optional[int]]:
+    """(num_classes, noop_label or None) from the first dataset's metadata."""
+    paths = discover_npz(data_dir)
+    with open(_meta_path(paths[0])) as f:
+        meta = json.load(f)["metadata"]
+    noop = meta.get("noop_label")
+    return int(meta.get("num_classes", LEGACY_BUILDORDER_NUM_CLASSES)), (int(noop) if noop is not None else None)
+
+
+class BuildOrderDataset(Dataset):
+    """Build-order samples from one or more replay-sim .npz files, kept as two contiguous arrays
+    (a dataset with NoOp samples easily has ~20k samples per replay, i.e. millions in total).
+
+    Item = one decision interval of one player:
         global:  float32[G]  (game/economy state at the decision point)
-        chosen:  int         (BuildingType enum value that was actually built)
+        chosen:  int         (BuildingType enum value that was built, or the NoOp label =
+                              "built nothing in this interval", see metadata "noop_label")
     """
 
     def __init__(self, npz_paths: List[str]):
         self.global_dim = None
-        self.globals: List[np.ndarray] = []
-        self.chosen: List[int] = []
+        self.num_classes = None
+        globals_: List[np.ndarray] = []
+        chosen: List[np.ndarray] = []
 
         for path in npz_paths:
             g_dim = self._check_schema(_meta_path(path))
             data = np.load(path)
             gl, cb = data["global"], data["chosen_building"]
+            if len(cb) == 0:
+                continue
             if gl.shape[1] != g_dim:
                 raise ValueError(f"Array/metadata dim mismatch in {path}")
-            for i in range(len(cb)):
-                self.globals.append(gl[i].astype(np.float32))
-                self.chosen.append(int(cb[i]))
+            globals_.append(gl.astype(np.float32, copy=False))
+            chosen.append(cb.astype(np.int64))
 
-        if not self.chosen:
+        if not chosen:
             raise ValueError("No usable samples found.")
+        self.globals = np.concatenate(globals_)
+        self.chosen = np.concatenate(chosen)
 
     def _check_schema(self, meta_path: str) -> int:
         with open(meta_path) as f:
             meta = json.load(f)["metadata"]
         g_dim = int(meta["global_size"])
+        num_classes = int(meta.get("num_classes", LEGACY_BUILDORDER_NUM_CLASSES))
         if self.global_dim is None:
             self.global_dim = g_dim
-        elif self.global_dim != g_dim:
+            self.num_classes = num_classes
+        elif self.global_dim != g_dim or self.num_classes != num_classes:
             raise ValueError(
-                f"Schema mismatch in {meta_path}: got (G={g_dim}), expected (G={self.global_dim})."
+                f"Schema mismatch in {meta_path}: got (G={g_dim}, classes={num_classes}), expected "
+                f"(G={self.global_dim}, classes={self.num_classes}). Don't mix datasets with and "
+                "without NoOp samples; regenerate them with the current replay-sim."
             )
         return g_dim
 

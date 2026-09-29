@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 
@@ -112,7 +113,11 @@ std::vector<float> BuildOrderModel::Score(const Observation& obs) const
 
 std::vector<BuildingType> BuildOrderModel::RankBuildingTypes(const Observation& obs) const
 {
-    const std::vector<float> scores = Score(obs);
+    return RankBuildingTypes(Score(obs));
+}
+
+std::vector<BuildingType> BuildOrderModel::RankBuildingTypes(const std::vector<float>& scores) const
+{
     if(scores.empty())
         return {};
 
@@ -124,8 +129,25 @@ std::vector<BuildingType> BuildOrderModel::RankBuildingTypes(const Observation& 
     std::vector<BuildingType> result;
     result.reserve(indices.size());
     for(unsigned idx : indices)
-        result.push_back(static_cast<BuildingType>(idx));
+    {
+        if(idx < BuildOrderNoOpIndex)
+            result.push_back(static_cast<BuildingType>(idx));
+    }
     return result;
+}
+
+float BuildOrderModel::BuildProbability(const std::vector<float>& scores) const
+{
+    if(scores.empty())
+        return 0.f;
+    if(!HasNoOp() || scores.size() <= BuildOrderNoOpIndex)
+        return 1.f;
+    const float maxScore = *std::max_element(scores.begin(), scores.end());
+    double sum = 0.;
+    for(const float s : scores)
+        sum += std::exp(static_cast<double>(s - maxScore));
+    const double pNoOp = std::exp(static_cast<double>(scores[BuildOrderNoOpIndex] - maxScore)) / sum;
+    return static_cast<float>(1. - pNoOp);
 }
 
 } // namespace beowulf

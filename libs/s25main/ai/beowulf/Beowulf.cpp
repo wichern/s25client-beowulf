@@ -4,14 +4,12 @@
 
 #include "ai/beowulf/Beowulf.h"
 
+#include "RttrConfig.h"
+#include "ai/random.h"
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
 #include "buildings/nobHQ.h"
-#include "gameData/BuildingConsts.h"
-#include "gameData/BuildingProperties.h"
-#include "world/GameWorld.h"
-#include "RttrConfig.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
@@ -20,36 +18,53 @@
 #include "notifications/RoadNote.h"
 #include "notifications/ShipNote.h"
 #include "notifications/ToolNote.h"
+#include "world/GameWorld.h"
+#include "gameData/BuildingConsts.h"
+#include "gameData/BuildingProperties.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace beowulf {
 
-namespace {
-// How often (in game frames) we (re-)evaluate whether a new building should be queued.
-constexpr unsigned DecisionIntervalGf = 50;
-} // namespace
-
-Beowulf::Beowulf(const unsigned char playerId,
-                 const GameWorldBase& gwb,
-                 const AI::Level level)
-    : AIPlayer(playerId, gwb, level)
+Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
+    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface())
 {
     NotificationManager& notifications = gwb.GetNotifications();
-    notificationSubscriptions_.push_back(notifications.subscribe<BuildingNote>(
-        [this, playerId](const BuildingNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<ExpeditionNote>(
-        [this, playerId](const ExpeditionNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<NodeNote>(
-        [this](const NodeNote& note) { OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<PlayerNodeNote>(
-        [this, playerId](const PlayerNodeNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<ResourceNote>(
-        [this, playerId](const ResourceNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<RoadNote>(
-        [this, playerId](const RoadNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<ShipNote>(
-        [this, playerId](const ShipNote& note) { if(note.player == playerId) OnNotification(note); }));
-    notificationSubscriptions_.push_back(notifications.subscribe<ToolNote>(
-        [this, playerId](const ToolNote& note) { if(note.player == playerId) OnNotification(note); }));
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
+          if(note.player == playerId)
+              OnNotification(note);
+      }));
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<ExpeditionNote>([this, playerId](const ExpeditionNote& note) {
+          if(note.player == playerId)
+              OnNotification(note);
+      }));
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<NodeNote>([this](const NodeNote& note) { OnNotification(note); }));
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<PlayerNodeNote>([this, playerId](const PlayerNodeNote& note) {
+          if(note.player == playerId)
+              OnNotification(note);
+      }));
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<ResourceNote>([this, playerId](const ResourceNote& note) {
+          if(note.player == playerId)
+              OnNotification(note);
+      }));
+    notificationSubscriptions_.push_back(notifications.subscribe<RoadNote>([this, playerId](const RoadNote& note) {
+        if(note.player == playerId)
+            OnNotification(note);
+    }));
+    notificationSubscriptions_.push_back(notifications.subscribe<ShipNote>([this, playerId](const ShipNote& note) {
+        if(note.player == playerId)
+            OnNotification(note);
+    }));
+    notificationSubscriptions_.push_back(notifications.subscribe<ToolNote>([this, playerId](const ToolNote& note) {
+        if(note.player == playerId)
+            OnNotification(note);
+    }));
 
     // Automatically pick up a trained model without requiring callers to pass a path explicitly. If no
     // model has been placed there (yet), we silently keep using the rule-based BuildLocations fallback.
@@ -60,14 +75,12 @@ Beowulf::Beowulf(const unsigned char playerId,
     LoadBuildOrderModel(GetDefaultBuildOrderModelPath());
 }
 
-Beowulf::~Beowulf()
-{
-}
+Beowulf::~Beowulf() {}
 
 void Beowulf::RunGF(const unsigned gf, bool gfisnwf)
 {
     (void)gfisnwf;
-    if(gf % DecisionIntervalGf == 0)
+    if(gf % BuildOrderDecisionIntervalGf == 0)
         TryBuildNext(gf);
 }
 
@@ -78,7 +91,7 @@ bool Beowulf::LoadBuildLocationModel(const boost::filesystem::path& file)
 
 boost::filesystem::path Beowulf::GetDefaultBuildLocationModelPath()
 {
-    return RttrConfig::GetSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "model.bin";
+    return RttrConfig::GetSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "buildlocation_model.bin";
 }
 
 bool Beowulf::LoadBuildOrderModel(const boost::filesystem::path& file)
@@ -108,19 +121,43 @@ void Beowulf::TryBuildNext(unsigned gf)
     // constructs it with a concrete GameWorld, which GameObserver needs internally.
     const GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
     const Observation obs = observer.BuildOrder();
-    const std::vector<BuildingType> ranked = buildOrderModel_.RankBuildingTypes(obs);
-    if(ranked.empty())
+    const std::vector<float> scores = buildOrderModel_.Score(obs);
+    if(scores.empty())
     {
         // Model loaded but couldn't produce a usable ranking (e.g. dimension mismatch).
         WarnNoBuildOrderModel();
         return;
     }
 
+    // Sample the build/no-build decision from the model's (well calibrated) probability, like the
+    // imitated player: argmax would compare NoOp against each single type and almost never build.
+    const float buildProbability = buildOrderModel_.BuildProbability(scores);
+    if(std::uniform_real_distribution<float>(0.f, 1.f)(AI::getRandomGenerator()) >= buildProbability)
+        return;
+
+    std::vector<BuildingType> ranked = buildOrderModel_.RankBuildingTypes(scores);
+    if(explorationTemperature_ > 0.f && !ranked.empty())
+    {
+        // Exploration (e.g. for AWR training data): sample the type from softmax(scores / T)
+        // instead of taking the best one; the rest keeps its order as fallback.
+        std::vector<double> weights;
+        weights.reserve(ranked.size());
+        const float best = scores[static_cast<unsigned>(ranked.front())];
+        for(const BuildingType type : ranked)
+            weights.push_back(std::exp((scores[static_cast<unsigned>(type)] - best) / explorationTemperature_));
+        const auto idx = std::discrete_distribution<size_t>(weights.begin(), weights.end())(AI::getRandomGenerator());
+        std::rotate(ranked.begin(), ranked.begin() + idx, ranked.begin() + idx + 1);
+    }
+
+    // Only fall back to a few next-best types if the best one can't be placed, to not end up
+    // building something the model considers unlikely.
+    constexpr unsigned maxTypesToTry = 3;
+    unsigned numTried = 0;
     for(const BuildingType type : ranked)
     {
         if(!BuildingProperties::IsValid(type))
             continue;
-        if(TryBuildType(type, *hq, gf))
+        if(TryBuildType(type, *hq, gf) || ++numTried >= maxTypesToTry)
             return;
     }
 }
@@ -192,53 +229,56 @@ MapPoint Beowulf::SelectBuildLocation(BuildingType type, const MapPoint& startFl
     return candidates.empty() ? MapPoint::Invalid() : candidates.front();
 }
 
-
 void Beowulf::OnNotification(const BuildingNote& note)
 {
-    switch (note.type)
+    switch(note.type)
     {
-    case BuildingNote::BuildingSiteAdded:
-    {
-        ConnectBuildingSite(note.pos, note.bld);
-    } break;
-    case BuildingNote::SetBuildingSiteFailed:
-    {
-        // Nothing to do here -- the next decision tick will just rank and try building again.
-    } break;
-    case BuildingNote::DestructionFailed:
-    {
-        // We tried to tear down a building site that couldn't be connected to the road system, but
-        // even that failed (e.g. race with another player). Nothing more we can do about it.
-    } break;
-    case BuildingNote::Constructed:
-    {
-
-    } break;
-    case BuildingNote::Destroyed:
-    {
-
-    } break;
-    case BuildingNote::Captured:
-    {
-
-    } break;
-    case BuildingNote::Lost:
-    {
-
-    } break;
-    case BuildingNote::NoRessources:
-    {
-
-    } break;
-    case BuildingNote::LuaOrder:
-    {
-
-    } break;
-    default:
-    case BuildingNote::LostLand:
-    {
-
-    } break;
+        case BuildingNote::BuildingSiteAdded:
+        {
+            ConnectBuildingSite(note.pos, note.bld);
+        }
+        break;
+        case BuildingNote::SetBuildingSiteFailed:
+        {
+            // Nothing to do here -- the next decision tick will just rank and try building again.
+        }
+        break;
+        case BuildingNote::DestructionFailed:
+        {
+            // We tried to tear down a building site that couldn't be connected to the road system, but
+            // even that failed (e.g. race with another player). Nothing more we can do about it.
+        }
+        break;
+        case BuildingNote::Constructed:
+        {
+        }
+        break;
+        case BuildingNote::Destroyed:
+        {
+        }
+        break;
+        case BuildingNote::Captured:
+        {
+        }
+        break;
+        case BuildingNote::Lost:
+        {
+        }
+        break;
+        case BuildingNote::NoRessources:
+        {
+            deconstructionPlanner_.OnNoMoreResources(note.pos, note.bld);
+        }
+        break;
+        case BuildingNote::LuaOrder:
+        {
+        }
+        break;
+        default:
+        case BuildingNote::LostLand:
+        {
+        }
+        break;
     }
 }
 
@@ -259,19 +299,20 @@ void Beowulf::OnNotification(const PlayerNodeNote& note)
 
 void Beowulf::OnNotification(const RoadNote& note)
 {
-    switch (note.type)
+    switch(note.type)
     {
-    case RoadNote::Constructed:
-    {
-
-    } break;
-    case RoadNote::ConstructionFailed:
-    {
-        // AsciiMap dbgMap(gwb, note.pos, 10);
-        // dbgMap.drawPlayer(GetPlayerId());
-        // dbgMap.write();
-        RTTR_Assert(false);
-    } break;
+        case RoadNote::Constructed:
+        {
+        }
+        break;
+        case RoadNote::ConstructionFailed:
+        {
+            // AsciiMap dbgMap(gwb, note.pos, 10);
+            // dbgMap.drawPlayer(GetPlayerId());
+            // dbgMap.write();
+            RTTR_Assert(false);
+        }
+        break;
     }
 }
 

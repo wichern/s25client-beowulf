@@ -10,7 +10,7 @@
 Runs `replay-sim <replay>` once for every replay file found in --replay-dir (e.g. produced by
 generate_replays.py), in parallel (one per CPU core by default). Each invocation writes a
 `<replay-basename>.npz` / `.json` dataset file into `build_location_dataset/` next to the
-replay-sim binary's data directory (see extras/beowulf-train/README.md for details on the dataset
+replay-sim binary's data directory (see extras/beowulf-train/AGENTS.md for details on the dataset
 format and how to train on it afterwards). Since several replay-sim processes can't share a
 single live progress display, this script shows an htop-style overview instead: one progress bar
 per worker slot (parsed from replay-sim's own live percentage) plus one overall progress bar
@@ -18,7 +18,7 @@ per worker slot (parsed from replay-sim's own live percentage) plus one overall 
 it.
 
 Example:
-    ./generate_dataset.py replays
+    ./data/generate_dataset.py replays
 """
 from __future__ import annotations
 
@@ -33,9 +33,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Optional
 
-from progress_ui import ProgressUI
+# Scripts live in subfolders; make the shared `common` package importable when run directly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+from common.progress_ui import ProgressUI
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _BUILD_DIR_CANDIDATES = ["build_Release", "build", "build_Debug"]
 
 # Matches the "<gf> │ <percent>%" columns of replay-sim's live progress table, e.g. "12,345 │  42.0% │".

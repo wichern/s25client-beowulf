@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ai/beowulf/Observation.h"
+#include "helpers/MaxEnumValue.h"
 #include "gameTypes/BuildingType.h"
 
 #include <boost/filesystem/path.hpp>
@@ -13,11 +14,19 @@
 
 namespace beowulf {
 
+/// Beowulf asks the build-order model for a decision every this many GFs. replay-sim samples the
+/// training data (incl. "build nothing" decisions) at the same cadence, so both must stay in sync.
+constexpr unsigned BuildOrderDecisionIntervalGf = 50;
+
+/// Output/label index of the extra "build nothing now" (NoOp) class, directly after the last
+/// BuildingType value. Models with GetNumBuildingTypes() == BuildOrderNoOpIndex + 1 have it.
+constexpr unsigned BuildOrderNoOpIndex = helpers::NumEnumValues_v<BuildingType>;
+
 /// @brief Loads and evaluates a build-order classifier MLP trained by the beowulf-train pipeline.
 ///
 /// The model scores every building type from the current global/economy state with a plain MLP
 /// (no per-candidate ranking, unlike BuildLocationModel): y = W @ x + b per layer, ReLU between
-/// hidden layers, mirroring the numpy reference forward in extras/beowulf-train/export.py
+/// hidden layers, mirroring the numpy reference forward in extras/beowulf-train/common/export.py
 /// (numpy_forward_buildorder). Weights are loaded from the compact little-endian ".bin" format
 /// also written by that pipeline, so the core library needs no npz/json/zlib dependencies.
 class BuildOrderModel
@@ -39,9 +48,21 @@ public:
     /// observation dimensions do not match.
     std::vector<float> Score(const Observation& obs) const;
 
-    /// Building types ordered by descending model score (best first). Empty if the model isn't
-    /// loaded or the observation doesn't match.
+    /// Whether the model has the extra NoOp ("build nothing now") output.
+    bool HasNoOp() const { return numBuildingTypes_ == BuildOrderNoOpIndex + 1; }
+
+    /// Probability that anything should be built now: 1 - softmax(scores)[NoOp], i.e. NoOp is
+    /// compared against the *sum* of all building types, not against each type individually
+    /// (the latter would almost never build, since the build mass is spread over ~40 types).
+    /// 1 for models without NoOp output, 0 for empty scores.
+    float BuildProbability(const std::vector<float>& scores) const;
+
+    /// Building types ordered by descending model score (best first), without the NoOp output
+    /// (whether to build at all is decided via BuildProbability()).
+    /// Empty if the model isn't loaded or the observation doesn't match.
     std::vector<BuildingType> RankBuildingTypes(const Observation& obs) const;
+    /// Same, for scores already computed via Score().
+    std::vector<BuildingType> RankBuildingTypes(const std::vector<float>& scores) const;
 
 private:
     struct Layer

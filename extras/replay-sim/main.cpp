@@ -2,19 +2,20 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "ReplaySimulator.h"
 #include "DatasetWriter.h"
+#include "ReplaySimulator.h"
 
 #include "AsciiMap.h"
+#include "GameCommandViewer.h"
 #include "GameCommands.h"
+#include "PointOutput.h"
 #include "RTTR_Version.h"
 #include "RttrConfig.h"
-#include "files.h"
-#include "s25util/System.h"
-#include "GameCommandViewer.h"
+#include "ai/beowulf/BuildOrderModel.h"
+#include "ai/beowulf/EconomyMetrics.h"
 #include "ai/beowulf/GameObserver.h"
 #include "buildings/nobHQ.h"
-#include "PointOutput.h"
+#include "files.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
@@ -23,6 +24,8 @@
 #include "notifications/RoadNote.h"
 #include "notifications/ShipNote.h"
 #include "notifications/ToolNote.h"
+#include "gameTypes/AIInfo.h"
+#include "s25util/System.h"
 
 #include <boost/filesystem/operations.hpp>
 #include <boost/nowide/args.hpp>
@@ -31,6 +34,7 @@
 #include <boost/program_options.hpp>
 
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,45 +43,98 @@ namespace bnw = boost::nowide;
 namespace bfs = boost::filesystem;
 namespace po = boost::program_options;
 
+namespace {
+const char* AITypeName(AI::Type type)
+{
+    switch(type)
+    {
+        case AI::Type::Default: return "aijh";
+        case AI::Type::Beowulf: return "beowulf";
+        case AI::Type::Dummy: return "dummy";
+    }
+    return "unknown";
+}
+} // namespace
+
 class ReplaySimulatorBuildLocationObserver : public ReplaySimulator
 {
 public:
     ReplaySimulatorBuildLocationObserver(const bfs::path& replayPath, DatasetWriter& datasetWriter)
         : ReplaySimulator(replayPath), datasetWriter_(datasetWriter)
+    {}
+
+    // Build-order samples mirror Beowulf's decision loop: every BuildOrderDecisionIntervalGf GFs, each
+    // player observes the state and decides what to build -- or to build nothing. The observation
+    // taken at the start of an interval is labelled with the first building site the player placed
+    // within that interval, or with NoOp if it placed none. Further sites placed in the same
+    // interval become extra samples with the same (interval-start) observation, so no build
+    // decision is lost.
+    void OnGFStart(unsigned curGF) override
     {
+        if(curGF % beowulf::BuildOrderDecisionIntervalGf != 0)
+            return;
+
+        const auto& world = game_->world_;
+        pendingBuildOrder_.resize(world.GetNumPlayers());
+        for(unsigned playerId = 0; playerId < world.GetNumPlayers(); ++playerId)
+        {
+            PendingBuildOrderSample& pending = pendingBuildOrder_[playerId];
+            if(pending.obs && !pending.labelled)
+                datasetWriter_.AddBuildOrderNoOpSample(*pending.obs, pending.gf, playerId);
+            pending = PendingBuildOrderSample();
+
+            const GamePlayer& player = world.GetPlayer(playerId);
+            if(!player.isUsed() || player.IsDefeated())
+                continue;
+            beowulf::GameObserver observer(world, playerId, curGF);
+            pending.obs = observer.BuildOrder();
+            pending.gf = curGF;
+        }
+
+        RecordMetricsStep(curGF);
     }
 
     void OnGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId) override
     {
         gc::GameCommandViewer viewer(cmd);
 
-        if (viewer.GetType() == gc::GCType::SetBuildingsite)
+        if(viewer.GetType() == gc::GCType::SetBuildingsite)
         {
             // Build-order sample: what building type did the player choose to build next, given the
             // current game/economy state?
+            PendingBuildOrderSample* pending =
+              playerId < pendingBuildOrder_.size() ? &pendingBuildOrder_[playerId] : nullptr;
+            if(pending && pending->obs)
+            {
+                // Further sites of the same interval reuse the interval-start observation: a
+                // command-time observation would already contain the sites placed moments before
+                // (AIJH places them in bursts), teaching the model "open sites > 0 => build more".
+                datasetWriter_.AddBuildOrderSample(viewer.GetBuildingType(), *pending->obs, pending->gf, playerId);
+                pending->labelled = true;
+            } else
             {
                 beowulf::GameObserver observer(game_->world_, playerId, curGF);
-                const beowulf::Observation buildOrderObs = observer.BuildOrder();
-                datasetWriter_.AddBuildOrderSample(viewer.GetBuildingType(), buildOrderObs);
+                datasetWriter_.AddBuildOrderSample(viewer.GetBuildingType(), observer.BuildOrder(), curGF, playerId);
             }
 
             const MapPoint warehousePos = GetNearestWarehouse(viewer.GetPoint(), playerId);
-            if (!warehousePos.isValid())
+            if(!warehousePos.isValid())
                 return;
 
             beowulf::GameObserver observer(game_->world_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
-            beowulf::Observation obs = observer.BuildLocations(warehousePos, viewer.GetBuildingType(), &buildLocationPoints);
+            beowulf::Observation obs =
+              observer.BuildLocations(warehousePos, viewer.GetBuildingType(), &buildLocationPoints);
 
             // It may happen, that the command position is not in the candidate list,
             // e.g. if the player has set an invalid position
             // (too far away from a warehouse, not connectable).
             const MapPoint cmdPt = viewer.GetPoint();
-            for (unsigned i = 0; i < buildLocationPoints.size(); ++i)
+            for(unsigned i = 0; i < buildLocationPoints.size(); ++i)
             {
-                if (buildLocationPoints[i] == cmdPt)
+                if(buildLocationPoints[i] == cmdPt)
                 {
-                    datasetWriter_.AddBuildLocationSample(viewer.GetBuildingType(), obs, i);
+                    datasetWriter_.AddBuildLocationSample(viewer.GetBuildingType(), obs, i, curGF, playerId);
                     break;
                 }
             }
@@ -126,12 +183,52 @@ public:
         RTTR_UNUSED(curGF);
     }
 
-    const GlobalGameSettings& GetGameSettings() const
+    const GlobalGameSettings& GetGameSettings() const { return game_->ggs_; }
+
+    /// Players of the replay as needed for DatasetWriter::SetPlayers, valid after Run().
+    std::vector<DatasetWriter::PlayerDesc> GetPlayerDescs() const
     {
-        return game_->ggs_;
+        const auto& world = game_->world_;
+        std::vector<DatasetWriter::PlayerDesc> players;
+        players.reserve(world.GetNumPlayers());
+        for(unsigned i = 0; i < world.GetNumPlayers(); ++i)
+        {
+            const GamePlayer& player = world.GetPlayer(i);
+            players.push_back({player.name, AITypeName(player.aiInfo.type)});
+        }
+        return players;
     }
 
 private:
+    struct PendingBuildOrderSample
+    {
+        std::optional<beowulf::Observation> obs;
+        unsigned gf = 0;
+        bool labelled = false;
+    };
+
+    std::vector<PendingBuildOrderSample> pendingBuildOrder_;
+
+    /// Records one metrics time-series step (see beowulf::EconomyMetric) for all players.
+    void RecordMetricsStep(unsigned curGF)
+    {
+        const auto& world = game_->world_;
+        if(!metricsTracker_)
+            metricsTracker_.emplace(world.GetNumPlayers());
+        metricsTracker_->Update(world);
+
+        std::vector<float> metrics;
+        metrics.reserve(world.GetNumPlayers() * beowulf::NumEconomyMetrics);
+        for(unsigned playerId = 0; playerId < world.GetNumPlayers(); ++playerId)
+        {
+            const std::vector<float> playerMetrics = metricsTracker_->Get(world, playerId);
+            metrics.insert(metrics.end(), playerMetrics.begin(), playerMetrics.end());
+        }
+        datasetWriter_.AddMetricsStep(curGF, std::move(metrics));
+    }
+
+    std::optional<beowulf::EconomyMetricsTracker> metricsTracker_;
+
     struct BuildTraceState
     {
         MapPoint lastPoint = MapPoint::Invalid();
@@ -150,10 +247,10 @@ private:
         const GamePlayer& player = world.GetPlayer(playerId);
 
         const auto& buildings = player.GetBuildingRegister();
-        for (const auto* bld : buildings.GetStorehouses())
+        for(const auto* bld : buildings.GetStorehouses())
         {
             unsigned distance = world.CalcDistance(pt, bld->GetPos());
-            if (distance < minDistance)
+            if(distance < minDistance)
             {
                 minDistance = distance;
                 nearestWarehouse = bld->GetPos();
@@ -226,18 +323,19 @@ int main(int argc, char** argv)
 
         datasetWriter.Begin();
         simulator.Run();
+        datasetWriter.SetPlayers(simulator.GetPlayerDescs());
 
         // create basename from replay filename
         std::string basename = bfs::path(replayPath).stem().string();
 
         // create output_directory if it does not exist
         bfs::path output_directory = RTTRCONFIG.ExpandPath("build_location_dataset");
-        if (!bfs::exists(output_directory))
+        if(!bfs::exists(output_directory))
             bfs::create_directories(output_directory);
         datasetWriter.FinishBuildLocation(output_directory, basename, simulator.GetGameSettings());
 
         bfs::path buildOrderOutputDirectory = RTTRCONFIG.ExpandPath("build_order_dataset");
-        if (!bfs::exists(buildOrderOutputDirectory))
+        if(!bfs::exists(buildOrderOutputDirectory))
             bfs::create_directories(buildOrderOutputDirectory);
         datasetWriter.FinishBuildOrder(buildOrderOutputDirectory, basename, simulator.GetGameSettings());
     } catch(const std::exception& e)

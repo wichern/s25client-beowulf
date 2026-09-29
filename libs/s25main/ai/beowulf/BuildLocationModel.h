@@ -18,7 +18,7 @@ namespace beowulf {
 ///
 /// The model scores each candidate location of an Observation with a permutation-invariant,
 /// shared MLP over the concatenation [global ++ candidate (++ building embedding)]. It mirrors
-/// the numpy reference forward in extras/beowulf-train/export.py (y = W @ x + b per layer, ReLU
+/// the numpy reference forward in extras/beowulf-train/common/export.py (y = W @ x + b per layer, ReLU
 /// between hidden layers). Weights are loaded from the compact little-endian ".bin" format also
 /// written by that pipeline, so the core library needs no npz/json/zlib dependencies.
 class BuildLocationModel

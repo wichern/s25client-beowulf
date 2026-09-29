@@ -35,6 +35,10 @@ public:
     /// Print the current game state as an ASCII map to stdout.
     void PrintAsciiMap() const;
 
+    /// Write a machine-readable summary of the current game state (GF, whether the objective was
+    /// reached, winner, per-player statistics) as JSON, e.g. for benchmark scripts.
+    void WriteResultJson(const boost::filesystem::path& path, unsigned maxGF) const;
+
 private:
     void PrintState();
 

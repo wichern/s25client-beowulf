@@ -5,19 +5,24 @@
 #include "HeadlessGame.h"
 #include "AsciiMap.h"
 #include "EventManager.h"
+#include "GamePlayer.h"
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
 #include "Savegame.h"
 #include "factories/AIFactory.h"
+#include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
 #include "gameTypes/MapInfo.h"
+#include "gameTypes/StatisticTypes.h"
 #include "gameData/GameConsts.h"
 #include "s25util/colors.h"
+#include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <chrono>
 #include <cstdio>
+#include <optional>
 #include <sstream>
 #ifdef WIN32
 #    include "Windows.h"
@@ -177,6 +182,99 @@ void HeadlessGame::PrintAsciiMap() const
     for(unsigned playerId = 0; playerId < world_.GetNumPlayers(); ++playerId)
         map.drawPlayer(playerId);
     map.write(bnw::cout);
+}
+
+namespace {
+const char* AITypeName(AI::Type type)
+{
+    switch(type)
+    {
+        case AI::Type::Default: return "aijh";
+        case AI::Type::Beowulf: return "beowulf";
+        case AI::Type::Dummy: return "dummy";
+    }
+    return "unknown";
+}
+
+const char* StatisticName(StatisticType type)
+{
+    switch(type)
+    {
+        case StatisticType::Country: return "country";
+        case StatisticType::Buildings: return "buildings";
+        case StatisticType::Inhabitants: return "inhabitants";
+        case StatisticType::Merchandise: return "merchandise";
+        case StatisticType::Military: return "military";
+        case StatisticType::Gold: return "gold";
+        case StatisticType::Productivity: return "productivity";
+        case StatisticType::Vanquished: return "vanquished";
+        case StatisticType::Tournament: return "tournament";
+    }
+    return "unknown";
+}
+
+std::string JsonEscape(const std::string& str)
+{
+    std::string result;
+    for(const char c : str)
+    {
+        if(c == '"' || c == '\\')
+            result += '\\';
+        if(static_cast<unsigned char>(c) >= 0x20)
+            result += c;
+    }
+    return result;
+}
+} // namespace
+
+void HeadlessGame::WriteResultJson(const bfs::path& path, unsigned maxGF) const
+{
+    // Same rule as Game::CheckObjective (no teams in ai-battle): the alive player with the most land.
+    std::optional<unsigned> leader;
+    unsigned maxCountry = 0;
+    for(unsigned i = 0; i < world_.GetNumPlayers(); ++i)
+    {
+        const GamePlayer& player = world_.GetPlayer(i);
+        const unsigned country = player.GetStatisticCurrentValue(StatisticType::Country);
+        if(!player.IsDefeated() && country > maxCountry)
+        {
+            maxCountry = country;
+            leader = i;
+        }
+    }
+    const bool finished = game_.IsGameFinished();
+
+    bnw::ofstream out(path);
+    if(!out)
+        throw std::runtime_error("Could not open result file " + path.string());
+
+    const auto optToJson = [](const std::optional<unsigned>& v) {
+        return v ? std::to_string(*v) : std::string("null");
+    };
+    out << "{\n";
+    out << "  \"gf\": " << em_.GetCurrentGF() << ",\n";
+    out << "  \"max_gf\": " << maxGF << ",\n";
+    out << "  \"map\": \"" << JsonEscape(map_.filename().string()) << "\",\n";
+    out << "  \"finished\": " << (finished ? "true" : "false") << ",\n";
+    out << "  \"winner\": " << optToJson(finished ? leader : std::nullopt) << ",\n";
+    out << "  \"leader\": " << optToJson(leader) << ",\n";
+    out << "  \"players\": [\n";
+    for(unsigned i = 0; i < world_.GetNumPlayers(); ++i)
+    {
+        const GamePlayer& player = world_.GetPlayer(i);
+        out << "    {\"id\": " << i << ", \"name\": \"" << JsonEscape(player.name) << "\", \"ai\": \""
+            << AITypeName(player.aiInfo.type) << "\", \"defeated\": " << (player.IsDefeated() ? "true" : "false")
+            << ", \"stats\": {";
+        bool first = true;
+        for(const auto stat : helpers::enumRange<StatisticType>())
+        {
+            out << (first ? "" : ", ") << '"' << StatisticName(stat) << "\": " << player.GetStatisticCurrentValue(stat);
+            first = false;
+        }
+        out << "}}" << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
+    }
+    out << "  ]\n";
+    out << "}\n";
 }
 
 void HeadlessGame::SaveGame(const bfs::path& path) const
