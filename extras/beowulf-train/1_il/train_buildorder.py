@@ -240,7 +240,7 @@ def main():
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch-size", type=int, default=512)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--hidden", type=int, nargs="+", default=[128, 128])
+    ap.add_argument("--hidden", type=int, nargs="+", default=[256, 256])
     ap.add_argument("--val-frac", type=float, default=0.2)
     ap.add_argument("--num-building-types", type=int, default=None,
                     help="Number of output classes (default: from dataset metadata, 41 = 40 BuildingTypes + NoOp)")

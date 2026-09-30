@@ -2,27 +2,29 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "ai/beowulf/BuildLocations.h"
-#include "ai/beowulf/RoadBuilder.h"
-#include "ai/beowulf/Beowulf.h"
-#include "ai/beowulf/GameObserver.h"
-#include "enum_cast.hpp"
 #include "AsciiMap.h"
-#include "factories/AIFactory.h"
-#include "buildings/nobHQ.h"
+#include "PointOutput.h"
+#include "ai/beowulf/Beowulf.h"
+#include "ai/beowulf/BuildLocations.h"
+#include "ai/beowulf/GameObserver.h"
+#include "ai/beowulf/RoadBuilder.h"
 #include "buildings/noBuildingSite.h"
+#include "buildings/nobHQ.h"
+#include "enum_cast.hpp"
+#include "factories/AIFactory.h"
 #include "factories/BuildingFactory.h"
-#include "notifications/BuildingNote.h"
-#include "nodeObjs/noFlag.h"
-#include "gameData/BuildingProperties.h"
 #include "network/GameMessage_Chat.h"
-#include "nodeObjs/noTree.h"
+#include "notifications/BuildingNote.h"
 #include "worldFixtures/WorldWithGCExecution.h"
+#include "nodeObjs/noFlag.h"
+#include "nodeObjs/noTree.h"
+#include "gameData/BuildingProperties.h"
 #include <boost/filesystem/operations.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/test/unit_test.hpp>
 #include <array>
 #include <cstdint>
+#include <set>
 
 BOOST_AUTO_TEST_SUITE(BeowulfBuildLocations)
 
@@ -44,7 +46,8 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
 
         // Check for duplicates
         std::set<unsigned> set;
-        for (const MapPoint& pt : bl.Get(BuildingQuality::Hut)) {
+        for(const MapPoint& pt : bl.Get(BuildingQuality::Hut))
+        {
             unsigned idx = world.GetIdx(pt);
             BOOST_REQUIRE(set.find(idx) == set.end());
             set.insert(idx);
@@ -63,7 +66,8 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
 
         // no duplicates:
         std::set<unsigned> set;
-        for (const MapPoint& pt : bl.Get(BuildingQuality::Hut)) {
+        for(const MapPoint& pt : bl.Get(BuildingQuality::Hut))
+        {
             unsigned idx = world.GetIdx(pt);
             BOOST_REQUIRE(set.find(idx) == set.end());
             set.insert(idx);
@@ -94,7 +98,8 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
 
         // no duplicates:
         std::set<unsigned> set;
-        for (const MapPoint& pt : bl.Get(BuildingQuality::Hut)) {
+        for(const MapPoint& pt : bl.Get(BuildingQuality::Hut))
+        {
             unsigned idx = world.GetIdx(pt);
             BOOST_REQUIRE(set.find(idx) == set.end());
             set.insert(idx);
@@ -113,10 +118,58 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
     }
 }
 
+// CalculateForPlayer searches around the HQ and every military building at the territory border, never
+// returns a location twice and respects the location cap.
+BOOST_FIXTURE_TEST_CASE(CalculateForPlayerUsesAllSearchCenters, BiggerWorldWithGCExecution)
+{
+    const auto centersBefore = beowulf::BuildLocations::GetSearchCenters(world, curPlayer);
+    BOOST_REQUIRE_EQUAL(centersBefore.size(), 1u);
+    BOOST_TEST(centersBefore.front().first == world.GetNeighbour(hqPos, Direction::SouthEast));
+
+    // Only the HQ: same as a single search around its flag
+    {
+        beowulf::BuildLocations single(world, curPlayer);
+        single.Calculate(centersBefore.front().first, BuildingQuality::Hut,
+                         beowulf::BuildLocations::WarehouseSearchRadius);
+        beowulf::BuildLocations all(world, curPlayer);
+        all.CalculateForPlayer(BuildingQuality::Hut);
+        BOOST_TEST((all.Get() == single.Get()));
+    }
+
+    // No mine spots on this flat map: mines must not be offered on hut/house/castle spots
+    {
+        beowulf::BuildLocations mines(world, curPlayer);
+        mines.CalculateForPlayer(BuildingQuality::Mine);
+        BOOST_TEST(mines.GetSize() == 0u);
+    }
+
+    // A (not yet occupied, hence without own territory) military building is always at the border
+    const MapPoint milPt = hqPos + MapPoint(4, 0);
+    BOOST_REQUIRE(BuildingFactory::CreateBuilding(world, BuildingType::Barracks, milPt, curPlayer, Nation::Romans));
+    const auto centers = beowulf::BuildLocations::GetSearchCenters(world, curPlayer);
+    BOOST_REQUIRE_EQUAL(centers.size(), 2u);
+    BOOST_TEST(centers[1].first == world.GetNeighbour(milPt, Direction::SouthEast));
+    BOOST_TEST(centers[1].second == beowulf::BuildLocations::BorderMilitarySearchRadius);
+
+    constexpr unsigned maxLocations = 20;
+    beowulf::BuildLocations bl(world, curPlayer, true, maxLocations);
+    bl.CalculateForPlayer(BuildingQuality::Hut);
+    BOOST_TEST(bl.GetSize() == maxLocations);
+    // Round robin: the nearest locations of the military building are included although the HQ alone
+    // would fill the cap
+    beowulf::BuildLocations nearMil(world, curPlayer, true, 3);
+    nearMil.Calculate(centers[1].first, BuildingQuality::Hut, centers[1].second);
+    const std::vector<MapPoint> all = bl.Get();
+    for(const MapPoint& pt : nearMil.Get())
+        BOOST_TEST((std::find(all.begin(), all.end(), pt) != all.end()));
+    std::set<unsigned> set;
+    for(const MapPoint& pt : bl.Get(BuildingQuality::Hut))
+        BOOST_TEST(set.insert(world.GetIdx(pt)).second);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 //-----------------------------------------------------------------------------
-
 
 BOOST_AUTO_TEST_SUITE(BeowulfRoadBuilder)
 
@@ -129,14 +182,14 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
     MapPoint hqFlag = beowulf->getAIInterface().GetHeadquarter()->GetFlagPos();
 
     beowulf::RoadBuilder builder(world);
-    
+
     // Can connect flag to itself
     BOOST_REQUIRE(builder.CanConnect(hqFlag, hqFlag));
-    
+
     // Can connect two flags
     world.SetFlag({17, 12}, beowulf->GetPlayerId());
     BOOST_REQUIRE(builder.CanConnect({15, 12}, hqFlag));
-    
+
     // Can connect two non existing points
     BOOST_REQUIRE(builder.CanConnect({16, 12}, {10, 14}));
 
@@ -147,18 +200,19 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
     std::vector<Direction> route;
     BOOST_REQUIRE(builder.FindConnectionToNearestFlag({17, 12}, &route, beowulf::RoadBuilder::ShortestNoFlags));
     world.BuildRoad(beowulf->GetPlayerId(), false, {17, 12}, route);
-    
+
     map.clear();
     map.drawPlayer(beowulf->GetPlayerId());
     map.write();
 
     std::vector<MapPoint> flags;
     world.SetFlag({20, 12}, beowulf->GetPlayerId());
-    BOOST_REQUIRE(builder.FindConnectionToNearestFlag({20, 12}, &route, beowulf::RoadBuilder::ShortestTwoSegmentFlags, &flags));
+    BOOST_REQUIRE(
+      builder.FindConnectionToNearestFlag({20, 12}, &route, beowulf::RoadBuilder::ShortestTwoSegmentFlags, &flags));
     world.BuildRoad(beowulf->GetPlayerId(), false, {20, 12}, route);
-    for (const auto& flag : flags)
+    for(const auto& flag : flags)
         world.SetFlag(flag, beowulf->GetPlayerId());
-    
+
     map.clear();
     map.drawPlayer(beowulf->GetPlayerId());
     map.write();
@@ -166,17 +220,18 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
     world.SetFlag({14, 13}, beowulf->GetPlayerId());
     BOOST_REQUIRE(builder.FindConnectionToNearestFlag({14, 13}, &route, beowulf::RoadBuilder::ShortestNoFlags));
     world.BuildRoad(beowulf->GetPlayerId(), false, {14, 13}, route);
-    
+
     map.clear();
     map.drawPlayer(beowulf->GetPlayerId());
     map.write();
 
     // Using anticipated buildings at 19,9
     beowulf::RoadBuilder builder_anticipated(world, {19, 9}, BuildingQuality::House);
-    BOOST_REQUIRE(builder_anticipated.FindConnectionToNearestFlag({20, 10}, &route, beowulf::RoadBuilder::ShortestNoFlags));
+    BOOST_REQUIRE(
+      builder_anticipated.FindConnectionToNearestFlag({20, 10}, &route, beowulf::RoadBuilder::ShortestNoFlags));
     world.SetFlag({20, 10}, beowulf->GetPlayerId());
     world.BuildRoad(beowulf->GetPlayerId(), false, {20, 10}, route);
-    
+
     map.clear();
     map.drawPlayer(beowulf->GetPlayerId());
     map.write();
@@ -212,7 +267,8 @@ boost::filesystem::path WriteAlwaysBuildModel(size_t globalDim, BuildingType typ
     std::vector<float> bias(numOut, 0.f);
     bias[rttr::enum_cast(type)] = 10.f;
     bias[beowulf::BuildOrderNoOpIndex] = -10.f;
-    os.write(reinterpret_cast<const char*>(weights.data()), static_cast<std::streamsize>(weights.size() * sizeof(float)));
+    os.write(reinterpret_cast<const char*>(weights.data()),
+             static_cast<std::streamsize>(weights.size() * sizeof(float)));
     os.write(reinterpret_cast<const char*>(bias.data()), static_cast<std::streamsize>(bias.size() * sizeof(float)));
     return file;
 }
@@ -340,6 +396,47 @@ void PublishNoResourcesAndExecute(GameWorld& world, AIPlayer& ai, unsigned char 
 } // namespace
 
 // A building without resources whose flag is a dead end is removed together with its flag/road.
+namespace {
+/// Runs Beowulf (without a BuildOrderModel, so it only manages settings) for 'numGFs' GFs, executing
+/// its commands like the game loop does.
+void RunBeowulfSettingsOnly(WorldWithGCExecution<1, 24, 22>& fixture, bool economyEnabled, unsigned numGFs)
+{
+    beowulf::Beowulf ai(fixture.curPlayer, fixture.world, AI::Level::Hard);
+    BOOST_REQUIRE(!ai.LoadBuildOrderModel("/does/not/exist.bin"));
+    ai.SetEconomyManagementEnabled(economyEnabled);
+    for(unsigned gf = 0; gf < numGFs; ++gf)
+    {
+        std::vector<gc::GameCommandPtr> aiGcs = ai.FetchGameCommands();
+        fixture.em.ExecuteNextGF();
+        ai.RunGF(fixture.em.GetCurrentGF(), gf % 20 == 0);
+        for(gc::GameCommandPtr& gc : aiGcs)
+            gc->Execute(fixture.world, fixture.curPlayer);
+    }
+}
+} // namespace
+
+// The rule-based EconomyManager (port of AIJH's AdjustSettings) sets the military settings within
+// its adjust interval: no frontier -> weak soldiers first (1 = 0), 3 = 5 (the defaults are 3 and 3).
+BOOST_FIXTURE_TEST_CASE(EconomyManagerAdjustsMilitarySettings, BiggerWorldWithGCExecution)
+{
+    const GamePlayer& player = world.GetPlayer(curPlayer);
+    BOOST_TEST_REQUIRE(player.GetMilitarySetting(1) == 3u);
+    BOOST_TEST_REQUIRE(player.GetMilitarySetting(3) == 3u);
+
+    RunBeowulfSettingsOnly(*this, true, 400);
+    BOOST_TEST(player.GetMilitarySetting(1) == 0u);
+    BOOST_TEST(player.GetMilitarySetting(3) == 5u);
+    BOOST_TEST(player.GetMilitarySetting(7) == 8u);
+}
+
+BOOST_FIXTURE_TEST_CASE(EconomyManagerCanBeDisabled, BiggerWorldWithGCExecution)
+{
+    RunBeowulfSettingsOnly(*this, false, 400);
+    const GamePlayer& player = world.GetPlayer(curPlayer);
+    BOOST_TEST(player.GetMilitarySetting(1) == 3u);
+    BOOST_TEST(player.GetMilitarySetting(3) == 3u);
+}
+
 BOOST_FIXTURE_TEST_CASE(NoResourcesDemolishesBuildingAndDeadEndFlag, BiggerWorldWithGCExecution)
 {
     beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
@@ -371,12 +468,43 @@ BOOST_FIXTURE_TEST_CASE(NoResourcesKeepsWoodcutterNearForester, BiggerWorldWithG
 {
     beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
     const MapPoint bldPos = CreateConnectedWoodcutter(world, curPlayer, hqPos);
-    BuildingFactory::CreateBuilding(world, BuildingType::Forester, bldPos + MapPoint(0, 4), curPlayer,
-                                    Nation::Romans);
+    BuildingFactory::CreateBuilding(world, BuildingType::Forester, bldPos + MapPoint(0, 4), curPlayer, Nation::Romans);
 
     PublishNoResourcesAndExecute(world, ai, curPlayer, bldPos, BuildingType::Woodcutter);
 
     BOOST_TEST(world.GetSpecObj<noBuilding>(bldPos));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(BeowulfGameObserver)
+
+using BiggerWorldWithGCExecution = WorldWithGCExecution<1, 24, 22>;
+
+// All global features are normalized to [0, 1]; candidate features to [0, 1] or -1 ("not applicable").
+BOOST_FIXTURE_TEST_CASE(FeaturesAreNormalized, BiggerWorldWithGCExecution)
+{
+    // Some military buildings (occupied or not) and a usual building without worker
+    BOOST_REQUIRE(BuildingFactory::CreateBuilding(world, BuildingType::Barracks, hqPos + MapPoint(4, 0), curPlayer,
+                                                  Nation::Romans));
+    BOOST_REQUIRE(BuildingFactory::CreateBuilding(world, BuildingType::Woodcutter, hqPos + MapPoint(-4, 0), curPlayer,
+                                                  Nation::Romans));
+
+    const beowulf::GameObserver observer(world, curPlayer, 1234);
+    const beowulf::Observation buildOrder = observer.BuildOrder();
+    // generic (4) + inventory (40 goods + 38 jobs) + buildings (2 * 39 + 1) + territory (15) + military (16)
+    // + economy (4), see extras/beowulf-train/common/feature_names.py
+    BOOST_TEST(buildOrder.global.size() == 196u);
+    for(const float value : buildOrder.global)
+        BOOST_TEST((value >= 0.f && value <= 1.f));
+
+    const beowulf::Observation buildLocations = observer.BuildLocations(BuildingType::Woodcutter);
+    BOOST_TEST(buildLocations.global.size() == 84u);
+    for(const float value : buildLocations.global)
+        BOOST_TEST((value >= 0.f && value <= 1.f));
+    BOOST_TEST_REQUIRE(buildLocations.numCandidates > 0u);
+    for(const float value : buildLocations.candidates)
+        BOOST_TEST(((value >= 0.f && value <= 1.f) || value == -1.f));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

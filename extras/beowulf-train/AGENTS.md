@@ -58,13 +58,47 @@ classification. For one decision the game provides:
 - the index of the candidate that was actually built (the label).
 
 **BuildOrder** is a plain **multi-class classification**: given the same kind of global state
-`G` (game phase, inventory, existing building counts and open building sites per type, and territory stats — available
-raw resources, available build locations per `BuildingQuality`, distance to the nearest enemy),
-which building *type* did the player choose to build next? There is no candidate set here — the
-label is simply the `BuildingType` that was built.
+`G` (game phase, inventory, existing building counts and open building sites per type, territory
+stats — available raw resources, available build locations per `BuildingQuality`, distance to the
+nearest enemy —, military state and economy state, see below), which building *type* did the
+player choose to build next? There is no candidate set here — the label is simply the
+`BuildingType` that was built.
 
-All features are already normalized on the C++ side (`GameObserver::Normalize`), so no extra
-preprocessing is needed here — training uses exactly the values the game produces at runtime.
+All features are already normalized on the C++ side, so no extra preprocessing is needed here —
+training uses exactly the values the game produces at runtime. Ratios/distances use
+`GameObserver::Normalize` (linear, clamped); counts (inventory goods/jobs, buildings/sites per
+type, soldiers, ...) use `NormalizeLog(v, cap) = min(1, log1p(v) / log1p(cap))` with fixed caps
+(`GameObserver.h`: `MaxInventoryGoods` 5000, `MaxInventoryJobs` 2000, `MaxBuildingsPerType` 30,
+`MaxBuildingSitesPerType` 10, `MaxBuildingSitesTotal` 40, `MaxSoldiersPerRank` 200,
+`MaxMilitaryBuildings` 60, ...). Log scaling keeps the small counts that matter for decisions
+(0 vs. 1 vs. 3 sawmills) distinguishable while still mapping large late-game stocks into [0, 1];
+`BeowulfGameObserver/FeaturesAreNormalized` checks that every feature is in [0, 1].
+
+BuildOrder global layout (196 = generic + inventory + buildings/sites + territory + military +
+economy, names in `common/feature_names.py`):
+
+- **military** (`FillPlayerMilitary`, 16): soldiers per rank in warehouses (5) and in military
+  buildings (5), military buildings per `FrontierDistance` (Far/Mid/Harbor/Near, 4), visible enemy
+  military buildings within 20 of own military buildings/warehouses, land share vs. the strongest
+  enemy.
+- **economy** (`FillPlayerEconomy`, 4): unoccupied production buildings, those of them whose worker
+  *and* tool are missing from the warehouses, unoccupied military buildings, mean productivity.
+
+The BuildLocation global block (84) contains no military/economy features; its candidate
+features (14) are unchanged.
+
+**Candidate search** (shared by Beowulf *and* replay-sim, so the label never influences the
+search space): `BuildLocations::CalculateForPlayer` searches around several **search centers**
+(`GetSearchCenters`: the flags of all storehouses — HQ, warehouses, harbors — within
+`WarehouseSearchRadius` 40, then all military buildings that have non-owned land within their
+military radius + 1, i.e. sit at the territory border, within `BorderMilitarySearchRadius` 20).
+The per-center results are merged round-robin (dedup across centers), so every center contributes
+equally, until `GameObserver::MaxBuildLocationCandidates` (1024) is reached; only the selected
+points get the expensive road-connectivity check. Before this, replay-sim searched around the
+storehouse nearest to the *chosen* point while Beowulf always searched around the HQ, so
+border military sites vanished from Beowulf's candidates and its land stagnated. The same rework
+fixed a BQ bug: mines were accepted on every hut+ spot (`bq < minBq` with enum order
+`Nothing, Flag, Mine, Hut, ...`), now `canUseBq`.
 
 ### Models
 
@@ -105,7 +139,8 @@ loss   = CrossEntropy( softmax(logits), chosen_building )
 | `1_il/retrain.sh` | Full step-1 run: build tools → datasets → train both → copy `.bin` into the engine. |
 | `2_awr/`, `3_rl/` | Planned steps; only a README with the plan so far. |
 | `analysis/sensitivity_analysis.py` | Explains one decision via exact gradient × input (plus contrastive candidate comparison for BuildLocation). |
-| `analysis/benchmark.py` | Plays N 1v1 games (default Beowulf vs. AIJH, seats alternate) via `ai-battle --result-json`, reports wins/losses/timeout leads, score with 95% Wilson CI and mean end stats; writes `<out-dir>/summary.json`. `--summarize-only` re-aggregates, `--keep-replays` also records replays. |
+| `analysis/benchmark.py` | Plays N 1v1 games (default Beowulf vs. AIJH, seats alternate) via `ai-battle --result-json`, reports wins/losses/timeout leads, score with 95% Wilson CI, mean end stats, metrics at fixed GFs (`--checkpoints`, from the `--stats-interval` series) and end buildings per type; writes `<out-dir>/summary.json`. `--summarize-only` re-aggregates, `--keep-replays` also records replays. Ablations/model A-B: `--beowulf-buildlocation model\|rule`, `--beowulf-economy on\|off`, `--beowulf-temperature`, `--beowulf-buildorder-model`/`--beowulf-buildlocation-model <.bin>`. |
+| `analysis/sweep.py` | Hyperparameter sweep: trains a grid (or `--random N` subset) over `--hidden`/`--lr`/`--batch-size` (+ `--building-embed`) in parallel into `sweeps/<name>/<config>/`, writes `results.csv` sorted by val loss (BuildOrder) / val top1 (BuildLocation) and prints `benchmark.py` commands for the best ones. |
 
 ### Dataset layout (produced by `replay-sim`)
 
@@ -120,7 +155,11 @@ loss   = CrossEntropy( softmax(logits), chosen_building )
 | `chosen_candidate` | `[N]` u32 | label: index of the built candidate |
 
 The `.json` holds `num_samples`, `global_size` (G), `candidate_feature_dim` (F),
-`max_candidates` and the game settings.
+`max_candidates`, the game settings and `num_dropped_samples`/`dropped_samples_per_type`
+(indexed by `BuildingType`): decisions whose built point was not among the candidates (not
+reachable, outside every search center or beyond the candidate cap) and were therefore skipped.
+replay-sim also prints `Build location samples: X, dropped Y`. With the shared search centers
+this is ~1 % (mostly Barracks, Guardhouse, Quarry, Farm).
 
 **BuildOrder** — one `.npz` + `.json` per replay in `build_order_dataset/`, one sample per
 `SetBuildingsite` command (any building type):
@@ -311,6 +350,25 @@ replays (tens to hundreds):
 
 Then look at the printed per-epoch metrics and adjust epochs/hidden size/lr from there.
 
+Instead of tuning by hand, `analysis/sweep.py` trains a whole grid in parallel (on CPU it splits
+the cores between `--jobs` trainings via `OMP_NUM_THREADS`) and ranks the configurations:
+
+```bash
+./analysis/sweep.py buildorder --data-dir ../../build_Release/build_order_dataset --name bo1 \
+    --hidden "128 128" "256 256" "256 256 256" --lr 1e-3 3e-4 --batch-size 256 512
+cat sweeps/bo1/results.csv
+```
+
+Sweep 2026-09 (BuildOrder, 100 replays, 50 epochs): all six configurations of
+`--hidden {128 128, 256 256, 256 256 256} × --lr {1e-3, 3e-4}` land at val loss 0.609–0.620 (building
+top1 0.37–0.38), but in the benchmark (10 games, 50k GF) `256 256` / `1e-3` built clearly more of
+the food/weapons chain → now the BuildOrder default (`train_buildorder.py`, `retrain.sh`). The
+BuildLocation model was not swept yet (one CPU training takes ~2 h on 230k samples).
+
+Validation accuracy is only a proxy — benchmark the top configurations (the script prints the
+commands; they load the candidate model via `--beowulf-buildorder-model`, nothing is installed)
+and install the winner.
+
 Example smoke test on a single replay dataset, on CPU:
 
 ```bash
@@ -362,6 +420,9 @@ cp out/buildlocation_model.bin ../../libs/s25main/ai/beowulf/buildlocation_model
 cp out/buildorder_model.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin
 ```
 
+To try a model without installing it, pass it to `ai-battle` (or `benchmark.py`) with
+`--beowulf-buildorder-model <.bin>` / `--beowulf-buildlocation-model <.bin>`.
+
 Then select it as a player with `--ai beowulf` (as opposed to `--ai aijh`, the rule-based bot it
 was trained to imitate) to pit it against AIJH or another Beowulf instance:
 
@@ -371,7 +432,7 @@ was trained to imitate) to pit it against AIJH or another Beowulf instance:
 ```
 
 If either file doesn't exist (or is incompatible), the AI silently falls back to its rule-based
-heuristic for that decision — first reachable candidate for BuildLocation (see
+heuristic for that decision — first candidate of `CalculateForPlayer` for BuildLocation (see
 `Beowulf::GetDefaultBuildLocationModelPath()`), fixed `EconomyBuildOrder` array for BuildOrder
 (see `Beowulf::GetDefaultBuildOrderModelPath()`). You can still load a different model
 explicitly at runtime (e.g. in tests, or to A/B-test two models) via:
@@ -463,43 +524,57 @@ name-list lengths don't match the model's `global_dim`/`candidate_dim`.
 Step 1 (IL) is functionally complete end-to-end: replays → datasets → training → `.bin`
 export → C++ inference in `Beowulf` (`ai-battle --ai beowulf --ai aijh` works).
 
-Baseline benchmark (`analysis/benchmark.py --count 20 --max-gf 200000 --seed-start 1000`,
-Bergruft/conquer, IL models from ~100 AIJH replays): **0/20 won**, AIJH conquers at ~GF 90k on
-average. Mean end stats Beowulf vs. AIJH: land 1260 vs. 3855, military 52 vs. 250 (Beowulf never
-grows beyond its start soldiers), gold 0 vs. 59, productivity 7 vs. 71.
+Benchmarks (`analysis/benchmark.py --count 20 --max-gf 200000 --seed-start 1000`, Bergruft/conquer,
+Beowulf vs. AIJH; results in `benchmarks/<name>/summary.json`, git-ignored):
+
+| Run | Won | Ø defeat GF | land @50k | food @50k | coal @50k | weapons @50k | military @50k | end military |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `il_v2` (30 replays, raw counts) | 0/20 | 110k | 1444 | 14 | 7.5 | 0 | 60 | 52 |
+| `il_v3` (100 replays, Phase C/D below) | 0/20 | 130k | 1787 | 64 | 27 | 5.0 | 104 | 128 |
+| `il_v3_h256` (BO `--hidden 256 256`, installed) | 0/20 (1 timeout) | 131k | 1659 | 81 | 34 | 11.4 | 106 | 168 |
+| AIJH (reference, same games) | | | ~2080 | ~120 | ~55 | ~13 | ~140 | ~330 |
+
+Ablations on `il_v2`: `--beowulf-buildlocation rule` → defeated at ~40k GF (the BL model matters a
+lot); `--beowulf-economy off` → small effect (military 52 vs. 60).
+
+What changed from `il_v2` to `il_v3`:
+- Economy settings (tools, military, distribution, coins, troop limits) are handled by the
+  rule-based `EconomyManager` (port of AIJH), previously they stayed at game defaults.
+- Shared BuildLocation search centers (`CalculateForPlayer`, see "The learning problems") incl.
+  mine-BQ fix; replay-sim candidate cap 1024, dropped samples ~1 %.
+- Count features log-normalized, new military (16) and economy (4) BuildOrder features (176 → 196).
+- 100 instead of 30 replays (1.73 M BuildOrder / 230 k BuildLocation samples). Val metrics:
+  BuildOrder val loss 0.61, building top1 0.38; BuildLocation val top1 0.31, top3 0.51.
+
+Beowulf now keeps up with AIJH until ~20k GF (land, food, weapons on par) and loses ground
+afterwards: at the end it has far fewer military buildings (Guardhouse 0.3 vs. 14, Watchtower
+0.8 vs. 10, Fortress 1.7 vs. 8.5), storehouses (0.6 vs. 9) and farms/wells (~5 vs. ~12), i.e.
+it expands too slowly.
 
 `ai-battle --result-json <file>` (`HeadlessGame::WriteResultJson`) writes `gf`, `max_gf`, `map`,
 `finished`, `winner` (only if the objective was reached), `leader` (alive player with most land,
 same rule as `Game::CheckObjective`) and per-player `{id, name, ai, defeated, stats}` with all
 `StatisticType` values.
 
-Known issues:
-- BuildOrder model over-builds Sawmills early. AIJH caps sawmills with hard rules
-  (`BuildingPlanner.cpp`, `AIConstruction.cpp`) that the MLP only approximates; Beowulf has no
-  per-type cap/hysteresis in `TryBuildNext`. Also, inventory/building-count features are raw
-  counts (not normalized like the territory block), which makes cutoffs harder to learn.
-- Over-building in general: until 2026-09 the BuildOrder observation only counted *finished*
-  buildings, so an open building site looked like "not built at all" (AIJH itself decides on
-  buildings + sites, `BuildingPlanner::GetNumBuildings`). `FillPlayerBuildings` now also emits
-  open sites per type plus the total (global dim 136 → 176, models retrained). Two related fixes:
-  replay-sim now labels further sites of the same decision interval with the *interval-start*
-  observation (the command-time one already contained the sites placed moments before → leak
-  "open sites > 0 ⇒ build"), and Beowulf samples the build/no-build decision (see above; the
-  model's p(build) is well calibrated: mean 0.133 vs. actual rate 0.135). Result (2 games,
-  Bergruft, 40k GF): Beowulf 31/17 buildings vs. AIJH 61/58, productivity 79/99 vs. ~78 — no
-  over-building anymore, rather under-building/too little expansion (land ~780 vs. ~1900).
+Known issues / open items:
+- **Build rate**: `Beowulf::TryBuildNext` places at most one building per decision interval,
+  AIJH places several → probably the main reason for the lagging expansion after 20k GF
+  (few military buildings/storehouses). Candidate for the next step (e.g. repeat the decision
+  while p(build) is high, or learn the count per interval).
+- **No attacks**: Beowulf has no attack logic (AIJH `TryToAttack`), so it can only lose or time
+  out; "wins" require a rule-based or learned attack module.
+- AIJH's demolition of useless sawmills/other idle buildings is not ported (only
+  `HandleNoMoreResources`).
+- BuildLocation hyperparameters not swept yet; the dropped ~1 % samples (mostly Barracks,
+  Guardhouse, Quarry, Farm) were not examined further.
+- Only 100 of the ~400 generated replays are in the dataset (runtime/disk: ~12 GB npz).
 - Demolition is rule-based, not learned: `Beowulf::HandleNoMoreResources` on
   `BuildingNote::NoRessources` (mirrors AIJH, keeps woodcutters supported by a forester, removes a
   dead-end flag together with the building).
 
-Next (in order; keep scope at Bergruft + `conquer` until these pass):
-1. ~~Win-rate benchmark~~ done (`analysis/benchmark.py`). Still open: isolate BuildOrder vs.
-   BuildLocation contribution (needs a Beowulf option to fall back to AIJH logic for one part).
-   Investigate why Beowulf's military/productivity stay so low (missing military buildings in
-   the build order? unsupplied production chains?).
-2. Normalize raw count features in `GameObserver` (breaks model compatibility → retrain).
-3. Hyperparameter sweep (`--hidden`/`--lr`/`--batch-size`, `--building-embed`), record defaults.
-4. Richer BuildOrder features (e.g. military/threat via `GameObserver::FillPlayerMilitary`).
+Done in step 1: win-rate benchmark incl. per-GF metrics and ablations, count normalization,
+hyperparameter sweep (BuildOrder), military/economy features, shared search centers,
+rule-based economy settings.
 
 Later (see `2_awr/README.md`, `3_rl/README.md`, `extras/replay-sim/rl-discussion.md`):
 - AWR with dense economic metrics (land, produced boards/stones/food, mined ore, weapons,

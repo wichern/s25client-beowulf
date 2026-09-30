@@ -56,7 +56,7 @@ def generic_global_state_names() -> List[str]:
 
 
 def player_inventory_names() -> List[str]:
-    """GameObserver::FillPlayerInventory: one count per GoodType, then per Job."""
+    """GameObserver::FillPlayerInventory: one count per GoodType, then per Job (log-normalized)."""
     return [f"inventory_good[{name}]" for name in GOOD_TYPES] + \
            [f"inventory_job[{name}]" for name in JOB_TYPES]
 
@@ -79,10 +79,30 @@ def player_territory_names() -> List[str]:
     ]
 
 
+SOLDIER_RANKS: List[str] = ["Private", "PrivateFirstClass", "Sergeant", "Officer", "General"]
+# buildings/nobMilitary.h: enum class FrontierDistance
+FRONTIER_DISTANCES: List[str] = ["Far", "Mid", "Harbor", "Near"]
+
+
+def player_military_names() -> List[str]:
+    """GameObserver::FillPlayerMilitary (16 features)."""
+    return ([f"soldiers_in_warehouses[{r}]" for r in SOLDIER_RANKS]
+            + [f"soldiers_in_military_buildings[{r}]" for r in SOLDIER_RANKS]
+            + [f"military_buildings[{d}]" for d in FRONTIER_DISTANCES]
+            + ["enemy_military_nearby", "land_share_vs_strongest_enemy"])
+
+
+def player_economy_names() -> List[str]:
+    """GameObserver::FillPlayerEconomy (4 features)."""
+    return ["unoccupied_buildings", "unoccupied_buildings_missing_tool", "unoccupied_military_buildings",
+            "mean_productivity"]
+
+
 def build_order_global_feature_names() -> List[str]:
-    """Full 176-dim global feature vector used by GameObserver::BuildOrder()."""
+    """Full 196-dim global feature vector used by GameObserver::BuildOrder()."""
     return (generic_global_state_names() + player_inventory_names()
-            + player_buildings_names() + player_territory_names())
+            + player_buildings_names() + player_territory_names()
+            + player_military_names() + player_economy_names())
 
 
 def build_location_global_feature_names() -> List[str]:

@@ -11,6 +11,7 @@
 #include "addons/AddonBool.h"
 #include "addons/AddonList.h"
 #include "addons/const_addons.h"
+#include "ai/beowulf/Beowulf.h"
 #include "ai/random.h"
 #include "files.h"
 #include "random/Random.h"
@@ -99,6 +100,12 @@ int main(int argc, char** argv)
         ("random_ai_init", po::value(&random_ai_init),"Seed value for the AI random number generator (optional)")
         ("maxGF", po::value<unsigned>()->default_value(std::numeric_limits<unsigned>::max()),"Maximum number of game frames to run (optional)")
         ("ascii-map", po::bool_switch()->default_value(false), "Print the final game state as an ASCII map (optional)")
+        ("stats-interval", po::value<unsigned>()->default_value(0),"Record the economy metrics of all players every N GF into the result JSON (0 = off)")
+        ("beowulf-temperature", po::value<float>()->default_value(0.f),"Beowulf: sample the building type from softmax(scores / T) (0 = best, default)")
+        ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: build location selection: model (default) | rule")
+        ("beowulf-economy", po::value<std::string>()->default_value("on"),"Beowulf: rule-based economy settings (tools, military, ...): on (default) | off")
+        ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
+        ("beowulf-buildlocation-model", po::value<std::string>(),"Beowulf: build location model (.bin) instead of the bundled one (optional)")
         ("version", "Show version information and exit")
         ;
     // clang-format on
@@ -219,6 +226,38 @@ int main(int argc, char** argv)
         HeadlessGame game(ggs, mapPath, ais, lua_path ? RTTRCONFIG.ExpandPath(*lua_path) : bfs::path{});
         if(replay_path)
             game.RecordReplay(RTTRCONFIG.ExpandPath(*replay_path), random_init);
+
+        const auto buildLocation = options["beowulf-buildlocation"].as<std::string>();
+        const auto economy = options["beowulf-economy"].as<std::string>();
+        if((buildLocation != "model" && buildLocation != "rule") || (economy != "on" && economy != "off"))
+        {
+            bnw::cerr << "Invalid --beowulf-buildlocation or --beowulf-economy value" << std::endl;
+            return 1;
+        }
+        for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
+        {
+            if(auto* beowulfAI = dynamic_cast<beowulf::Beowulf*>(&game.GetAIPlayer(playerId)))
+            {
+                beowulfAI->SetExplorationTemperature(options["beowulf-temperature"].as<float>());
+                beowulfAI->SetUseBuildLocationModel(buildLocation == "model");
+                beowulfAI->SetEconomyManagementEnabled(economy == "on");
+                if(options.count("beowulf-buildorder-model")
+                   && !beowulfAI->LoadBuildOrderModel(
+                     RTTRCONFIG.ExpandPath(options["beowulf-buildorder-model"].as<std::string>())))
+                {
+                    bnw::cerr << "Could not load the build order model" << std::endl;
+                    return 1;
+                }
+                if(options.count("beowulf-buildlocation-model")
+                   && !beowulfAI->LoadBuildLocationModel(
+                     RTTRCONFIG.ExpandPath(options["beowulf-buildlocation-model"].as<std::string>())))
+                {
+                    bnw::cerr << "Could not load the build location model" << std::endl;
+                    return 1;
+                }
+            }
+        }
+        game.SetStatsInterval(options["stats-interval"].as<unsigned>());
 
         const unsigned maxGF = options["maxGF"].as<unsigned>();
         game.Run(maxGF);

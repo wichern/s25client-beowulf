@@ -111,6 +111,14 @@ void DatasetWriter::AddBuildOrderSample(unsigned label, const beowulf::Observati
     buildOrderSamples_.push_back(std::move(sample));
 }
 
+unsigned DatasetWriter::GetNumDroppedBuildLocationSamples() const
+{
+    unsigned sum = 0;
+    for(unsigned count : droppedBuildLocationSamples_)
+        sum += count;
+    return sum;
+}
+
 void DatasetWriter::FinishBuildLocation(const boost::filesystem::path& output_directory, const std::string& basename,
                                         const GlobalGameSettings& settings)
 {
@@ -135,6 +143,10 @@ void DatasetWriter::FinishBuildLocation(const boost::filesystem::path& output_di
     j["metadata"]["global_size"] = globalSize;
     j["metadata"]["candidate_feature_dim"] = candidateFeatureDim;
     j["metadata"]["max_candidates"] = maxCandidates;
+    // Decisions without a sample (chosen point not among the candidates), indexed by BuildingType.
+    j["metadata"]["num_dropped_samples"] = GetNumDroppedBuildLocationSamples();
+    j["metadata"]["dropped_samples_per_type"] =
+      std::vector<unsigned>(droppedBuildLocationSamples_.begin(), droppedBuildLocationSamples_.end());
     AddMetricsMetadata(j);
 
     std::ofstream ofs(output_directory / (basename + ".json"));

@@ -5,10 +5,10 @@
 #include "ai/beowulf/Beowulf.h"
 
 #include "RttrConfig.h"
-#include "ai/random.h"
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
+#include "ai/random.h"
 #include "buildings/nobHQ.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
@@ -28,7 +28,7 @@
 namespace beowulf {
 
 Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
-    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface())
+    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface()), economyManager_(getAIInterface())
 {
     NotificationManager& notifications = gwb.GetNotifications();
     notificationSubscriptions_.push_back(
@@ -80,6 +80,8 @@ Beowulf::~Beowulf() {}
 void Beowulf::RunGF(const unsigned gf, bool gfisnwf)
 {
     (void)gfisnwf;
+    if(economyManagementEnabled_)
+        economyManager_.RunGF(gf);
     if(gf % BuildOrderDecisionIntervalGf == 0)
         TryBuildNext(gf);
 }
@@ -106,8 +108,8 @@ boost::filesystem::path Beowulf::GetDefaultBuildOrderModelPath()
 
 void Beowulf::TryBuildNext(unsigned gf)
 {
-    const nobHQ* hq = getAIInterface().GetHeadquarter();
-    if(!hq)
+    // Build locations are searched around warehouses (incl. HQ) and border military buildings.
+    if(getAIInterface().GetStorehouses().empty())
         return;
 
     if(!buildOrderModel_.IsLoaded())
@@ -157,7 +159,7 @@ void Beowulf::TryBuildNext(unsigned gf)
     {
         if(!BuildingProperties::IsValid(type))
             continue;
-        if(TryBuildType(type, *hq, gf) || ++numTried >= maxTypesToTry)
+        if(TryBuildType(type, gf) || ++numTried >= maxTypesToTry)
             return;
     }
 }
@@ -170,13 +172,12 @@ void Beowulf::WarnNoBuildOrderModel()
     getAIInterface().Chat("Beowulf: no usable build-order model available, will not build anything.");
 }
 
-bool Beowulf::TryBuildType(BuildingType type, const nobHQ& hq, unsigned gf)
+bool Beowulf::TryBuildType(BuildingType type, unsigned gf)
 {
     if(!getAIInterface().CanBuildBuildingtype(type))
         return false;
 
-    const MapPoint startFlag = hq.GetFlagPos();
-    const MapPoint chosen = SelectBuildLocation(type, startFlag, gf);
+    const MapPoint chosen = SelectBuildLocation(type, gf);
     if(!chosen.isValid())
         return false;
 
@@ -206,16 +207,16 @@ void Beowulf::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
     getAIInterface().DestroyBuilding(pos);
 }
 
-MapPoint Beowulf::SelectBuildLocation(BuildingType type, const MapPoint& startFlag, unsigned gf) const
+MapPoint Beowulf::SelectBuildLocation(BuildingType type, unsigned gf) const
 {
-    if(buildLocationModel_.IsLoaded())
+    if(useBuildLocationModel_ && buildLocationModel_.IsLoaded())
     {
         // AIPlayer only exposes the abstract GameWorldBase, but every real caller (AIFactory::Create
         // is only ever invoked with Game::world_, and all test fixtures use GameWorld too) actually
         // constructs it with a concrete GameWorld, which GameObserver needs internally.
         const GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
         std::vector<MapPoint> candidatePoints;
-        const Observation obs = observer.BuildLocations(startFlag, type, &candidatePoints);
+        const Observation obs = observer.BuildLocations(type, &candidatePoints);
         const MapPoint modelChoice = buildLocationModel_.SelectBuildLocation(obs, type, candidatePoints);
         if(modelChoice.isValid())
             return modelChoice;
@@ -224,7 +225,7 @@ MapPoint Beowulf::SelectBuildLocation(BuildingType type, const MapPoint& startFl
     }
 
     BuildLocations locations(gwb, playerId);
-    locations.Calculate(startFlag, BUILDING_SIZE[type]);
+    locations.CalculateForPlayer(BUILDING_SIZE[type]);
     const std::vector<MapPoint> candidates = locations.Get(BUILDING_SIZE[type]);
     return candidates.empty() ? MapPoint::Invalid() : candidates.front();
 }
@@ -259,6 +260,8 @@ void Beowulf::OnNotification(const BuildingNote& note)
         break;
         case BuildingNote::Captured:
         {
+            if(economyManagementEnabled_)
+                economyManager_.OnMilitaryBuildingOccupied(note.pos);
         }
         break;
         case BuildingNote::Lost:

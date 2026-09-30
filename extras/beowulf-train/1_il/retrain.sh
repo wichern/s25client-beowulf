@@ -27,8 +27,9 @@ echo "Using device: $DEVICE"
 # -> out/buildlocation_model.{npz,json,bin}
 
 ./1_il/train_buildorder.py --data-dir ../../build_Release/build_order_dataset \
-    --out out/buildorder_model --epochs 50 --device $DEVICE
+    --out out/buildorder_model --epochs 50 --hidden 256 256 --device $DEVICE
 # -> out/buildorder_model.{npz,json,bin}
 
+echo "Copying trained models to the engine directory..."
 cp out/buildlocation_model.bin ../../libs/s25main/ai/beowulf/buildlocation_model.bin
 cp out/buildorder_model.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin

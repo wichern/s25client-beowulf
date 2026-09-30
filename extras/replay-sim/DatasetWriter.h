@@ -6,10 +6,11 @@
 
 #include "ai/beowulf/Observation.h"
 
+#include "helpers/EnumArray.h"
 #include "gameTypes/BuildingType.h"
 
-#include <boost/filesystem/path.hpp>
 #include "nlohmann/json_fwd.hpp"
+#include <boost/filesystem/path.hpp>
 
 #include <string>
 #include <vector>
@@ -59,6 +60,12 @@ public:
     /// Record one step of the metrics time series: 'metrics' holds numPlayers * NumEconomyMetrics
     /// values (player-major).
     void AddMetricsStep(unsigned gf, std::vector<float> metrics);
+    /// Count a build-location decision that could not become a sample because the chosen point was
+    /// not among the candidates (or no search center existed). Written to the .json metadata.
+    void AddDroppedBuildLocationSample(BuildingType type) { ++droppedBuildLocationSamples_[type]; }
+    /// Total number of dropped build-location decisions.
+    unsigned GetNumDroppedBuildLocationSamples() const;
+    unsigned GetNumBuildLocationSamples() const { return static_cast<unsigned>(samples_.size()); }
     /// Players of the game (index = player id) as stored in the .json metadata.
     struct PlayerDesc
     {
@@ -69,8 +76,10 @@ public:
     void AddBuildOrderSample(BuildingType chosenType, const beowulf::Observation& obs, unsigned gf, unsigned playerId);
     void AddBuildOrderNoOpSample(const beowulf::Observation& obs, unsigned gf, unsigned playerId);
 
-    void FinishBuildLocation(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings);
-    void FinishBuildOrder(const boost::filesystem::path& output_directory, const std::string& basename, const GlobalGameSettings& settings);
+    void FinishBuildLocation(const boost::filesystem::path& output_directory, const std::string& basename,
+                             const GlobalGameSettings& settings);
+    void FinishBuildOrder(const boost::filesystem::path& output_directory, const std::string& basename,
+                          const GlobalGameSettings& settings);
 
 private:
     struct BuildLocationSample
@@ -100,6 +109,7 @@ private:
     std::vector<PlayerDesc> players_;
     std::vector<unsigned> metricsGf_;
     std::vector<float> metrics_; // [T, P, M] flattened
+    helpers::EnumArray<unsigned, BuildingType> droppedBuildLocationSamples_{};
 
     void WriteMetrics(const std::string& npzFile) const;
     void AddMetricsMetadata(nlohmann::json& j) const;

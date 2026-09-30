@@ -20,28 +20,58 @@ namespace beowulf {
 // Collects the current game state for a given player and GF and provides it in a format that can be used by the AI
 class GameObserver
 {
-    static constexpr unsigned MaxBuildLocationDistance = 40;
-    static constexpr unsigned MaxEarlyGameDurationGf = 100000; // after this GF, we consider the game to be in the "late" phase
-    static constexpr unsigned MaxDistanceToHQ = 1000; // after this distance, we consider the building to be "far away" from the HQ
-    static constexpr unsigned MaxDistanceToNearestBuilding = 100; // after this distance, we consider the building to be "far away" from the nearest building of the same type
-    static constexpr unsigned MaxDistanceToNearestEnemyMilitary = 100; // after this distance, we consider the building to be "far away" from the nearest enemy military building
-    static constexpr unsigned MaxDistanceToNearestEnemyBorder = 30; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
-    static constexpr unsigned MaxDistanceToNearestEnemyCatapult = 100; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
-    static constexpr unsigned MaxDistanceToBorder = 30; // after this distance, we consider the building to be "far away" from the nearest border
-    static constexpr unsigned MaxDistanceToNearestWarehouse = 100; // after this distance, we consider the building to be "far away" from the nearest warehouse
-    static constexpr unsigned MaxDistanceToNearestMilitary = 10; // after this distance, we consider the building to be "far away" from the nearest military building
-    static constexpr unsigned MaxResources = 100; // after this amount, we consider the resource to be "abundant" in the surrounding area
-    static constexpr unsigned MaxTerritoryResourceAmount = 3000; // after this amount, we consider a raw resource (ore/stone/water/fish) to be "abundant" within the player's whole territory
-    static constexpr unsigned MaxTerritoryObjectCount = 300; // after this count, we consider trees/animals to be "abundant" within the player's whole territory
-    static constexpr unsigned MaxBuildLocationsPerQuality = 300; // after this count, we consider a building quality to be "abundant" within the player's whole territory
+    static constexpr unsigned MaxEarlyGameDurationGf =
+      100000; // after this GF, we consider the game to be in the "late" phase
+    static constexpr unsigned MaxDistanceToHQ =
+      1000; // after this distance, we consider the building to be "far away" from the HQ
+    static constexpr unsigned MaxDistanceToNearestBuilding =
+      100; // after this distance, we consider the building to be "far away" from the nearest building of the same type
+    static constexpr unsigned MaxDistanceToNearestEnemyMilitary =
+      100; // after this distance, we consider the building to be "far away" from the nearest enemy military building
+    static constexpr unsigned MaxDistanceToNearestEnemyBorder =
+      30; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
+    static constexpr unsigned MaxDistanceToNearestEnemyCatapult =
+      100; // after this distance, we consider the building to be "far away" from the nearest enemy catapult
+    static constexpr unsigned MaxDistanceToBorder =
+      30; // after this distance, we consider the building to be "far away" from the nearest border
+    static constexpr unsigned MaxDistanceToNearestWarehouse =
+      100; // after this distance, we consider the building to be "far away" from the nearest warehouse
+    static constexpr unsigned MaxDistanceToNearestMilitary =
+      10; // after this distance, we consider the building to be "far away" from the nearest military building
+    static constexpr unsigned MaxResources =
+      100; // after this amount, we consider the resource to be "abundant" in the surrounding area
+    static constexpr unsigned MaxTerritoryResourceAmount =
+      3000; // after this amount, we consider a raw resource (ore/stone/water/fish) to be "abundant" within the player's
+            // whole territory
+    static constexpr unsigned MaxTerritoryObjectCount =
+      300; // after this count, we consider trees/animals to be "abundant" within the player's whole territory
+    static constexpr unsigned MaxBuildLocationCandidates =
+      1024; // location cap of the build-location observation (mine types on mountainous maps have ~700 candidates)
+    static constexpr unsigned MaxBuildLocationsPerQuality =
+      300; // after this count, we consider a building quality to be "abundant" within the player's whole territory
+
+    // Caps of the (heavy-tailed) count features, normalized logarithmically (see NormalizeLog). Derived from
+    // the AIJH datasets (99th percentiles: goods up to ~5400 (water), jobs up to ~2000 (helpers), buildings
+    // per type up to 27, sites per type up to 5, sites in total 21).
+    static constexpr unsigned MaxInventoryGoods = 5000;
+    static constexpr unsigned MaxInventoryJobs = 2000;
+    static constexpr unsigned MaxBuildingsPerType = 30;
+    static constexpr unsigned MaxBuildingSitesPerType = 10;
+    static constexpr unsigned MaxBuildingSitesTotal = 40;
+    static constexpr unsigned MaxSoldiersPerRank = 200;
+    static constexpr unsigned MaxMilitaryBuildings = 60;
+    static constexpr unsigned MaxEnemyMilitaryNearby = 30;
+    static constexpr unsigned MaxUnoccupiedBuildings = 30;
+    /// Enemy military buildings within this distance of an own military building/warehouse count as a threat
+    static constexpr unsigned EnemyMilitaryNearbyDistance = 20;
 
 public:
     GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf);
     virtual ~GameObserver() = default;
-    
+
     // Create an observation we can use to determine the best build location for a given building type.
     // If buildLocationPoints is not null, it will be filled with the points of the candidate locations.
-    Observation BuildLocations(const MapPoint& pt, BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
+    Observation BuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
 
     // Create an observation we can use to determine which building type to build next (the "build
     // order" decision). Unlike BuildLocations this is a plain global state (no per-candidate data):
@@ -56,16 +86,22 @@ private:
     void FillPlayerInventory(Observation& result) const;
     void FillPlayerBuildings(Observation& result) const;
     void FillPlayerMilitary(Observation& result) const;
+    void FillPlayerEconomy(Observation& result) const;
     void FillPlayerTerritory(Observation& result) const;
 
     void FillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const;
 
-    void GetBuildLocationObservation(Observation& result, BuildingType type, const MapPoint& pt, unsigned distance_to_hq) const;
+    void GetBuildLocationObservation(Observation& result, BuildingType type, const MapPoint& pt,
+                                     unsigned distance_to_hq) const;
 
     float Normalize(unsigned value, unsigned min, unsigned max) const;
+    /// log(1 + value) / log(1 + max), clamped to [0, 1]: keeps small counts (0, 1, 2, ...) distinguishable
+    /// while still covering heavy-tailed values up to 'max'.
+    static float NormalizeLog(unsigned value, unsigned max);
 
-    unsigned DistanceToNearest(const MapPoint& pt, uint8_t playerId, const std::vector<BuildingType>& buildingTypes) const;
-    
+    unsigned DistanceToNearest(const MapPoint& pt, uint8_t playerId,
+                               const std::vector<BuildingType>& buildingTypes) const;
+
     unsigned AvailableResources(const MapPoint& pt, BuildingType type) const;
     unsigned AvailableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
     unsigned AvailableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;

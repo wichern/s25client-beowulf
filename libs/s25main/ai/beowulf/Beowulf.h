@@ -8,9 +8,10 @@
 #include "ai/beowulf/BuildLocationModel.h"
 #include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
+#include "ai/beowulf/EconomyManager.h"
+#include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
-#include "notifications/Subscription.h"
 
 #include <boost/filesystem/path.hpp>
 
@@ -30,9 +31,7 @@ namespace beowulf {
 class Beowulf : public AIPlayer
 {
 public:
-    Beowulf(const unsigned char playerId,
-            const GameWorldBase& gwb,
-            const AI::Level level);
+    Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level);
     ~Beowulf() override;
 
     void RunGF(const unsigned gf, bool gfisnwf) override;
@@ -61,6 +60,13 @@ public:
     /// best-ranked one. 0 (default) = no exploration. Used to generate more diverse training data.
     void SetExplorationTemperature(float temperature) { explorationTemperature_ = temperature; }
 
+    /// Use the BuildLocationModel (default) or the rule-based fallback even if a model is loaded
+    /// (ablation, to isolate the contribution of the BuildOrder model).
+    void SetUseBuildLocationModel(bool use) { useBuildLocationModel_ = use; }
+
+    /// Enable (default) or disable the rule-based EconomyManager (tools, military settings, ...).
+    void SetEconomyManagementEnabled(bool enabled) { economyManagementEnabled_ = enabled; }
+
 private:
     void OnNotification(const BuildingNote& note);
     void OnNotification(const ExpeditionNote& note);
@@ -79,7 +85,7 @@ private:
     /// Attempt to build 'type' (checks buildability, picks a location, queues the building site).
     /// Returns true if a building decision was committed. The road is connected later, once
     /// OnNotification(const BuildingNote&) confirms the site was actually placed.
-    bool TryBuildType(BuildingType type, const nobHQ& hq, unsigned gf);
+    bool TryBuildType(BuildingType type, unsigned gf);
 
     /// Called when a BuildingNote::BuildingSiteAdded notification confirms that 'pos' now holds a
     /// building site of 'type'. Connects it to the road system; if no road can be built, the site is
@@ -89,9 +95,9 @@ private:
     /// Send a one-time chat message informing that no usable build-order model is available.
     void WarnNoBuildOrderModel();
 
-    /// Pick where to build 'type', starting the search from 'startFlag'. Uses the loaded model if available,
-    /// otherwise falls back to the first reachable candidate returned by BuildLocations.
-    MapPoint SelectBuildLocation(BuildingType type, const MapPoint& startFlag, unsigned gf) const;
+    /// Pick where to build 'type' among BuildLocations::CalculateForPlayer's candidates. Uses the loaded
+    /// model if available, otherwise falls back to the first candidate.
+    MapPoint SelectBuildLocation(BuildingType type, unsigned gf) const;
 
     BuildLocationModel buildLocationModel_;
     BuildOrderModel buildOrderModel_;
@@ -101,9 +107,12 @@ private:
     bool buildOrderModelWarningSent_ = false;
 
     DeconstructionPlanner deconstructionPlanner_;
+    EconomyManager economyManager_;
 
     /// See SetExplorationTemperature().
     float explorationTemperature_ = 0.f;
+    bool useBuildLocationModel_ = true;
+    bool economyManagementEnabled_ = true;
 };
 
 } // namespace beowulf

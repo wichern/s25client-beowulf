@@ -33,6 +33,8 @@
 #include <boost/nowide/iostream.hpp>
 #include <boost/program_options.hpp>
 
+#include <algorithm>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -117,26 +119,22 @@ public:
                 datasetWriter_.AddBuildOrderSample(viewer.GetBuildingType(), observer.BuildOrder(), curGF, playerId);
             }
 
-            const MapPoint warehousePos = GetNearestWarehouse(viewer.GetPoint(), playerId);
-            if(!warehousePos.isValid())
-                return;
-
+            // Same candidate search as Beowulf (around all warehouses and border military buildings),
+            // independent of the chosen point.
             beowulf::GameObserver observer(game_->world_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
-            beowulf::Observation obs =
-              observer.BuildLocations(warehousePos, viewer.GetBuildingType(), &buildLocationPoints);
+            beowulf::Observation obs = observer.BuildLocations(viewer.GetBuildingType(), &buildLocationPoints);
 
-            // It may happen, that the command position is not in the candidate list,
-            // e.g. if the player has set an invalid position
-            // (too far away from a warehouse, not connectable).
+            // It may happen, that the command position is not in the candidate list, e.g. if the player has
+            // set an invalid position (too far away from all search centers, not connectable, candidate cap).
             const MapPoint cmdPt = viewer.GetPoint();
-            for(unsigned i = 0; i < buildLocationPoints.size(); ++i)
+            const auto it = std::find(buildLocationPoints.begin(), buildLocationPoints.end(), cmdPt);
+            if(it == buildLocationPoints.end())
+                datasetWriter_.AddDroppedBuildLocationSample(viewer.GetBuildingType());
+            else
             {
-                if(buildLocationPoints[i] == cmdPt)
-                {
-                    datasetWriter_.AddBuildLocationSample(viewer.GetBuildingType(), obs, i, curGF, playerId);
-                    break;
-                }
+                const auto idx = static_cast<unsigned>(std::distance(buildLocationPoints.begin(), it));
+                datasetWriter_.AddBuildLocationSample(viewer.GetBuildingType(), obs, idx, curGF, playerId);
             }
         }
     }
@@ -238,28 +236,6 @@ private:
         bool roadFailureAfterSet = false;
     };
 
-    MapPoint GetNearestWarehouse(const MapPoint& pt, uint8_t playerId) const
-    {
-        MapPoint nearestWarehouse = MapPoint::Invalid();
-        unsigned minDistance = std::numeric_limits<unsigned>::max();
-
-        const auto& world = game_->world_;
-        const GamePlayer& player = world.GetPlayer(playerId);
-
-        const auto& buildings = player.GetBuildingRegister();
-        for(const auto* bld : buildings.GetStorehouses())
-        {
-            unsigned distance = world.CalcDistance(pt, bld->GetPos());
-            if(distance < minDistance)
-            {
-                minDistance = distance;
-                nearestWarehouse = bld->GetPos();
-            }
-        }
-
-        return nearestWarehouse;
-    }
-
     DatasetWriter& datasetWriter_;
 };
 
@@ -324,6 +300,9 @@ int main(int argc, char** argv)
         datasetWriter.Begin();
         simulator.Run();
         datasetWriter.SetPlayers(simulator.GetPlayerDescs());
+        bnw::cout << "Build location samples: " << datasetWriter.GetNumBuildLocationSamples()
+                  << ", dropped (chosen point not among the candidates): "
+                  << datasetWriter.GetNumDroppedBuildLocationSamples() << '\n';
 
         // create basename from replay filename
         std::string basename = bfs::path(replayPath).stem().string();

@@ -82,6 +82,23 @@ automatically ("Test suite X is skipped because disabled"), that's expected/norm
 - **`BuildOrderModel::RankBuildingTypes()` output indices map directly to `BuildingType`
   enum values** (`static_cast<BuildingType>(idx)`); this mapping is also used by
   `extras/replay-sim/DatasetWriter.cpp` when generating training data — don't break it.
+- **Any change to `GameObserver` features (values, caps in `GameObserver.h`, order) breaks
+  the bundled models** even if the dimension stays the same → regenerate datasets and
+  retrain (`extras/beowulf-train/1_il/retrain.sh`), and mirror names in
+  `extras/beowulf-train/common/feature_names.py`.
+- **BuildLocation candidates must be computed identically in Beowulf and replay-sim**:
+  both call `GameObserver::BuildLocations(type, &pts)` →
+  `BuildLocations::CalculateForPlayer` (search centers = storehouses + border military
+  buildings, round-robin merge, cap `MaxBuildLocationCandidates`). Never make the search
+  depend on the chosen/label point (that was the old train/runtime mismatch).
+- **`BuildingQuality` is not a total order** (`Nothing, Flag, Mine, Hut, House, Castle,
+  Harbor`): e.g. `bq < minBq` accepted every hut+ spot for mines. Use
+  `canUseBq(bq, required)`.
+- **Beowulf's economy settings are rule-based** (`ai/beowulf/EconomyManager`, port of the
+  AIJH tool/military/distribution/coins/troop-limit/forester/granite-mine rules with the
+  same intervals); the ML models only decide build order and location. Disable for
+  ablations via `Beowulf::SetEconomyManagementEnabled(false)` / `ai-battle
+  --beowulf-economy off`.
 - **`noBaseBuilding` constructor auto-creates the flag** at `GetFlagPos()` if none
   exists yet; an explicit `SetFlag()` call beforehand is harmless (no-op if a flag is
   already there) but technically redundant.

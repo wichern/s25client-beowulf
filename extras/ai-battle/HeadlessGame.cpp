@@ -9,6 +9,7 @@
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
 #include "Savegame.h"
+#include "buildings/nobUsual.h"
 #include "factories/AIFactory.h"
 #include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
@@ -16,6 +17,7 @@
 #include "world/MapLoader.h"
 #include "gameTypes/MapInfo.h"
 #include "gameTypes/StatisticTypes.h"
+#include "gameData/BuildingProperties.h"
 #include "gameData/GameConsts.h"
 #include "s25util/colors.h"
 #include <boost/nowide/fstream.hpp>
@@ -126,6 +128,9 @@ void HeadlessGame::Run(unsigned maxGF)
 
         game_.RunGF();
 
+        if(statsInterval_ > 0)
+            UpdateStats(em_.GetCurrentGF());
+
         if(replay_.IsRecording())
             replay_.UpdateLastGF(em_.GetCurrentGF());
 
@@ -136,6 +141,25 @@ void HeadlessGame::Run(unsigned maxGF)
         }
     }
     PrintState();
+}
+
+void HeadlessGame::UpdateStats(unsigned gf)
+{
+    // The tracker must see every statistic step (they are reset afterwards), so update it more
+    // often than the recording interval if that one is large.
+    constexpr unsigned maxUpdateIntervalGf = 500;
+    const bool record = gf % statsInterval_ == 0;
+    if(!record && gf % maxUpdateIntervalGf != 0)
+        return;
+    if(!metricsTracker_)
+        metricsTracker_.emplace(world_.GetNumPlayers());
+    metricsTracker_->Update(world_);
+    if(!record)
+        return;
+    statsGf_.push_back(gf);
+    auto& step = statsSeries_.emplace_back();
+    for(unsigned playerId = 0; playerId < world_.GetNumPlayers(); ++playerId)
+        step.push_back(metricsTracker_->Get(world_, playerId));
 }
 
 void HeadlessGame::Close()
@@ -225,6 +249,58 @@ std::string JsonEscape(const std::string& str)
     }
     return result;
 }
+
+template<typename Container>
+std::string JsonArray(const Container& values)
+{
+    std::ostringstream ss;
+    ss << '[';
+    bool first = true;
+    for(const auto& v : values)
+    {
+        ss << (first ? "" : ", ") << v;
+        first = false;
+    }
+    ss << ']';
+    return ss.str();
+}
+
+/// Per-player economy details, all arrays indexed by the respective enum value.
+std::string PlayerDetailsJson(const GamePlayer& player)
+{
+    const BuildingRegister& reg = player.GetBuildingRegister();
+    const BuildingCount counts = reg.GetBuildingNums();
+    std::vector<unsigned> buildings, sites, unoccupied;
+    unsigned numUnoccupied = 0;
+    for(const auto bt : helpers::enumRange<BuildingType>())
+    {
+        buildings.push_back(counts.buildings[bt]);
+        sites.push_back(counts.buildingSites[bt]);
+        unsigned numUnoccupiedOfType = 0;
+        if(BuildingProperties::IsUsual(bt))
+        {
+            for(const nobUsual* bld : reg.GetBuildings(bt))
+            {
+                if(!bld->HasWorker())
+                    ++numUnoccupiedOfType;
+            }
+        }
+        unoccupied.push_back(numUnoccupiedOfType);
+        numUnoccupied += numUnoccupiedOfType;
+    }
+    const Inventory& inv = player.GetInventory();
+    std::vector<unsigned> goods, jobs;
+    for(const auto good : helpers::enumRange<GoodType>())
+        goods.push_back(inv[good]);
+    for(const auto job : helpers::enumRange<Job>())
+        jobs.push_back(inv[job]);
+
+    std::ostringstream ss;
+    ss << "\"buildings\": " << JsonArray(buildings) << ", \"building_sites\": " << JsonArray(sites)
+       << ", \"unoccupied_buildings\": " << JsonArray(unoccupied) << ", \"num_unoccupied_buildings\": " << numUnoccupied
+       << ", \"goods\": " << JsonArray(goods) << ", \"jobs\": " << JsonArray(jobs);
+    return ss.str();
+}
 } // namespace
 
 void HeadlessGame::WriteResultJson(const bfs::path& path, unsigned maxGF) const
@@ -271,10 +347,27 @@ void HeadlessGame::WriteResultJson(const bfs::path& path, unsigned maxGF) const
             out << (first ? "" : ", ") << '"' << StatisticName(stat) << "\": " << player.GetStatisticCurrentValue(stat);
             first = false;
         }
-        out << "}}" << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
+        out << "}, " << PlayerDetailsJson(player) << "}" << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
     }
-    out << "  ]\n";
-    out << "}\n";
+    out << "  ]";
+    if(!statsGf_.empty())
+    {
+        // "series": {"gf": [T], "metric_names": [M], "players": [P][T][M]}
+        std::vector<std::string> names;
+        for(const char* name : beowulf::GetEconomyMetricNames())
+            names.push_back('"' + std::string(name) + '"');
+        out << ",\n  \"series\": {\n    \"gf\": " << JsonArray(statsGf_)
+            << ",\n    \"metric_names\": " << JsonArray(names) << ",\n    \"players\": [\n";
+        for(unsigned i = 0; i < world_.GetNumPlayers(); ++i)
+        {
+            std::vector<std::string> steps;
+            for(const auto& step : statsSeries_)
+                steps.push_back(JsonArray(step.at(i)));
+            out << "      " << JsonArray(steps) << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
+        }
+        out << "    ]\n  }";
+    }
+    out << "\n}\n";
 }
 
 void HeadlessGame::SaveGame(const bfs::path& path) const
@@ -329,10 +422,9 @@ void HeadlessGame::PrintState()
     printConsole("┌───────────────┬───────────────────────┬───────────────────────┬────────────────┐\n");
     printConsole(
       "│ GF %10s │ Game Clock  %s │ Wall Clock  %s │ %7s GF/sec │\n", HumanReadableNumber(em_.GetCurrentGF()).c_str(),
-      ToString(SPEED_GF_LENGTHS[GameSpeed::Normal] * em_.GetCurrentGF()).c_str(), // elapsed time
-      ToString(std::chrono::duration_cast<std::chrono::milliseconds>(now - gameStartTime_))
-        .c_str(),                                    // wall clock
-      HumanReadableNumber(gfPerSec).c_str());         // GF per second
+      ToString(SPEED_GF_LENGTHS[GameSpeed::Normal] * em_.GetCurrentGF()).c_str(),                    // elapsed time
+      ToString(std::chrono::duration_cast<std::chrono::milliseconds>(now - gameStartTime_)).c_str(), // wall clock
+      HumanReadableNumber(gfPerSec).c_str());                                                        // GF per second
     printConsole("└───────────────┴───────────────────────┴───────────────────────┴────────────────┘\n");
     printConsole("\n");
     printConsole("┌────────────────────────┬─────────────────┬─────────────┬───────────┬───────────┐\n");
