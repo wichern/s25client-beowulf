@@ -1,4 +1,4 @@
-# beowulf-train — detailed notes (for agents / deep dives)
+# beowulf — detailed notes (for agents / deep dives)
 
 Short human-facing overview: see `README.md`. This file holds the details: learning problems,
 dataset layout, all options, model formats, debugging, and open items.
@@ -10,18 +10,18 @@ Two Beowulf decisions are learned:
 - **BuildOrder** — which building *type* a player chooses to build next, given the current
   global/economy state (a plain classification, not a ranking over candidates).
 
-The datasets are produced by the `replay-sim` tool (see `extras/replay-sim`), which extracts
+The datasets are produced by the `replay-sim` tool (see `extras/beowulf/replay-sim`), which extracts
 both kinds of samples from the same replayed `SetBuildingsite` commands. A small MLP is trained
 per decision and exported in a format the C++ inference in `libs/s25main/ai/beowulf` loads
 (`BuildLocationModel` / `BuildOrderModel`).
 
 ## Conventions
 
-- **Run every script from `extras/beowulf-train/`** (e.g. `./1_il/train_buildorder.py ...`).
-  Relative defaults (`replays/`, `out/`, `../../build_Release/...`) assume this cwd.
+- **Run every script from `extras/beowulf/`** (e.g. `./1_il/train_buildorder.py ...`).
+  Relative defaults (`.tmp/replays/`, `.tmp/out/`, `.tmp/build_*_dataset/`) assume this cwd.
   `1_il/retrain.sh` `cd`s there itself.
 - Scripts in subfolders import shared code via `from common.<module> import ...`; each script
-  prepends its parent dir (`extras/beowulf-train`) to `sys.path`, so both `./x/y.py` and
+  prepends its parent dir (`extras/beowulf`) to `sys.path`, so both `./x/y.py` and
   `uv run --script` work without installing a package.
 - Numbered folders are the training *steps* in order (`1_il` → `2_awr` → `3_rl`); unnumbered
   folders are shared infrastructure used by all steps.
@@ -34,14 +34,14 @@ per decision and exported in a format the C++ inference in `libs/s25main/ai/beow
 
 ```mermaid
 flowchart LR
-    A["data/generate_replays.py\n(ai-battle self-play)"] -->|"*.replay"| B["data/generate_dataset.py\n(replay-sim)"]
+    A["data/generate_replays.py\n(beowulf-battle self-play)"] -->|"*.replay"| B["data/generate_dataset.py\n(replay-sim)"]
     B -->|"*.npz / *.json\nbuild_location_dataset/"| C["1_il/train_buildlocation.py"]
     B -->|"*.npz / *.json\nbuild_order_dataset/"| C2["1_il/train_buildorder.py"]
-    C -->|"per-epoch metrics\n+ live loss/accuracy plot"| D["out/buildlocation_model.{npz,json,bin}\n(best val top1 so far)"]
-    C2 -->|"per-epoch metrics\n+ live loss/accuracy plot"| D2["out/buildorder_model.{npz,json,bin}\n(best val top1 so far)"]
+    C -->|"per-epoch metrics\n+ live loss/accuracy plot"| D[".tmp/out/buildlocation_model.{npz,json,bin}\n(best val top1 so far)"]
+    C2 -->|"per-epoch metrics\n+ live loss/accuracy plot"| D2[".tmp/out/buildorder_model.{npz,json,bin}\n(best val top1 so far)"]
     D -->|"cp buildlocation_model.bin"| E["libs/s25main/ai/beowulf/buildlocation_model.bin"]
     D2 -->|"cp buildorder_model.bin"| E2["libs/s25main/ai/beowulf/buildorder_model.bin"]
-    E -->|"loaded by Beowulf::RunGF"| F["ai-battle / game\n(--ai beowulf, e.g. vs --ai aijh)"]
+    E -->|"loaded by Beowulf::RunGF"| F["beowulf-battle / game\n(--ai beowulf, e.g. vs --ai aijh)"]
     E2 -->|"loaded by Beowulf::RunGF"| F
 ```
 
@@ -127,7 +127,7 @@ loss   = CrossEntropy( softmax(logits), chosen_building )
 ### Files
 | Path | Purpose |
 | --- | --- |
-| `data/generate_replays.py` | Wraps `ai-battle` to record self-play replays in parallel. Map/players/GF limit/objective are repeatable axes (Cartesian product) and encoded in the filename, e.g. `Bergruft_p2_gf500000_conquer_0000.replay`. |
+| `data/generate_replays.py` | Wraps `beowulf-battle` to record self-play replays in parallel. Map/players/GF limit/objective are repeatable axes (Cartesian product) and encoded in the filename, e.g. `Bergruft_p2_gf500000_conquer_0000.replay`. |
 | `data/generate_dataset.py` | Wraps `replay-sim` to turn all replays in a directory into BuildLocation + BuildOrder datasets, in parallel. |
 | `common/progress_ui.py` | Shared htop-style live progress display used by both `data/` scripts. |
 | `common/dataset.py` | Loads `*.npz`/`*.json` datasets, keeps candidates ragged, builds padding masks, validates the feature schema. `BuildLocationDataset`, `BuildOrderDataset`. |
@@ -139,8 +139,8 @@ loss   = CrossEntropy( softmax(logits), chosen_building )
 | `1_il/retrain.sh` | Full step-1 run: build tools → datasets → train both → copy `.bin` into the engine. |
 | `2_awr/`, `3_rl/` | Planned steps; only a README with the plan so far. |
 | `analysis/sensitivity_analysis.py` | Explains one decision via exact gradient × input (plus contrastive candidate comparison for BuildLocation). |
-| `analysis/benchmark.py` | Plays N 1v1 games (default Beowulf vs. AIJH, seats alternate) via `ai-battle --result-json`, reports wins/losses/timeout leads, score with 95% Wilson CI, mean end stats, metrics at fixed GFs (`--checkpoints`, from the `--stats-interval` series) and end buildings per type; writes `<out-dir>/summary.json`. `--summarize-only` re-aggregates, `--keep-replays` also records replays. Ablations/model A-B: `--beowulf-buildlocation model\|rule`, `--beowulf-economy on\|off`, `--beowulf-temperature`, `--beowulf-buildorder-model`/`--beowulf-buildlocation-model <.bin>`. |
-| `analysis/sweep.py` | Hyperparameter sweep: trains a grid (or `--random N` subset) over `--hidden`/`--lr`/`--batch-size` (+ `--building-embed`) in parallel into `sweeps/<name>/<config>/`, writes `results.csv` sorted by val loss (BuildOrder) / val top1 (BuildLocation) and prints `benchmark.py` commands for the best ones. |
+| `analysis/benchmark.py` | Plays N 1v1 games (default Beowulf vs. AIJH, seats alternate) via `beowulf-battle --result-json`, reports wins/losses/timeout leads, score with 95% Wilson CI, mean end stats, metrics at fixed GFs (`--checkpoints`, from the `--stats-interval` series) and end buildings per type; writes `<out-dir>/summary.json`. `--summarize-only` re-aggregates, `--keep-replays` also records replays. Ablations/model A-B: `--beowulf-buildlocation model\|rule`, `--beowulf-economy on\|off`, `--beowulf-temperature`, `--beowulf-buildorder-model`/`--beowulf-buildlocation-model <.bin>`. |
+| `analysis/sweep.py` | Hyperparameter sweep: trains a grid (or `--random N` subset) over `--hidden`/`--lr`/`--batch-size` (+ `--building-embed`) in parallel into `.tmp/sweeps/<name>/<config>/`, writes `results.csv` sorted by val loss (BuildOrder) / val top1 (BuildLocation) and prints `benchmark.py` commands for the best ones. |
 
 ### Dataset layout (produced by `replay-sim`)
 
@@ -183,7 +183,7 @@ dependency list on first run.
 `uv sync` is still worth running once if you want:
 
 ```bash
-cd extras/beowulf-train
+cd extras/beowulf
 uv sync
 ```
 
@@ -198,18 +198,18 @@ uv sync
 
 ### 1. Generate replays
 
-`data/generate_replays.py` wraps the `ai-battle` binary to produce self-play replays. Defaults:
+`data/generate_replays.py` wraps the `beowulf-battle` binary to produce self-play replays. Defaults:
 Bergruft (1v1, two rule-based AIJH bots), objective `conquer`, `--max-gf 500000`. `--map`,
 `--players`, `--max-gf` and `--objective` are repeatable; every combination gets `--count`
 replays, named `<map>_p<players>_gf<maxgf>_<objective>_<idx>.replay`. Only combine maps that
 support the given player count(s). Each game only uses a single CPU
 core, so games are run in parallel (default: one per core) to use the whole machine; prefer
-building `ai-battle` in `build_Release` (auto-detected, before `build_Debug`) since it runs
+building `beowulf-battle` in `build_Release` (auto-detected, before `build_Debug`) since it runs
 substantially faster than a debug build:
 
 ```bash
-cmake --build build_Release --target ai-battle
-cd extras/beowulf-train
+cmake --build build_Release --target beowulf-battle
+cd extras/beowulf
 ./data/generate_replays.py --count 20 --out-dir replays
 ```
 
@@ -219,20 +219,20 @@ seeds instead of random ones), `--map`/`--ai` to override the map or AI types, `
 to resume an interrupted batch. Since concurrent games can't share a single live progress
 display, the script instead shows an htop-style overview built with the
 [`textual`](https://textual.textualize.io/) package (one progress bar per worker slot, parsed
-from each game's current GF, plus one overall progress bar); each game's full `ai-battle`
+from each game's current GF, plus one overall progress bar); each game's full `beowulf-battle`
 output is additionally written to a `.log` file next to its replay for later inspection. Run
 `./data/generate_replays.py --help` for the full list.
 
 ### 2. Turn replays into a dataset
 
 `generate_dataset.py` runs `replay-sim` (which now prints a live progress display, similar to
-`ai-battle`) over all replay files in a directory, in parallel (one per CPU core by default):
+`beowulf-battle`) over all replay files in a directory, in parallel (one per CPU core by default):
 
 ```bash
 cmake --build build_Release --target replay-sim
-cd extras/beowulf-train
+cd extras/beowulf
 ./data/generate_dataset.py replays --jobs 4
-# writes build_location_dataset/<name>.npz + .json  and  build_order_dataset/<name>.npz + .json  per replay
+# writes .tmp/build_location_dataset/<name>.npz + .json  and  .tmp/build_order_dataset/<name>.npz + .json  per replay
 ```
 
 Same htop-style progress display as `generate_replays.py` (per-worker bars parsed from
@@ -246,17 +246,17 @@ You can also invoke `replay-sim` directly for a single replay:
 ```
 
 Run it (or `generate_dataset.py`) for every replay you want to train on so that
-`build_location_dataset/` and `build_order_dataset/` fill up.
+`.tmp/build_location_dataset/` and `.tmp/build_order_dataset/` fill up.
 
 ## Training
 
 ```bash
-cd extras/beowulf-train
-./1_il/train_buildlocation.py --data-dir ../../build_Release/build_location_dataset --out out/buildlocation_model
+cd extras/beowulf
+./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset --out .tmp/out/buildlocation_model
 ```
 
-The best model (by validation top-1 accuracy) is exported to `out/buildlocation_model.npz`,
-`out/buildlocation_model.json`, and `out/buildlocation_model.bin` (the format loaded by the C++ engine, see below).
+The best model (by validation top-1 accuracy) is exported to `.tmp/out/buildlocation_model.npz`,
+`.tmp/out/buildlocation_model.json`, and `.tmp/out/buildlocation_model.bin` (the format loaded by the C++ engine, see below).
 
 While training, two live ASCII-art charts (loss and top-1/top-3 accuracy, train vs. val, one
 point per epoch) are redrawn in place right in the terminal — no GUI/X server needed, and it
@@ -299,7 +299,7 @@ training is already fast; the setup/compatibility cost of `xpu` isn't worth it h
 | Option | Default | Description |
 | --- | --- | --- |
 | `--data-dir` | (required) | Directory containing the `*.npz`/`*.json` datasets. |
-| `--out` | `out/buildlocation_model` | Output prefix for the exported model. |
+| `--out` | `.tmp/out/buildlocation_model` | Output prefix for the exported model. |
 | `--epochs` | `30` | Number of training epochs. |
 | `--batch-size` | `64` | Mini-batch size. |
 | `--lr` | `1e-3` | Adam learning rate. |
@@ -344,8 +344,8 @@ As a starting point for a first "real" (non-smoke-test) run once you have a reas
 replays (tens to hundreds):
 
 ```bash
-./1_il/train_buildlocation.py --data-dir ../../build_Release/build_location_dataset \
-    --out out/buildlocation_model --epochs 50 --batch-size 64 --lr 1e-3 --hidden 128 128
+./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset \
+    --out .tmp/out/buildlocation_model --epochs 50 --batch-size 64 --lr 1e-3 --hidden 128 128
 ```
 
 Then look at the printed per-epoch metrics and adjust epochs/hidden size/lr from there.
@@ -354,9 +354,9 @@ Instead of tuning by hand, `analysis/sweep.py` trains a whole grid in parallel (
 the cores between `--jobs` trainings via `OMP_NUM_THREADS`) and ranks the configurations:
 
 ```bash
-./analysis/sweep.py buildorder --data-dir ../../build_Release/build_order_dataset --name bo1 \
+./analysis/sweep.py buildorder --data-dir .tmp/build_order_dataset --name bo1 \
     --hidden "128 128" "256 256" "256 256 256" --lr 1e-3 3e-4 --batch-size 256 512
-cat sweeps/bo1/results.csv
+cat .tmp/sweeps/bo1/results.csv
 ```
 
 Sweep 2026-09 (BuildOrder, 100 replays, 50 epochs): all six configurations of
@@ -372,8 +372,8 @@ and install the winner.
 Example smoke test on a single replay dataset, on CPU:
 
 ```bash
-./1_il/train_buildlocation.py --data-dir ../../build_Release/build_location_dataset \
-    --out out/buildlocation_model --epochs 5 --device cpu
+./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset \
+    --out .tmp/out/buildlocation_model --epochs 5 --device cpu
 ```
 
 > Note: a single replay only yields a few hundred samples, so accuracy will be low.
@@ -416,18 +416,18 @@ no manual file selection needed:
 (both paths resolved relative to the source tree via `RttrConfig::GetSourceDir()`):
 
 ```bash
-cp out/buildlocation_model.bin ../../libs/s25main/ai/beowulf/buildlocation_model.bin
-cp out/buildorder_model.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin
+cp .tmp/out/buildlocation_model.bin ../../libs/s25main/ai/beowulf/buildlocation_model.bin
+cp .tmp/out/buildorder_model.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin
 ```
 
-To try a model without installing it, pass it to `ai-battle` (or `benchmark.py`) with
+To try a model without installing it, pass it to `beowulf-battle` (or `benchmark.py`) with
 `--beowulf-buildorder-model <.bin>` / `--beowulf-buildlocation-model <.bin>`.
 
 Then select it as a player with `--ai beowulf` (as opposed to `--ai aijh`, the rule-based bot it
 was trained to imitate) to pit it against AIJH or another Beowulf instance:
 
 ```bash
-../../build_Release/bin/ai-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
+../../build_Release/bin/beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
     --ai beowulf --ai aijh --maxGF 50000
 ```
 
@@ -456,9 +456,9 @@ game produces.
 uv run python -c "
 import numpy as np
 from common.export import numpy_forward
-d = np.load('../../build_Release/build_location_dataset/testreplay.npz')
+d = np.load('.tmp/build_location_dataset/testreplay.npz')
 c = int(d['valid_count'][0])
-scores = numpy_forward('out/buildlocation_model.npz', 'out/buildlocation_model.json', d['global'][0], d['candidates'][0,:c,:])
+scores = numpy_forward('.tmp/out/buildlocation_model.npz', '.tmp/out/buildlocation_model.json', d['global'][0], d['candidates'][0,:c,:])
 print('argmax', int(scores.argmax()), 'label', int(d['chosen_candidate'][0]))
 "
 ```
@@ -469,8 +469,8 @@ Same idea for the build-order model:
 uv run python -c "
 import numpy as np
 from common.export import numpy_forward_buildorder
-d = np.load('../../build_Release/build_order_dataset/testreplay.npz')
-scores = numpy_forward_buildorder('out/buildorder_model.npz', 'out/buildorder_model.json', d['global'][0])
+d = np.load('.tmp/build_order_dataset/testreplay.npz')
+scores = numpy_forward_buildorder('.tmp/out/buildorder_model.npz', '.tmp/out/buildorder_model.json', d['global'][0])
 print('argmax', int(scores.argmax()), 'label', int(d['chosen_building'][0]))
 "
 ```
@@ -485,8 +485,8 @@ and reports the top contributors ranked by `gradient x input`, using the feature
 `feature_names.py`:
 
 ```bash
-./analysis/sensitivity_analysis.py buildorder --model out/buildorder_model \
-    --dataset ../../build_Release/build_order_dataset/replay_0000.npz --sample 0
+./analysis/sensitivity_analysis.py buildorder --model .tmp/out/buildorder_model \
+    --dataset .tmp/build_order_dataset/replay_0000.npz --sample 0
 ```
 
 ```
@@ -508,8 +508,8 @@ For BuildLocation, it additionally supports a contrastive mode: `--compare-to-ch
 feature-by-feature:
 
 ```bash
-./analysis/sensitivity_analysis.py buildlocation --model out/buildlocation_model \
-    --dataset ../../build_Release/build_location_dataset/replay_0000.npz --sample 5 \
+./analysis/sensitivity_analysis.py buildlocation --model .tmp/out/buildlocation_model \
+    --dataset .tmp/build_location_dataset/replay_0000.npz --sample 5 \
     --compare-to-chosen
 ```
 
@@ -522,10 +522,10 @@ name-list lengths don't match the model's `global_dim`/`candidate_dim`.
 ## Status & open items
 
 Step 1 (IL) is functionally complete end-to-end: replays → datasets → training → `.bin`
-export → C++ inference in `Beowulf` (`ai-battle --ai beowulf --ai aijh` works).
+export → C++ inference in `Beowulf` (`beowulf-battle --ai beowulf --ai aijh` works).
 
 Benchmarks (`analysis/benchmark.py --count 20 --max-gf 200000 --seed-start 1000`, Bergruft/conquer,
-Beowulf vs. AIJH; results in `benchmarks/<name>/summary.json`, git-ignored):
+Beowulf vs. AIJH; results in `.tmp/benchmarks/<name>/summary.json`, git-ignored):
 
 | Run | Won | Ø defeat GF | land @50k | food @50k | coal @50k | weapons @50k | military @50k | end military |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -551,7 +551,7 @@ afterwards: at the end it has far fewer military buildings (Guardhouse 0.3 vs. 1
 0.8 vs. 10, Fortress 1.7 vs. 8.5), storehouses (0.6 vs. 9) and farms/wells (~5 vs. ~12), i.e.
 it expands too slowly.
 
-`ai-battle --result-json <file>` (`HeadlessGame::WriteResultJson`) writes `gf`, `max_gf`, `map`,
+`beowulf-battle --result-json <file>` (`HeadlessGame::WriteResultJson`) writes `gf`, `max_gf`, `map`,
 `finished`, `winner` (only if the objective was reached), `leader` (alive player with most land,
 same rule as `Game::CheckObjective`) and per-player `{id, name, ai, defeated, stats}` with all
 `StatisticType` values.
@@ -576,7 +576,7 @@ Done in step 1: win-rate benchmark incl. per-GF metrics and ablations, count nor
 hyperparameter sweep (BuildOrder), military/economy features, shared search centers,
 rule-based economy settings.
 
-Later (see `2_awr/README.md`, `3_rl/README.md`, `extras/replay-sim/rl-discussion.md`):
+Later (see `2_awr/README.md`, `3_rl/README.md`, `extras/beowulf/replay-sim/rl-discussion.md`):
 - AWR with dense economic metrics (land, produced boards/stones/food, mined ore, weapons,
   soldiers, open-site backlog) instead of win/loss; metrics, return/advantage definition and
   implementation steps are in `2_awr/README.md`. Needs games that differ in *policy*, not just

@@ -7,8 +7,8 @@
 Trains one model per configuration of a grid (or a random subset of it, --random N) over
 --hidden / --lr / --batch-size (and --building-embed for the BuildLocation model), several
 configurations in parallel (CPU: the cores are split between the jobs). Every configuration is
-trained with `1_il/train_<model>.py --no-plot` into `sweeps/<name>/<config>/model.{npz,json,bin}`;
-the best validation metrics (from the exported .json) are collected in `sweeps/<name>/results.csv`,
+trained with `1_il/train_<model>.py --no-plot` into `.tmp/sweeps/<name>/<config>/model.{npz,json,bin}`;
+the best validation metrics (from the exported .json) are collected in `.tmp/sweeps/<name>/results.csv`,
 sorted best first:
 
 - buildorder:    val_loss (lower is better; also reports val_top1/top3/bld_top1),
@@ -19,9 +19,9 @@ configurations afterwards (the script prints the matching `benchmark.py` command
 model via --beowulf-buildorder-model / --beowulf-buildlocation-model without installing it).
 
 Examples:
-    ./analysis/sweep.py buildorder --data-dir ../../build_Release/build_order_dataset --name bo1 \\
+    ./analysis/sweep.py buildorder --data-dir .tmp/build_order_dataset --name bo1 \\
         --hidden "128 128" "256 256" "256 256 256" --lr 1e-3 3e-4 --batch-size 256 512
-    ./analysis/sweep.py buildlocation --data-dir ../../build_Release/build_location_dataset --name bl1 \\
+    ./analysis/sweep.py buildlocation --data-dir .tmp/build_location_dataset --name bl1 \\
         --hidden "128 128" "256 256" --building-embed 0 8 16 --random 6
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", choices=["buildorder", "buildlocation"])
     parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--name", required=True, help="Sweep name -> sweeps/<name>/")
+    parser.add_argument("--name", required=True, help="Sweep name -> .tmp/sweeps/<name>/")
     parser.add_argument("--hidden", nargs="+", default=["128 128", "256 256"],
                         help='Hidden layer sizes, one quoted list per value (default: "128 128" "256 256")')
     parser.add_argument("--lr", type=float, nargs="+", default=[1e-3, 3e-4])
@@ -112,7 +112,7 @@ def train(args: argparse.Namespace, cfg: dict, out_dir: Path, threads: int) -> d
 
 def main() -> int:
     args = parse_args()
-    sweep_dir = ROOT / "sweeps" / args.name
+    sweep_dir = ROOT / ".tmp" / "sweeps" / args.name
     grid = configs(args)
     threads = max(1, (os.cpu_count() or 1) // args.jobs)
     print(f"{len(grid)} configuration(s), {args.jobs} in parallel with {threads} thread(s) each -> {sweep_dir}")
@@ -148,7 +148,7 @@ def main() -> int:
         for r in ok[:args.top]:
             model = (sweep_dir / r["config"] / "model.bin").relative_to(ROOT)
             print(f"  ./analysis/benchmark.py --count 10 --max-gf 60000 --seed-start 1000 --checkpoints 50000 "
-                  f"{option} {model} --out-dir benchmarks/sweep_{args.name}_{r['config']}")
+                  f"{option} {model} --out-dir .tmp/benchmarks/sweep_{args.name}_{r['config']}")
     return 0 if ok else 1
 
 

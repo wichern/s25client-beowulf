@@ -6,13 +6,13 @@
 #include "ReplaySimulator.h"
 
 #include "AsciiMap.h"
+#include "EconomyMetrics.h"
 #include "GameCommandViewer.h"
 #include "GameCommands.h"
 #include "PointOutput.h"
 #include "RTTR_Version.h"
 #include "RttrConfig.h"
 #include "ai/beowulf/BuildOrderModel.h"
-#include "ai/beowulf/EconomyMetrics.h"
 #include "ai/beowulf/GameObserver.h"
 #include "buildings/nobHQ.h"
 #include "files.h"
@@ -245,6 +245,7 @@ int main(int argc, char** argv)
     bnw::args _(argc, argv);
 
     std::string replayPath;
+    std::string outDirArg;
 
     po::options_description desc("Allowed options");
     // clang-format off
@@ -252,6 +253,9 @@ int main(int argc, char** argv)
         ("help,h", "Show help")
         ("version", "Show version information and exit")
         ("replay", po::value<std::string>(&replayPath)->required(), "Replay to load")
+        ("out-dir", po::value<std::string>(&outDirArg),
+         "Directory to create build_location_dataset/ and build_order_dataset/ in "
+         "(default: RTTR's prefix/working directory)")
         ;
     // clang-format on
 
@@ -292,6 +296,10 @@ int main(int argc, char** argv)
 
     try
     {
+        // Capture the invocation directory before RTTRCONFIG.Init() chdir's to its prefix path, so a
+        // relative --out-dir is resolved against the caller's cwd rather than RTTR's install prefix.
+        bfs::path invocationCwd = bfs::current_path();
+
         RTTRCONFIG.Init();
 
         DatasetWriter datasetWriter;
@@ -307,13 +315,16 @@ int main(int argc, char** argv)
         // create basename from replay filename
         std::string basename = bfs::path(replayPath).stem().string();
 
+        bfs::path baseOutDir =
+          outDirArg.empty() ? RTTRCONFIG.ExpandPath(".") : bfs::absolute(outDirArg, invocationCwd).lexically_normal();
+
         // create output_directory if it does not exist
-        bfs::path output_directory = RTTRCONFIG.ExpandPath("build_location_dataset");
+        bfs::path output_directory = baseOutDir / "build_location_dataset";
         if(!bfs::exists(output_directory))
             bfs::create_directories(output_directory);
         datasetWriter.FinishBuildLocation(output_directory, basename, simulator.GetGameSettings());
 
-        bfs::path buildOrderOutputDirectory = RTTRCONFIG.ExpandPath("build_order_dataset");
+        bfs::path buildOrderOutputDirectory = baseOutDir / "build_order_dataset";
         if(!bfs::exists(buildOrderOutputDirectory))
             bfs::create_directories(buildOrderOutputDirectory);
         datasetWriter.FinishBuildOrder(buildOrderOutputDirectory, basename, simulator.GetGameSettings());

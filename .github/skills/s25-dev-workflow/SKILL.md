@@ -24,10 +24,10 @@ cd build && cmake --build . --target s25Main -j$(nproc)
 ```
 
 Useful targets: `s25Main` (core lib), `Test_integration` (all integration/unit tests, there is no
-separate `Test_simple`), `ai-battle`, `replay-sim`, `s25client`.
+separate `Test_simple`), `ai-battle`, `beowulf-battle`, `replay-sim`, `s25client`.
 
-Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`replay-sim` since they link
-against it (a plain `cmake --build . --target <that tool>` already does this).
+Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`beowulf-battle`/`replay-sim` since
+they link against it (a plain `cmake --build . --target <that tool>` already does this).
 
 ## Running tests
 
@@ -70,5 +70,5 @@ Run `tools/dev/format-changed.sh` before considering any C/C++ change in this re
 
 ## When not to use it
 
-- Documentation-only or Python-only changes (`extras/beowulf-train/**/*.py`) don't need
+- Documentation-only or Python-only changes (`extras/beowulf/**/*.py`) don't need
   clang-format/include-guard checks, just run whatever Python tooling that subproject defines.

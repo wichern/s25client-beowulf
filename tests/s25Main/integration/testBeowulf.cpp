@@ -17,6 +17,7 @@
 #include "notifications/BuildingNote.h"
 #include "worldFixtures/WorldWithGCExecution.h"
 #include "nodeObjs/noFlag.h"
+#include "nodeObjs/noGranite.h"
 #include "nodeObjs/noTree.h"
 #include "gameData/BuildingProperties.h"
 #include <boost/filesystem/operations.hpp>
@@ -235,6 +236,122 @@ BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
     map.clear();
     map.drawPlayer(beowulf->GetPlayerId());
     map.write();
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+//-----------------------------------------------------------------------------
+
+BOOST_AUTO_TEST_SUITE(BeowulfFixRoadNetwork)
+
+namespace {
+using FixRoadWorld = WorldWithGCExecution<1, 24, 22>;
+
+void FixAndExecute(GameWorld& world, AIPlayer& ai)
+{
+    beowulf::RoadBuilder(world).FixRoadNetwork(ai.getAIInterface());
+    for(gc::GameCommandPtr& gc : ai.FetchGameCommands())
+        gc->Execute(world, ai.GetPlayerId());
+}
+
+bool HasOtherRoadThanBuilding(const noFlag& flag)
+{
+    for(const auto dir : helpers::EnumRange<Direction>{})
+    {
+        if(dir != Direction::NorthWest && flag.GetRoute(dir))
+            return true;
+    }
+    return false;
+}
+} // namespace
+
+// A chain of flags without buildings ending in a dead end is removed completely, the HQ flag stays.
+BOOST_FIXTURE_TEST_CASE(RemovesDeadEndRoads, FixRoadWorld)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint hqFlag = world.GetNeighbour(hqPos, Direction::SouthEast);
+    const MapPoint flag1 = hqFlag + MapPoint(3, 0);
+    const MapPoint flag2 = flag1 + MapPoint(2, 0);
+    world.SetFlag(flag1, curPlayer);
+    world.SetFlag(flag2, curPlayer);
+    world.BuildRoad(curPlayer, false, hqFlag, std::vector<Direction>(3, Direction::East));
+    world.BuildRoad(curPlayer, false, flag1, std::vector<Direction>(2, Direction::East));
+    BOOST_REQUIRE(world.GetSpecObj<noFlag>(flag1)->GetRoute(Direction::East));
+
+    FixAndExecute(world, ai);
+
+    BOOST_TEST(!world.GetSpecObj<noFlag>(flag1));
+    BOOST_TEST(!world.GetSpecObj<noFlag>(flag2));
+    BOOST_TEST_REQUIRE(world.GetSpecObj<noFlag>(hqFlag));
+    BOOST_TEST(!world.GetSpecObj<noFlag>(hqFlag)->GetRoute(Direction::East));
+}
+
+// Flags of buildings and roads connecting them are kept.
+BOOST_FIXTURE_TEST_CASE(KeepsUsedRoads, FixRoadWorld)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint hqFlag = world.GetNeighbour(hqPos, Direction::SouthEast);
+    const MapPoint flagPos = hqFlag + MapPoint(4, 0);
+    BuildingFactory::CreateBuilding(world, BuildingType::Woodcutter, world.GetNeighbour(flagPos, Direction::NorthWest),
+                                    curPlayer, Nation::Romans);
+    world.BuildRoad(curPlayer, false, hqFlag, std::vector<Direction>(4, Direction::East));
+
+    FixAndExecute(world, ai);
+
+    BOOST_TEST_REQUIRE(world.GetSpecObj<noFlag>(flagPos));
+    BOOST_TEST(world.GetSpecObj<noFlag>(flagPos)->GetRoute(Direction::West));
+}
+
+// Building sites and buildings without a road to a warehouse get connected.
+BOOST_FIXTURE_TEST_CASE(ConnectsDisconnectedBuildings, FixRoadWorld)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint hqFlag = world.GetNeighbour(hqPos, Direction::SouthEast);
+    const MapPoint sitePos = hqFlag + MapPoint(4, -2);
+    const MapPoint bldPos = hqFlag + MapPoint(-4, 2);
+    world.SetBuildingSite(BuildingType::Woodcutter, sitePos, curPlayer);
+    BuildingFactory::CreateBuilding(world, BuildingType::Quarry, bldPos, curPlayer, Nation::Romans);
+    const auto* siteFlag = world.GetSpecObj<noFlag>(world.GetNeighbour(sitePos, Direction::SouthEast));
+    const auto* bldFlag = world.GetSpecObj<noFlag>(world.GetNeighbour(bldPos, Direction::SouthEast));
+    BOOST_TEST_REQUIRE(siteFlag);
+    BOOST_TEST_REQUIRE(bldFlag);
+    BOOST_TEST_REQUIRE(!HasOtherRoadThanBuilding(*siteFlag));
+    BOOST_TEST_REQUIRE(!HasOtherRoadThanBuilding(*bldFlag));
+
+    FixAndExecute(world, ai);
+
+    BOOST_TEST(world.GetSpecObj<noBuildingSite>(sitePos));
+    BOOST_TEST(HasOtherRoadThanBuilding(*siteFlag));
+    BOOST_TEST(HasOtherRoadThanBuilding(*bldFlag));
+    BOOST_TEST(ai.getAIInterface().FindPathOnRoads(*siteFlag, *world.GetSpecObj<noFlag>(hqFlag)));
+    BOOST_TEST(ai.getAIInterface().FindPathOnRoads(*bldFlag, *world.GetSpecObj<noFlag>(hqFlag)));
+}
+
+// A building site that can't be connected is demolished, a finished building is kept.
+BOOST_FIXTURE_TEST_CASE(DemolishesUnconnectableBuildingSite, FixRoadWorld)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    const MapPoint hqFlag = world.GetNeighbour(hqPos, Direction::SouthEast);
+    const MapPoint sitePos = hqFlag + MapPoint(4, -2);
+    const MapPoint bldPos = hqFlag + MapPoint(-4, 2);
+    world.SetBuildingSite(BuildingType::Woodcutter, sitePos, curPlayer);
+    BuildingFactory::CreateBuilding(world, BuildingType::Quarry, bldPos, curPlayer, Nation::Romans);
+    for(const MapPoint& pos : {sitePos, bldPos})
+    {
+        const MapPoint flagPt = world.GetNeighbour(pos, Direction::SouthEast);
+        for(const auto dir : helpers::EnumRange<Direction>{})
+        {
+            const MapPoint pt = world.GetNeighbour(flagPt, dir);
+            if(dir != Direction::NorthWest && world.GetNode(pt).obj == nullptr)
+                world.SetNO(pt, new noGranite(GraniteType::One, 5));
+        }
+    }
+
+    FixAndExecute(world, ai);
+
+    BOOST_TEST(!world.GetSpecObj<noBuildingSite>(sitePos));
+    BOOST_TEST(!world.GetSpecObj<noFlag>(world.GetNeighbour(sitePos, Direction::SouthEast)));
+    BOOST_TEST(world.GetSpecObj<noBuilding>(bldPos));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -493,7 +610,7 @@ BOOST_FIXTURE_TEST_CASE(FeaturesAreNormalized, BiggerWorldWithGCExecution)
     const beowulf::GameObserver observer(world, curPlayer, 1234);
     const beowulf::Observation buildOrder = observer.BuildOrder();
     // generic (4) + inventory (40 goods + 38 jobs) + buildings (2 * 39 + 1) + territory (15) + military (16)
-    // + economy (4), see extras/beowulf-train/common/feature_names.py
+    // + economy (4), see extras/beowulf/common/feature_names.py
     BOOST_TEST(buildOrder.global.size() == 196u);
     for(const float value : buildOrder.global)
         BOOST_TEST((value >= 0.f && value <= 1.f));

@@ -1,4 +1,4 @@
-# Performance improvement plan: `ai-battle` / `replay-sim`
+# Performance improvement plan: `beowulf-battle` / `replay-sim`
 
 This document is the "why is it slow and what should we do about it" companion to the
 [`perf` how-to chapter](README.md#finding-performance-bottlenecks-with-perf) in the
@@ -16,7 +16,7 @@ the checkboxes as items land.
   ~500,000 GF, ~2,880 `SetBuildingsite` commands across both players), which exercises
   the ML-dataset-extraction code path (`GameObserver`/`BuildLocations`/`DatasetWriter`)
   in addition to plain game simulation.
-- `ai-battle`: profiled playing a real game, Beowulf vs. AIJH, `--objective conquer
+- `beowulf-battle`: profiled playing a real game, Beowulf vs. AIJH, `--objective conquer
   --maxGF 1000000` on the same map (`Bergruft.swd`), which exercises Beowulf's
   *live decision-making* (`Beowulf::OnNotification` → build/road decisions every
   `BuildOrderDecisionIntervalGf` = 50 GF) instead of dataset extraction. This run took
@@ -49,7 +49,7 @@ Roughly 44% of total runtime is genuine game-engine simulation (would happen wit
 AI or even a plain replay with no AI attached), ~32% is Beowulf's own per-command
 dataset-extraction BFS, and 4–8% is avoidable RTTI overhead.
 
-### `ai-battle` (live Beowulf decision-making, 1,000,000 GF, both AIs playing)
+### `beowulf-battle` (live Beowulf decision-making, 1,000,000 GF, both AIs playing)
 
 | Self % | Function | Where |
 |---|---|---|
@@ -101,7 +101,7 @@ Ordered by expected impact vs. risk/effort. None of these are implemented yet.
      direct lever. Would need re-validation against the trained model's expected input
      distribution (see `AGENTS.md` note on `BuildOrderModel`/`BuildLocationModel` input
      coupling) before changing.
-   - [ ] For `ai-battle`/live play specifically: consider only scoring build
+   - [ ] For `beowulf-battle`/live play specifically: consider only scoring build
      locations lazily (stop early once a "good enough" candidate is found) instead of
      always evaluating the full candidate set, if decision quality allows.
    - Estimated effort: medium (self-contained to `libs/s25main/ai/beowulf/`).
@@ -129,7 +129,7 @@ Ordered by expected impact vs. risk/effort. None of these are implemented yet.
      treat as a separate, non-Beowulf-specific performance topic (or explicitly
      out-of-scope for this training pipeline's goals).
 
-4. **Not recommended right now: parallelizing within a single `replay-sim`/`ai-battle`
+4. **Not recommended right now: parallelizing within a single `replay-sim`/`beowulf-battle`
    run.**
    - The existing workflow already runs many `replay-sim` processes concurrently
      (one per replay) for dataset generation; the bottleneck is per-call algorithmic
@@ -144,6 +144,6 @@ Ordered by expected impact vs. risk/effort. None of these are implemented yet.
 - Run the full `Test_integration` suite (not just Beowulf suites) after any change to
   `World::GetSpecObj` or other core-engine hot paths, since those are shared by all AIs.
 - For `BuildLocations`/`MaxBuildLocationDistance` changes: re-run
-  `extras/beowulf-train` model evaluation (see `1_il`/`analysis`) to confirm build
+  `extras/beowulf` model evaluation (see `1_il`/`analysis`) to confirm build
   quality/model accuracy hasn't regressed, since the trained model's input distribution
   is coupled to these parameters (see `AGENTS.md`).

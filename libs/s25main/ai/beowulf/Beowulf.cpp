@@ -4,6 +4,7 @@
 
 #include "ai/beowulf/Beowulf.h"
 
+#include "EventManager.h"
 #include "RttrConfig.h"
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/GameObserver.h"
@@ -26,6 +27,14 @@
 #include <cmath>
 
 namespace beowulf {
+
+namespace {
+    /// Interval of the periodic FixRoadNetwork run (in addition to the notification-triggered one).
+    constexpr unsigned FixRoadNetworkIntervalGf = 1000;
+    /// Commands are executed with a delay of a few network frames; until then FixRoadNetwork must not
+    /// handle the affected flags again.
+    constexpr unsigned PendingCommandTimeoutGf = 500;
+} // namespace
 
 Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
     : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface()), economyManager_(getAIInterface())
@@ -83,7 +92,32 @@ void Beowulf::RunGF(const unsigned gf, bool gfisnwf)
     if(economyManagementEnabled_)
         economyManager_.RunGF(gf);
     if(gf % BuildOrderDecisionIntervalGf == 0)
+    {
+        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf == 0)
+            FixRoadNetwork(gf);
         TryBuildNext(gf);
+    }
+}
+
+void Beowulf::FixRoadNetwork(unsigned gf)
+{
+    roadNetworkDirty_ = false;
+    for(auto it = pendingFlags_.begin(); it != pendingFlags_.end();)
+    {
+        if(gf >= it->second + PendingCommandTimeoutGf)
+            it = pendingFlags_.erase(it);
+        else
+            ++it;
+    }
+    RoadBuilder roadBuilder(gwb);
+    roadBuilder.FixRoadNetwork(
+      getAIInterface(), [this](const MapPoint& pt) { return pendingFlags_.count(pt) > 0; },
+      [this, gf](const MapPoint& pt) { pendingFlags_[pt] = gf; });
+}
+
+void Beowulf::SetPendingFlag(const MapPoint& flagPt)
+{
+    pendingFlags_[flagPt] = gwb.GetEvMgr().GetCurrentGF();
 }
 
 bool Beowulf::LoadBuildLocationModel(const boost::filesystem::path& file)
@@ -193,6 +227,7 @@ void Beowulf::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
 {
     const MapPoint flagPt = gwb.GetNeighbour(pos, Direction::SouthEast);
     getAIInterface().SetFlag(flagPt);
+    SetPendingFlag(flagPt);
 
     RoadBuilder roadBuilder(gwb, pos, BUILDING_SIZE[type]);
     std::vector<Direction> route;
@@ -256,6 +291,7 @@ void Beowulf::OnNotification(const BuildingNote& note)
         break;
         case BuildingNote::Destroyed:
         {
+            roadNetworkDirty_ = true;
         }
         break;
         case BuildingNote::Captured:
@@ -266,11 +302,13 @@ void Beowulf::OnNotification(const BuildingNote& note)
         break;
         case BuildingNote::Lost:
         {
+            roadNetworkDirty_ = true;
         }
         break;
         case BuildingNote::NoRessources:
         {
             deconstructionPlanner_.OnNoMoreResources(note.pos, note.bld);
+            roadNetworkDirty_ = true;
         }
         break;
         case BuildingNote::LuaOrder:
@@ -280,6 +318,7 @@ void Beowulf::OnNotification(const BuildingNote& note)
         default:
         case BuildingNote::LostLand:
         {
+            roadNetworkDirty_ = true;
         }
         break;
     }
@@ -310,10 +349,10 @@ void Beowulf::OnNotification(const RoadNote& note)
         break;
         case RoadNote::ConstructionFailed:
         {
-            // AsciiMap dbgMap(gwb, note.pos, 10);
-            // dbgMap.drawPlayer(GetPlayerId());
-            // dbgMap.write();
-            RTTR_Assert(false);
+            // Can legitimately happen as commands are executed with a delay (e.g. the world changed
+            // in between, or a FixRoadNetwork road collided with another one). Let FixRoadNetwork
+            // repair whatever is left disconnected.
+            roadNetworkDirty_ = true;
         }
         break;
     }

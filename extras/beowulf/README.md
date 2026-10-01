@@ -1,4 +1,4 @@
-# beowulf-train
+# beowulf
 
 Trains the ML parts of the **Beowulf** AI (`libs/s25main/ai/beowulf`): *what* to build next
 (BuildOrder) and *where* (BuildLocation). Details for deep dives and agents: [`AGENTS.md`](AGENTS.md).
@@ -20,31 +20,31 @@ is reliable and measurable.
 ## Quick start (run from this directory)
 
 ```bash
-cmake --build ../../build_Release --target ai-battle replay-sim
-./data/generate_replays.py --count 100          # -> replays/Bergruft_p2_gf500000_conquer_*.replay
+cmake --build ../../build_Release --target beowulf-battle replay-sim
+./data/generate_replays.py --count 100          # -> .tmp/replays/Bergruft_p2_gf500000_conquer_*.replay
 ./1_il/retrain.sh                               # datasets -> train both models -> install into engine
-../../build_Release/bin/ai-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
+../../build_Release/bin/beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
     --ai beowulf --ai aijh --objective conquer --maxGF 50000
 ```
 
 How strong is it? (Beowulf vs. AIJH, alternating seats, win rate + mean end stats)
 
 ```bash
-./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir benchmarks/<name>
+./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir .tmp/benchmarks/<name>
 ```
 
 Which hyperparameters? (trains a grid in parallel, ranks by validation, prints benchmark commands)
 
 ```bash
-./analysis/sweep.py buildorder --data-dir ../../build_Release/build_order_dataset --name <name> \
+./analysis/sweep.py buildorder --data-dir .tmp/build_order_dataset --name <name> \
     --hidden "128 128" "256 256" --lr 1e-3 3e-4
 ```
 
 Why did the model decide X?
 
 ```bash
-./analysis/sensitivity_analysis.py buildorder --model out/buildorder_model \
-    --dataset ../../build_Release/build_order_dataset/<replay>.npz --sample 0
+./analysis/sensitivity_analysis.py buildorder --model .tmp/out/buildorder_model \
+    --dataset .tmp/build_order_dataset/<replay>.npz --sample 0
 ```
 
 ## Finding performance bottlenecks with `perf`
@@ -53,14 +53,14 @@ See [`performance-improvement.md`](performance-improvement.md) for concrete find
 past profiling runs and a prioritized improvement plan — this chapter only covers *how*
 to reproduce a profile.
 
-`replay-sim` and `ai-battle` are headless CLI binaries, which makes them easy to profile with
+`replay-sim` and `beowulf-battle` are headless CLI binaries, which makes them easy to profile with
 Linux `perf` — no GUI/audio overhead to filter out. Always profile `build_Release`
 (`CMAKE_BUILD_TYPE=RelWithDebInfo`): it's optimized like a real run but keeps debug symbols, so
 `perf` can resolve function names. The plain `build/` dir also has `RTTR_Assert` checks active,
 which skews timings.
 
 ```bash
-cmake --build ../../build_Release --target replay-sim   # or ai-battle
+cmake --build ../../build_Release --target replay-sim   # or beowulf-battle
 ```
 
 ### Quick hotspot list
@@ -68,7 +68,7 @@ cmake --build ../../build_Release --target replay-sim   # or ai-battle
 ```bash
 cd ../../build_Release/bin
 perf record -g -o /tmp/perf.data -- \
-    ./replay-sim --replay ../../extras/beowulf-train/replays/Bergruft_p2_gf500000_conquer_0000.replay
+    ./replay-sim --replay ../../extras/beowulf/.tmp/replays/Bergruft_p2_gf500000_conquer_0000.replay
 perf report -i /tmp/perf.data --stdio -g none --percent-limit 1 | head -30
 ```
 
@@ -101,11 +101,11 @@ code):
 perf record -g --call-graph dwarf -o /tmp/perf.data -- ./replay-sim --replay <file>.replay
 ```
 
-### `ai-battle` (interactive AI-vs-AI games instead of replay extraction)
+### `beowulf-battle` (interactive AI-vs-AI games instead of replay extraction)
 
 ```bash
 perf record -g -o /tmp/perf_battle.data -- \
-    ./ai-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
+    ./beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
     --ai beowulf --ai aijh --objective conquer --maxGF 20000
 perf report -i /tmp/perf_battle.data --stdio -g none --percent-limit 1 | head -30
 ```

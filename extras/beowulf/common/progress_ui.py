@@ -1,6 +1,6 @@
 """Live htop-style per-worker + overall progress display, built on the ``textual`` package.
 
-Used by extras/beowulf-train/generate_replays.py and generate_dataset.py, which both run several
+Used by extras/beowulf/data/generate_replays.py and generate_dataset.py, which both run several
 game / replay-sim processes in parallel and want a live overview: one progress bar per worker
 slot (like htop's per-core CPU meters), plus one overall progress bar across all jobs.
 

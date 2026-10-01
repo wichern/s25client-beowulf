@@ -6,8 +6,8 @@
 
 #include "Game.h"
 #include "Replay.h"
-#include "gameTypes/MapInfo.h"
 #include "notifications/Subscription.h"
+#include "gameTypes/MapInfo.h"
 
 #include <boost/filesystem/path.hpp>
 

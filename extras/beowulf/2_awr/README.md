@@ -30,6 +30,10 @@ Notes:
   so replay-sim has to accumulate them into running totals.
 - "Raw resources in territory" is a state, not a yield: mining lowers it. Only use it with a small
   weight (it mostly mirrors land growth), otherwise it penalizes mining.
+- Produced wood is a raw input that's immediately consumed by sawmills to make boards (the actual
+  building material); it's a weaker economy signal than boards/stones. Give it a low or zero
+  weight `w_k` relative to produced boards/stones so the weighting doesn't reward stockpiling raw
+  logs over finished building material.
 - The building-site backlog targets the over-building problem directly: many open sites mean
   boards/stones and builders are spread too thin.
 - Any single metric can be gamed (e.g. "boards produced" alone rewards building sawmills over
@@ -76,11 +80,11 @@ AWR needs samples whose *decisions* differ, not only the random seed:
    CLI options `--metric-weights`, `--horizon-gf`, `--beta`, `--max-weight`.
 3. **`common/dataset.py`**: optional per-sample `sample_weight` (default 1.0 = plain IL).
 4. **`1_il/train_*.py`**: `--weight-by awr` switches to the weighted cross-entropy; optionally
-   `--init-from out/<model>.npz` to fine-tune from the IL model. Report plain and weighted val
+   `--init-from .tmp/out/<model>.npz` to fine-tune from the IL model. Report plain and weighted val
    top-1.
 5. **Beowulf exploration**: optional temperature for `BuildOrderModel::RankBuildingTypes`
-   (sampling instead of sorting), configurable via `ai-battle`.
-6. **Evaluation (replaces win rate for now)**: `ai-battle --stats-interval <gf>` writes the
+   (sampling instead of sorting), configurable via `beowulf-battle`.
+6. **Evaluation (replaces win rate for now)**: `beowulf-battle --stats-interval <gf>` writes the
    metric time series into `--result-json`. `analysis/benchmark.py` reports `Phi` and each
    metric at fixed GFs (e.g. 20k / 50k / 100k), relative to AIJH in the same game. Success
    criterion: Beowulf's `Phi` at 50k GF gets closer to AIJH's with every iteration.

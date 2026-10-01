@@ -5,11 +5,11 @@
 #     "textual>=0.60",
 # ]
 # ///
-"""Benchmark two AIs against each other (default: Beowulf vs. AIJH) via `ai-battle`.
+"""Benchmark two AIs against each other (default: Beowulf vs. AIJH) via `beowulf-battle`.
 
 Plays `--count` 1v1 games on one map, alternating seats every game (AI A is player 0 in even
 games, player 1 in odd games) to cancel out positional advantages of the map. Each game writes
-an ai-battle `--result-json`; this script aggregates them into:
+a beowulf-battle `--result-json`; this script aggregates them into:
 
 - decisive wins/losses (objective reached, e.g. conquer = 3/4 of the land),
 - timeouts (maxGF reached), scored by the current land leader,
@@ -23,7 +23,7 @@ Results, per-game logs and (with --keep-replays) replays go to --out-dir; a summ
 <out-dir>/summary.json so runs (e.g. model versions) can be compared later.
 
 Example:
-    ./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir benchmarks/il_v1
+    ./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir .tmp/benchmarks/il_v1
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ STAT_KEYS = ["country", "military", "gold", "buildings", "inhabitants", "product
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ai-battle", type=Path, default=None,
-                        help="Path to the ai-battle binary (auto-detected if omitted)")
+    parser.add_argument("--beowulf-battle", type=Path, default=None,
+                        help="Path to the beowulf-battle binary (auto-detected if omitted)")
     parser.add_argument("--ai-a", default="beowulf", help="AI under test (default: beowulf)")
     parser.add_argument("--ai-b", default="aijh", help="Reference AI (default: aijh)")
     parser.add_argument("--map", default=DEFAULT_MAP, help=f"2-player map (default: {DEFAULT_MAP})")
@@ -60,8 +60,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--count", type=int, default=20, help="Number of games (default: 20, use an even number)")
     parser.add_argument("--max-gf", type=int, default=200000,
                         help="GF limit per game; unfinished games are scored by land leader (default: 200000)")
-    parser.add_argument("--out-dir", type=Path, default=Path("benchmarks/latest"),
-                        help="Directory for result JSONs, logs and summary.json (default: benchmarks/latest)")
+    parser.add_argument("--out-dir", type=Path,
+                        default=Path(__file__).resolve().parents[1] / ".tmp" / "benchmarks" / "latest",
+                        help="Directory for result JSONs, logs and summary.json "
+                             "(default: extras/beowulf/.tmp/benchmarks/latest)")
     parser.add_argument("--seed-start", type=int, default=None,
                         help="Deterministic seeds (seed-start + game index) instead of random ones")
     parser.add_argument("--keep-replays", action="store_true",
@@ -75,15 +77,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--checkpoints", type=int, nargs="+", default=[20000, 50000, 100000],
                         help="GFs at which the economy metrics are compared (default: 20000 50000 100000)")
     parser.add_argument("--beowulf-temperature", type=float, default=None,
-                        help="Passed to ai-battle: sample Beowulf's building type with this softmax temperature")
+                        help="Passed to beowulf-battle: sample Beowulf's building type with this softmax temperature")
     parser.add_argument("--beowulf-buildlocation", choices=["model", "rule"], default=None,
-                        help="Passed to ai-battle: Beowulf build location selection (ablation)")
+                        help="Passed to beowulf-battle: Beowulf build location selection (ablation)")
     parser.add_argument("--beowulf-economy", choices=["on", "off"], default=None,
-                        help="Passed to ai-battle: Beowulf's rule-based economy settings (ablation)")
+                        help="Passed to beowulf-battle: Beowulf's rule-based economy settings (ablation)")
     parser.add_argument("--beowulf-buildorder-model", type=Path, default=None,
-                        help="Passed to ai-battle: build order model (.bin) instead of the bundled one")
+                        help="Passed to beowulf-battle: build order model (.bin) instead of the bundled one")
     parser.add_argument("--beowulf-buildlocation-model", type=Path, default=None,
-                        help="Passed to ai-battle: build location model (.bin) instead of the bundled one")
+                        help="Passed to beowulf-battle: build location model (.bin) instead of the bundled one")
     return parser.parse_args()
 
 
@@ -98,10 +100,10 @@ def wilson_interval(successes: float, n: int, z: float = 1.96) -> tuple:
 
 
 def play(args: argparse.Namespace, out_dir: Path) -> int:
-    ai_battle = args.ai_battle or find_binary("ai-battle")
-    if ai_battle is None or not ai_battle.exists():
-        print("error: could not find the 'ai-battle' binary. Build it first "
-              "(cmake --build <builddir> --target ai-battle) or pass --ai-battle <path>.", file=sys.stderr)
+    beowulf_battle = args.beowulf_battle or find_binary("beowulf-battle")
+    if beowulf_battle is None or not beowulf_battle.exists():
+        print("error: could not find the 'beowulf-battle' binary. Build it first "
+              "(cmake --build <builddir> --target beowulf-battle) or pass --beowulf-battle <path>.", file=sys.stderr)
         return 1
 
     map_name = sanitize_map_name(args.map)
@@ -111,7 +113,7 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
         stem = f"{map_name}_{args.objective}_gf{args.max_gf}_{i:04d}_{seats[0]}-vs-{seats[1]}"
         result_path = out_dir / f"{stem}.json"
         seed = args.seed_start + i if args.seed_start is not None else random.SystemRandom().getrandbits(32)
-        cmd = [str(ai_battle), "--map", args.map, "--objective", args.objective, "--maxGF", str(args.max_gf),
+        cmd = [str(beowulf_battle), "--map", args.map, "--objective", args.objective, "--maxGF", str(args.max_gf),
                "--result-json", str(result_path), "--random_init", str(seed), "--random_ai_init", str(seed)]
         for ai in seats:
             cmd += ["--ai", ai]
@@ -142,7 +144,7 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
     def work() -> None:
         nonlocal failed
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
-            futures = [executor.submit(run_game, slot_pool, ui, ai_battle, cmd, path, args.max_gf)
+            futures = [executor.submit(run_game, slot_pool, ui, beowulf_battle, cmd, path, args.max_gf)
                        for cmd, path in jobs]
             for future in as_completed(futures):
                 if future.result() != 0:

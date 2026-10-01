@@ -9,13 +9,13 @@
 
 Runs `replay-sim <replay>` once for every replay file found in --replay-dir (e.g. produced by
 generate_replays.py), in parallel (one per CPU core by default). Each invocation writes a
-`<replay-basename>.npz` / `.json` dataset file into `build_location_dataset/` next to the
-replay-sim binary's data directory (see extras/beowulf-train/AGENTS.md for details on the dataset
-format and how to train on it afterwards). Since several replay-sim processes can't share a
-single live progress display, this script shows an htop-style overview instead: one progress bar
-per worker slot (parsed from replay-sim's own live percentage) plus one overall progress bar
-(replays completed/total). Each replay's full replay-sim output is written to a log file next to
-it.
+`<replay-basename>.npz` / `.json` dataset file into `build_location_dataset/` and
+`build_order_dataset/` under --out-dir (default: extras/beowulf/.tmp/, see
+extras/beowulf/AGENTS.md for details on the dataset format and how to train on it afterwards).
+Since several replay-sim processes can't share a single live progress display, this script shows
+an htop-style overview instead: one progress bar per worker slot (parsed from replay-sim's own
+live percentage) plus one overall progress bar (replays completed/total). Each replay's full
+replay-sim output is written to a log file next to it.
 
 Example:
     ./data/generate_dataset.py replays
@@ -66,10 +66,13 @@ def parse_args() -> argparse.Namespace:
                          help="Number of replays to process in parallel (default: number of CPU cores). "
                               "replay-sim itself is single-threaded per replay, so running several "
                               "concurrently makes full use of multi-core machines.")
+    parser.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parents[1] / ".tmp",
+                         help="Directory replay-sim runs in, so build_location_dataset/ and "
+                              "build_order_dataset/ are created under it (default: extras/beowulf/.tmp)")
     return parser.parse_args()
 
 
-def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, replay_sim: Path, replay: Path) -> int:
+def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, replay_sim: Path, replay: Path, out_dir: Path) -> int:
     """Process a single replay in a free worker slot, streaming replay-sim's output line-by-line to
     update that slot's progress bar (parsed from the percentage replay-sim already prints) and to a
     per-replay log file (full console output can't be shown directly since several replays are
@@ -79,7 +82,8 @@ def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, replay_sim: Path, 
     try:
         ui.start_slot(slot, replay.name)
         with open(log_path, "w") as log_file, subprocess.Popen(
-            [str(replay_sim), str(replay)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+            [str(replay_sim), str(replay), "--out-dir", str(out_dir)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
         ) as proc:
             for line in proc.stdout:
                 log_file.write(line)
@@ -115,9 +119,11 @@ def main() -> int:
         print(f"error: no files matching '{args.pattern}' found in {args.replay_dir}", file=sys.stderr)
         return 1
 
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+
     num_workers = max(1, min(args.jobs, len(replays)))
     print(f"Processing {len(replays)} replay(s) using up to {num_workers} parallel worker(s) "
-          f"(binary: {replay_sim}) ...")
+          f"(binary: {replay_sim}, out-dir: {args.out_dir}) ...")
 
     slot_pool: "queue.Queue[int]" = queue.Queue()
     for slot in range(num_workers):
@@ -129,7 +135,8 @@ def main() -> int:
 
     def work() -> None:
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
-            futures = {executor.submit(run_replay, slot_pool, ui, replay_sim, replay): replay for replay in replays}
+            futures = {executor.submit(run_replay, slot_pool, ui, replay_sim, replay, args.out_dir): replay
+                       for replay in replays}
             for future in as_completed(futures):
                 if future.result() != 0:
                     failures.append(futures[future])

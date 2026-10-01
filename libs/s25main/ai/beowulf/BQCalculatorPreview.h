@@ -10,6 +10,9 @@ class World;
 
 namespace beowulf {
 
+/// BQCalculator that computes building qualities as if a building of size 'previewBq' (incl. its
+/// flag south-east of it and, for castles, the extension nodes) already stood at 'previewPt'.
+/// Used by RoadBuilder to plan the road of a building site that is not placed yet.
 class BQCalculatorPreview : public BQCalculator
 {
 public:
@@ -19,7 +22,7 @@ public:
 private:
     BlockingManner GetBM(const MapPoint& pt) const override;
 
-    const MapPoint& previewPt_;
+    const MapPoint previewPt_;
     BuildingQuality previewBq_;
 };
 

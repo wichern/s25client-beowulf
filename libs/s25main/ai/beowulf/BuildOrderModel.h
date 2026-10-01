@@ -22,11 +22,11 @@ constexpr unsigned BuildOrderDecisionIntervalGf = 50;
 /// BuildingType value. Models with GetNumBuildingTypes() == BuildOrderNoOpIndex + 1 have it.
 constexpr unsigned BuildOrderNoOpIndex = helpers::NumEnumValues_v<BuildingType>;
 
-/// @brief Loads and evaluates a build-order classifier MLP trained by the beowulf-train pipeline.
+/// @brief Loads and evaluates a build-order classifier MLP trained by the extras/beowulf pipeline.
 ///
 /// The model scores every building type from the current global/economy state with a plain MLP
 /// (no per-candidate ranking, unlike BuildLocationModel): y = W @ x + b per layer, ReLU between
-/// hidden layers, mirroring the numpy reference forward in extras/beowulf-train/common/export.py
+/// hidden layers, mirroring the numpy reference forward in extras/beowulf/common/export.py
 /// (numpy_forward_buildorder). Weights are loaded from the compact little-endian ".bin" format
 /// also written by that pipeline, so the core library needs no npz/json/zlib dependencies.
 class BuildOrderModel

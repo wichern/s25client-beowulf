@@ -15,8 +15,8 @@ class GameWorldBase;
 namespace beowulf {
 
 /// Economic metrics per player used to rate how well a player develops (AWR training targets and
-/// benchmarks, see extras/beowulf-train/2_awr/README.md). Order is fixed and mirrored by
-/// extras/beowulf-train/common/metrics.py.
+/// benchmarks, see extras/beowulf/2_awr/README.md). Order is fixed and mirrored by
+/// extras/beowulf/common/metrics.py.
 ///
 /// Deliberately not included: produced water (too easy to produce), produced tools (too many
 /// tools just waste resources) and boats.
@@ -37,7 +37,8 @@ enum class EconomyMetric : unsigned
     Military,          ///< weighted soldier count (level)
     Productivity,      ///< average productivity in percent (level)
     OpenBuildingSites, ///< level
-    TerritoryResources ///< remaining iron/gold/coal/granite amount in the territory (level)
+    TerritoryResources ///< weighted remaining iron/gold/coal/granite amount in the territory
+                       ///< (gold x2.0, iron/coal x1.0, granite x0.5; level)
 };
 constexpr unsigned NumEconomyMetrics = static_cast<unsigned>(EconomyMetric::TerritoryResources) + 1;
 

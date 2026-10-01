@@ -8,7 +8,6 @@
 #include "ILocalGameState.h"
 #include "Replay.h"
 #include "ai/AIPlayer.h"
-#include "ai/beowulf/EconomyMetrics.h"
 #include "gameTypes/AIInfo.h"
 #include <boost/filesystem.hpp>
 #include <chrono>
@@ -41,16 +40,11 @@ public:
     /// reached, winner, per-player statistics) as JSON, e.g. for benchmark scripts.
     void WriteResultJson(const boost::filesystem::path& path, unsigned maxGF) const;
 
-    /// Record the beowulf::EconomyMetric time series of all players every 'intervalGf' GF (0 = off).
-    /// It is written into the result JSON as "series".
-    void SetStatsInterval(unsigned intervalGf) { statsInterval_ = intervalGf; }
-
     /// Access to the AI players, e.g. to configure them before Run().
     AIPlayer& GetAIPlayer(unsigned playerId) { return *players_.at(playerId); }
 
 private:
     void PrintState();
-    void UpdateStats(unsigned gf);
 
     struct LocalState : ILocalGameState
     {
@@ -70,12 +64,6 @@ private:
     Replay replay_;
     boost::filesystem::path replayPath_;
     boost::filesystem::path luaPath_;
-
-    unsigned statsInterval_ = 0;
-    std::optional<beowulf::EconomyMetricsTracker> metricsTracker_;
-    std::vector<unsigned> statsGf_;
-    /// [step][player][metric]
-    std::vector<std::vector<std::vector<float>>> statsSeries_;
 
     unsigned lastReportGf_ = 0;
     std::chrono::steady_clock::time_point gameStartTime_;

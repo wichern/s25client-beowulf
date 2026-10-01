@@ -332,7 +332,10 @@ void EconomyManager::OnMilitaryBuildingOccupied(const MapPoint& pt)
 
 void EconomyManager::CheckForester()
 {
-    // AIPlayerJH::CheckForester
+    // AIPlayerJH::CheckForester: pause the first forester early on so its trees don't block the
+    // space needed for the first military buildings. Kept although the build order is learned: the
+    // BuildOrderModel can only decide whether/when to build a forester, not pause it, and its
+    // training data (AIJH games) was generated with this rule active.
     const std::list<nobUsual*>& foresters = aii_.GetBuildings(BuildingType::Forester);
     if(foresters.empty())
         return;

@@ -39,7 +39,7 @@ add_executable(replay-sim
     DatasetWriter.cpp
 )
 
-target_link_libraries(replay-sim PRIVATE s25Main Boost::program_options Boost::nowide cnpy nlohmann_json::nlohmann_json)
+target_link_libraries(replay-sim PRIVATE s25Main beowulf-metrics Boost::program_options Boost::nowide cnpy nlohmann_json::nlohmann_json)
 
 if(WIN32)
     include(GatherDll)

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "DatasetWriter.h"
+#include "EconomyMetrics.h"
 #include "ai/beowulf/BuildOrderModel.h"
-#include "ai/beowulf/EconomyMetrics.h"
 
 #include "GlobalGameSettings.h"
 #include "addons/Addon.h"

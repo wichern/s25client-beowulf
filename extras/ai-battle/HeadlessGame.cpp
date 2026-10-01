@@ -128,9 +128,6 @@ void HeadlessGame::Run(unsigned maxGF)
 
         game_.RunGF();
 
-        if(statsInterval_ > 0)
-            UpdateStats(em_.GetCurrentGF());
-
         if(replay_.IsRecording())
             replay_.UpdateLastGF(em_.GetCurrentGF());
 
@@ -141,25 +138,6 @@ void HeadlessGame::Run(unsigned maxGF)
         }
     }
     PrintState();
-}
-
-void HeadlessGame::UpdateStats(unsigned gf)
-{
-    // The tracker must see every statistic step (they are reset afterwards), so update it more
-    // often than the recording interval if that one is large.
-    constexpr unsigned maxUpdateIntervalGf = 500;
-    const bool record = gf % statsInterval_ == 0;
-    if(!record && gf % maxUpdateIntervalGf != 0)
-        return;
-    if(!metricsTracker_)
-        metricsTracker_.emplace(world_.GetNumPlayers());
-    metricsTracker_->Update(world_);
-    if(!record)
-        return;
-    statsGf_.push_back(gf);
-    auto& step = statsSeries_.emplace_back();
-    for(unsigned playerId = 0; playerId < world_.GetNumPlayers(); ++playerId)
-        step.push_back(metricsTracker_->Get(world_, playerId));
 }
 
 void HeadlessGame::Close()
@@ -350,23 +328,6 @@ void HeadlessGame::WriteResultJson(const bfs::path& path, unsigned maxGF) const
         out << "}, " << PlayerDetailsJson(player) << "}" << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
     }
     out << "  ]";
-    if(!statsGf_.empty())
-    {
-        // "series": {"gf": [T], "metric_names": [M], "players": [P][T][M]}
-        std::vector<std::string> names;
-        for(const char* name : beowulf::GetEconomyMetricNames())
-            names.push_back('"' + std::string(name) + '"');
-        out << ",\n  \"series\": {\n    \"gf\": " << JsonArray(statsGf_)
-            << ",\n    \"metric_names\": " << JsonArray(names) << ",\n    \"players\": [\n";
-        for(unsigned i = 0; i < world_.GetNumPlayers(); ++i)
-        {
-            std::vector<std::string> steps;
-            for(const auto& step : statsSeries_)
-                steps.push_back(JsonArray(step.at(i)));
-            out << "      " << JsonArray(steps) << (i + 1 < world_.GetNumPlayers() ? "," : "") << "\n";
-        }
-        out << "    ]\n  }";
-    }
     out << "\n}\n";
 }
 
@@ -412,7 +373,7 @@ void HeadlessGame::PrintState()
     if(first_run)
         first_run = false;
     else
-        printConsole("\x1b[%dA", 8 + world_.GetNumPlayers()); // Move cursor back up
+        printConsole("\x1b[%dA", 8 + world_.GetNumPlayers() + 1); // Move cursor back up
 
     const auto now = std::chrono::steady_clock::now();
     const double elapsedSecs = std::chrono::duration<double>(now - lastReportTime_).count();

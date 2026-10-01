@@ -22,6 +22,4 @@ opencode.json
 /win32/*.aps
 /data/RTTR/languages/*.mo
 __pycache__/
-extras/beowulf-train/out
-extras/beowulf-train/benchmarks
-extras/beowulf-train/sweeps
+extras/beowulf/.tmp/
