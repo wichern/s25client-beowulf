@@ -76,7 +76,7 @@ It's meant as a smoke test / usage example, not a training script.
 - `s25py.GameSettings`: `mapPath` (supports `<RTTR_X>` placeholders, see
   `RttrConfig::ExpandPath`), `aiTypes` (list of `s25py.AIType`, one per player slot),
   `ppoPlayerId` (index into `aiTypes` for the externally-controlled slot -- that entry's
-  `aiTypes` value is ignored), `maxGameFrames` (0 = no limit), `objective`
+  `aiTypes` value is ignored), `aiLevel` (`s25py.AILevel`, default `Hard` like `beowulf-battle`), `maxGameFrames` (0 = no limit), `objective`
   (`s25py.GameObjective`), `randomSeed`, `saveReplay`.
 - `s25py.GameEnvironment`: `reset(settings) -> StepResult`, `step(action) -> StepResult`.
 - `s25py.Action`: `type` (`s25py.ActionType.BuildOrder`/`BuildLocation`), `choice` (an int

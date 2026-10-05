@@ -13,6 +13,7 @@
 #include "Replay.h"
 #include "RttrConfig.h"
 #include "Savegame.h"
+#include "ai/random.h"
 #include "factories/AIFactory.h"
 #include "network/PlayerGameCommands.h"
 #include "random/Random.h"
@@ -88,6 +89,7 @@ struct GameEnvironmentImpl
           em(*static_cast<EventManager*>(game.em_.get())), metricsTracker(static_cast<unsigned>(playerInfos.size()))
     {
         RANDOM.Init(settings.randomSeed);
+        AI::getRandomGenerator().seed(settings.randomSeed);
 
         MapLoader loader(world);
         auto mapPath = RTTRCONFIG.ExpandPath(settings.mapPath);
@@ -236,12 +238,10 @@ StepResult GameEnvironment::reset(const GameSettings& settings)
 
     std::vector<AI::Info> aiInfos;
     for(const auto& aiType : settings.aiTypes)
-    {
-        AI::Level level = AI::Level::Easy; // Default level
-        aiInfos.emplace_back(aiType, level);
-    }
+        aiInfos.emplace_back(aiType, settings.aiLevel);
 
-    auto ggs = GlobalGameSettings();
+    GlobalGameSettings ggs;
+    ggs.objective = settings.objective;
     auto playerInfos = GeneratePlayerInfo(aiInfos, settings.ppoPlayerId);
 
     impl_ = std::make_unique<GameEnvironmentImpl>(settings, ggs, playerInfos);

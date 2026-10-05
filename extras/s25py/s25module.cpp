@@ -62,6 +62,12 @@ PYBIND11_MODULE(s25py, m)
       .value("Beowulf", AI::Type::Beowulf)
       .export_values();
 
+    py::enum_<AI::Level>(m, "AILevel")
+      .value("Easy", AI::Level::Easy)
+      .value("Medium", AI::Level::Medium)
+      .value("Hard", AI::Level::Hard)
+      .export_values();
+
     py::enum_<GameObjective>(m, "GameObjective")
       .value("None_", GameObjective::None)
       .value("Conquer3_4", GameObjective::Conquer3_4)
@@ -165,6 +171,7 @@ PYBIND11_MODULE(s25py, m)
       .def(py::init<>())
       .def_readwrite("mapPath", &GameSettings::mapPath)
       .def_readwrite("aiTypes", &GameSettings::aiTypes)
+      .def_readwrite("aiLevel", &GameSettings::aiLevel)
       .def_readwrite("ppoPlayerId", &GameSettings::ppoPlayerId)
       .def_readwrite("maxGameFrames", &GameSettings::maxGameFrames)
       .def_readwrite("objective", &GameSettings::objective)

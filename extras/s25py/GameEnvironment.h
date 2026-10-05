@@ -22,6 +22,9 @@ struct GameSettings
 {
     std::string mapPath;
     std::vector<AI::Type> aiTypes;
+    /// Level of all AIFactory-created players. Hard matches beowulf-battle/ai-battle (and thus the
+    /// training replays and benchmarks).
+    AI::Level aiLevel = AI::Level::Hard;
     /// Index into aiTypes designating which player slot is controlled externally via
     /// Action/Observation (a PpoPlayer) instead of AIFactory; aiTypes[ppoPlayerId] is ignored.
     unsigned ppoPlayerId = 0;
