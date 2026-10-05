@@ -14,8 +14,12 @@ independent of how many decisions were taken.
 """
 from __future__ import annotations
 
+import faulthandler
+import multiprocessing
 import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -132,6 +136,8 @@ def _worker_init(build_dir: str) -> None:
     global _WORKER_ENV
     import torch as _torch
     _torch.set_num_threads(1)
+    # Native crashes in the engine would otherwise kill the worker without any trace.
+    faulthandler.enable()
 
     os.environ["RTTR_PREFIX_DIR"] = build_dir
     import sys
@@ -205,6 +211,8 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     settings.randomSeed = task["seed"]
     settings.saveReplay = False
 
+    # Episodes are reproducible from their seed (engine, AI and action sampling).
+    torch.manual_seed(task["seed"])
     t_start = time.time()
     steps: List[Step] = []
     buildings_placed = 0
@@ -283,6 +291,53 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
         wall_time=time.time() - t_start,
         ppo_player_id=ppo_player_id,
     )
+
+
+class RolloutPool:
+    """Persistent spawn-based worker pool that survives worker crashes. A crashed worker breaks
+    the whole ProcessPoolExecutor and fails every in-flight episode (which one crashed can't be
+    told apart), so all unfinished episodes are logged to `crash_log` and retried with new seeds
+    in a fresh pool."""
+
+    RetrySeedOffset = 1_000_000_000
+
+    def __init__(self, workers: int, build_dir: str, crash_log: str, max_retries: int = 3):
+        self.workers = workers
+        self.build_dir = build_dir
+        self.crash_log = crash_log
+        self.max_retries = max_retries
+        self._executor = self._create()
+
+    def _create(self) -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(self.workers, mp_context=multiprocessing.get_context("spawn"),
+                                   initializer=_worker_init, initargs=(self.build_dir,))
+
+    def run(self, tasks: Sequence[dict]) -> List[EpisodeResult]:
+        results: List[EpisodeResult] = []
+        pending = list(tasks)
+        for attempt in range(self.max_retries + 1):
+            futures = {self._executor.submit(_collect_episode_task, t): t for t in pending}
+            pending = []
+            for future in as_completed(futures):
+                try:
+                    results.append(future.result())
+                except BrokenProcessPool:
+                    pending.append(futures[future])
+            if not pending:
+                return results
+            seeds = sorted(t["seed"] for t in pending)
+            print(f"  worker crashed; {len(pending)} unfinished episodes (seeds {seeds}) logged to "
+                  f"{self.crash_log}, retrying with new seeds", flush=True)
+            with open(self.crash_log, "a") as f:
+                f.write(" ".join(f"{t['seed']}:{t['episode_index'] % 2}" for t in pending) + "\n")
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = self._create()
+            for t in pending:
+                t["seed"] = (t["seed"] + self.RetrySeedOffset) % 2**32
+        raise RuntimeError(f"Episodes still crashing after {self.max_retries} retries")
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=True)
 
 
 # --- GAE ---------------------------------------------------------------------------------------

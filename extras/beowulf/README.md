@@ -137,7 +137,7 @@ Needs a built `s25py` extension module (see `extras/s25py/Readme.md`) -- `train_
 need to set them yourself:
 
 ```bash
-cd build && cmake --build . --target s25py beowulf-battle -j$(nproc) && cd ../extras/beowulf
+cmake --build ../../build_Release --target s25py beowulf-battle   # --build-dir default
 
 ./train_ppo.py --iterations 100 --episodes-per-iter 20 --workers 10 \
     --init-buildorder .tmp/out/buildorder_model_awr --init-buildlocation .tmp/out/buildlocation_model_awr \

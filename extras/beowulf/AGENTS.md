@@ -895,6 +895,16 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   the type choice at runtime is greedy. `mean_buildings_placed` counts *queued* sites (many fail
   because candidates aren't recomputed after a queued site within the same interval -- same in the
   engine), end-of-episode metrics match `beowulf-battle` at the same GF.
+- **Train with `build_Release`'s `s25py` (`--build-dir` default)**: ~4x faster than `build/`
+  (empty `CMAKE_BUILD_TYPE` = unoptimized), and `build/`'s active asserts hit
+  `RTTR_Assert(IsDoorOpen())` in `noBuilding::CloseDoor()` (via `nofBuildingWorker::GoalReached()`)
+  in roughly 1 of 100 50k-GF episodes -- an engine door-counter inconsistency (a worker arrives at a
+  building whose door is already closed); the counter is only used for drawing. It raises SIGTRAP,
+  which `faulthandler` doesn't report, so the worker just vanishes. Reproducer: seed 4019, seat 1,
+  50k GF, `iter_0003` policy of the first PPO run (= AWR v3), with the `build/` `s25py`. Worker
+  crashes are survived anyway: `RolloutPool` logs the unfinished episodes' `seed:seat` to
+  `<out-dir>/crashed_episodes.txt` and retries them with new seeds. Episodes are reproducible from
+  their seed (engine, AI and `torch.manual_seed` for action sampling).
 - **Bridge must mirror `beowulf-battle`'s game loop**: the first PPO runs won 20/20 because the
   bridge called `RunGF(gf, false)` (AIJH only builds on network frames, so it never expanded) and
   counted `Conquer3_4` endings as wins whenever the PPO player wasn't defeated. Fixed in

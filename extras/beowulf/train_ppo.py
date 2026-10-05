@@ -25,7 +25,6 @@ import argparse
 import copy
 import csv
 import json
-import multiprocessing
 import os
 import random
 import sys
@@ -44,7 +43,7 @@ from common.export import export_buildorder_model, export_model, load_buildorder
 from common.metrics import METRIC_NAMES
 from common.ppo import (
     BUILDLOCATION_GLOBAL_DIM, BUILDORDER_GLOBAL_DIM, CANDIDATE_FEATURE_DIM, NUM_BUILDORDER_CLASSES,
-    VALUE_CONTEXT_DIM, PPOConfig, build_networks, flatten_episodes, ppo_update,
+    VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, flatten_episodes, ppo_update,
 )
 from common.returns import AWRConfig, fit_normalization, load_norm_stats, metric_weight_vector, \
     parse_metric_weights, save_norm_stats
@@ -144,9 +143,11 @@ def parse_args():
     ap.add_argument("--out-dir", default=None,
                     help="Output directory (default: .tmp/ppo/<YYYYmmdd-HHMMSS>, relative to "
                          "extras/beowulf/)")
-    ap.add_argument("--build-dir", default="../../build",
+    ap.add_argument("--build-dir", default="../../build_Release",
                     help="CMake build directory containing lib/s25py*.so and share/s25rttr/ "
-                         "(relative to extras/beowulf/; default: ../../build). Used for "
+                         "(relative to extras/beowulf/; default: ../../build_Release -- ~4x faster "
+                         "than the unoptimized build/, whose RTTR_Asserts also kill workers on a "
+                         "rare cosmetic engine assert, see AGENTS.md). Used for "
                          "PYTHONPATH/RTTR_PREFIX_DIR in worker processes.")
     ap.add_argument("--resume", default=None, help="Resume from a <out-dir>/checkpoint.pt written "
                     "by a previous run")
@@ -280,10 +281,8 @@ def main():
     # forking after this process has already imported torch/numpy risks inheriting partially
     # initialized native thread pools (and we must never have imported s25py / constructed a
     # GameEnvironment in this process to begin with).
-    from common import ppo as ppo_module
-    ctx = multiprocessing.get_context("spawn")
-    with ctx.Pool(args.workers, initializer=ppo_module._worker_init, initargs=(args.build_dir,)) as pool, \
-         open(metrics_csv_path, "a", newline="") as csv_file:
+    pool = RolloutPool(args.workers, args.build_dir, os.path.join(args.out_dir, "crashed_episodes.txt"))
+    with open(metrics_csv_path, "a", newline="") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
         if csv_is_new:
             writer.writeheader()
@@ -298,7 +297,7 @@ def main():
                     for ep in range(args.episodes_per_iter)]
 
             t_rollout = time.time()
-            episodes = list(pool.imap_unordered(ppo_module._collect_episode_task, tasks))
+            episodes = pool.run(tasks)
             rollout_seconds = time.time() - t_rollout
 
             flat_steps = flatten_episodes(episodes, args.gae_lambda)
@@ -373,6 +372,7 @@ def main():
                 print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model) "
                       f"and {args.out_dir}/checkpoint.pt")
 
+    pool.close()
     print("done.")
 
 
