@@ -10,21 +10,22 @@ Two Beowulf decisions are learned:
 - **BuildOrder** — which building *type* a player chooses to build next, given the current
   global/economy state (a plain classification, not a ranking over candidates).
 
-The datasets are produced by the `replay-sim` tool (see `extras/beowulf/replay-sim`), which extracts
-both kinds of samples from the same replayed `SetBuildingsite` commands. A small MLP is trained
-per decision and exported in a format the C++ inference in `libs/s25main/ai/beowulf` loads
-(`BuildLocationModel` / `BuildOrderModel`).
+The datasets are produced by the `replay-data-extraction` tool (see
+`extras/beowulf/replay-data-extraction`), which extracts both kinds of samples from the same
+replayed `SetBuildingsite` commands. A small MLP is trained per decision and exported in a format
+the C++ inference in `libs/s25main/ai/beowulf` loads (`BuildLocationModel` / `BuildOrderModel`).
 
 ## Conventions
 
-- **Run every script from `extras/beowulf/`** (e.g. `./1_il/train_buildorder.py ...`).
+- **Run every script from `extras/beowulf/`** (e.g. `./train_buildorder.py ...`).
   Relative defaults (`.tmp/replays/`, `.tmp/out/`, `.tmp/build_*_dataset/`) assume this cwd.
-  `1_il/retrain.sh` `cd`s there itself.
 - Scripts in subfolders import shared code via `from common.<module> import ...`; each script
   prepends its parent dir (`extras/beowulf`) to `sys.path`, so both `./x/y.py` and
   `uv run --script` work without installing a package.
-- Numbered folders are the training *steps* in order (`1_il` → `2_awr` → `3_rl`); unnumbered
-  folders are shared infrastructure used by all steps.
+- The workflow has three chapters, imitation learning → advantage-weighted regression →
+  reinforcement learning (see `README.md` → Workflow and the chapter sections below); `data/`,
+  `common/`, `analysis/`, `common_cpp/`, `battle/` and `replay-data-extraction/` are shared
+  infrastructure used by all of them.
 - Current scope is deliberately small: **one map (Bergruft, 1v1), objective `conquer`**
   (the `generate_replays.py` defaults). Widen only once the pipeline is reliable.
 - `feature_names.py` hand-mirrors `GameObserver.cpp`'s feature order. Changing the observer
@@ -34,9 +35,9 @@ per decision and exported in a format the C++ inference in `libs/s25main/ai/beow
 
 ```mermaid
 flowchart LR
-    A["data/generate_replays.py\n(beowulf-battle self-play)"] -->|"*.replay"| B["data/generate_dataset.py\n(replay-sim)"]
-    B -->|"*.npz / *.json\nbuild_location_dataset/"| C["1_il/train_buildlocation.py"]
-    B -->|"*.npz / *.json\nbuild_order_dataset/"| C2["1_il/train_buildorder.py"]
+    A["data/generate_replays.py\n(beowulf-battle self-play)"] -->|"*.replay"| B["data/generate_dataset.py\n(replay-data-extraction)"]
+    B -->|"*.npz / *.json\nbuild_location_dataset/"| C["train_buildlocation.py"]
+    B -->|"*.npz / *.json\nbuild_order_dataset/"| C2["train_buildorder.py"]
     C -->|"per-epoch metrics\n+ live loss/accuracy plot"| D[".tmp/out/buildlocation_model.{npz,json,bin}\n(best val top1 so far)"]
     C2 -->|"per-epoch metrics\n+ live loss/accuracy plot"| D2[".tmp/out/buildorder_model.{npz,json,bin}\n(best val top1 so far)"]
     D -->|"cp buildlocation_model.bin"| E["libs/s25main/ai/beowulf/buildlocation_model.bin"]
@@ -87,14 +88,14 @@ economy, names in `common/feature_names.py`):
 The BuildLocation global block (84) contains no military/economy features; its candidate
 features (14) are unchanged.
 
-**Candidate search** (shared by Beowulf *and* replay-sim, so the label never influences the
+**Candidate search** (shared by Beowulf *and* replay-data-extraction, so the label never influences the
 search space): `BuildLocations::CalculateForPlayer` searches around several **search centers**
 (`GetSearchCenters`: the flags of all storehouses — HQ, warehouses, harbors — within
 `WarehouseSearchRadius` 40, then all military buildings that have non-owned land within their
 military radius + 1, i.e. sit at the territory border, within `BorderMilitarySearchRadius` 20).
 The per-center results are merged round-robin (dedup across centers), so every center contributes
 equally, until `GameObserver::MaxBuildLocationCandidates` (1024) is reached; only the selected
-points get the expensive road-connectivity check. Before this, replay-sim searched around the
+points get the expensive road-connectivity check. Before this, replay-data-extraction searched around the
 storehouse nearest to the *chosen* point while Beowulf always searched around the HQ, so
 border military sites vanished from Beowulf's candidates and its land stagnated. The same rework
 fixed a BQ bug: mines were accepted on every hut+ spot (`bq < minBq` with enum order
@@ -128,21 +129,19 @@ loss   = CrossEntropy( softmax(logits), chosen_building )
 | Path | Purpose |
 | --- | --- |
 | `data/generate_replays.py` | Wraps `beowulf-battle` to record self-play replays in parallel. Map/players/GF limit/objective are repeatable axes (Cartesian product) and encoded in the filename, e.g. `Bergruft_p2_gf500000_conquer_0000.replay`. |
-| `data/generate_dataset.py` | Wraps `replay-sim` to turn all replays in a directory into BuildLocation + BuildOrder datasets, in parallel. |
+| `data/generate_dataset.py` | Wraps `replay-data-extraction` to turn all replays in a directory into BuildLocation + BuildOrder datasets, in parallel. |
 | `common/progress_ui.py` | Shared htop-style live progress display used by both `data/` scripts. |
 | `common/dataset.py` | Loads `*.npz`/`*.json` datasets, keeps candidates ragged, builds padding masks, validates the feature schema. `BuildLocationDataset`, `BuildOrderDataset`. |
 | `common/model.py` | `CandidateScorer` (masked, permutation-invariant scorer, BuildLocation) and `BuildOrderClassifier` (plain MLP, BuildOrder). |
 | `common/export.py` | Writes `<prefix>.npz/.json/.bin`; `numpy_forward*` are the pure-numpy reference forwards mirrored by the C++ inference. |
 | `common/feature_names.py` | Human-readable names for the fixed-order feature vectors (hand-mirrored from `GameObserver.cpp`). |
-| `1_il/train_buildlocation.py` | Imitation-learning loop for BuildLocation: replay-level train/val split, top-1/top-3, exports best model. |
-| `1_il/train_buildorder.py` | Same for the BuildOrder classifier. |
-| `1_il/retrain.sh` | Full step-1 run: build tools → datasets → train both → copy `.bin` into the engine. |
-| `2_awr/`, `3_rl/` | Planned steps; only a README with the plan so far. |
+| `train_buildlocation.py` | Imitation-learning (chapter 1) loop for BuildLocation: replay-level train/val split, top-1/top-3, exports best model. |
+| `train_buildorder.py` | Same for the BuildOrder classifier. |
 | `analysis/sensitivity_analysis.py` | Explains one decision via exact gradient × input (plus contrastive candidate comparison for BuildLocation). |
 | `analysis/benchmark.py` | Plays N 1v1 games (default Beowulf vs. AIJH, seats alternate) via `beowulf-battle --result-json`, reports wins/losses/timeout leads, score with 95% Wilson CI, mean end stats, metrics at fixed GFs (`--checkpoints`, from the `--stats-interval` series) and end buildings per type; writes `<out-dir>/summary.json`. `--summarize-only` re-aggregates, `--keep-replays` also records replays. Ablations/model A-B: `--beowulf-buildlocation model\|rule`, `--beowulf-economy on\|off`, `--beowulf-temperature`, `--beowulf-buildorder-model`/`--beowulf-buildlocation-model <.bin>`. |
 | `analysis/sweep.py` | Hyperparameter sweep: trains a grid (or `--random N` subset) over `--hidden`/`--lr`/`--batch-size` (+ `--building-embed`) in parallel into `.tmp/sweeps/<name>/<config>/`, writes `results.csv` sorted by val loss (BuildOrder) / val top1 (BuildLocation) and prints `benchmark.py` commands for the best ones. |
 
-### Dataset layout (produced by `replay-sim`)
+### Dataset layout (produced by `replay-data-extraction`)
 
 **BuildLocation** — one `.npz` + `.json` per replay in `build_location_dataset/`:
 
@@ -158,7 +157,7 @@ The `.json` holds `num_samples`, `global_size` (G), `candidate_feature_dim` (F),
 `max_candidates`, the game settings and `num_dropped_samples`/`dropped_samples_per_type`
 (indexed by `BuildingType`): decisions whose built point was not among the candidates (not
 reachable, outside every search center or beyond the candidate cap) and were therefore skipped.
-replay-sim also prints `Build location samples: X, dropped Y`. With the shared search centers
+replay-data-extraction also prints `Build location samples: X, dropped Y`. With the shared search centers
 this is ~1 % (mostly Barracks, Guardhouse, Quarry, Farm).
 
 **BuildOrder** — one `.npz` + `.json` per replay in `build_order_dataset/`, one sample per
@@ -174,9 +173,9 @@ The `.json` holds `num_samples`, `global_size` (G) and the game settings.
 ## Setup
 
 This project uses [uv](https://docs.astral.sh/uv/) for dependency management, but **you do not
-need to run `uv sync` to use the scripts**. Every script (`1_il/*.py`, `data/*.py`,
+need to run `uv sync` to use the scripts**. Every script (`train_buildorder.py`/`train_buildlocation.py`, `data/*.py`,
 `analysis/*.py`) carries a `#!/usr/bin/env -S uv run --script` shebang plus inline
-[PEP 723](https://peps.python.org/pep-0723/) dependency metadata, so `./1_il/train_buildlocation.py ...` alone is
+[PEP 723](https://peps.python.org/pep-0723/) dependency metadata, so `./train_buildlocation.py ...` alone is
 enough: `uv` transparently resolves/caches an ephemeral environment for that script's own
 dependency list on first run.
 
@@ -225,24 +224,24 @@ output is additionally written to a `.log` file next to its replay for later ins
 
 ### 2. Turn replays into a dataset
 
-`generate_dataset.py` runs `replay-sim` (which now prints a live progress display, similar to
+`generate_dataset.py` runs `replay-data-extraction` (which now prints a live progress display, similar to
 `beowulf-battle`) over all replay files in a directory, in parallel (one per CPU core by default):
 
 ```bash
-cmake --build build_Release --target replay-sim
+cmake --build build_Release --target replay-data-extraction
 cd extras/beowulf
 ./data/generate_dataset.py replays --jobs 4
 # writes .tmp/build_location_dataset/<name>.npz + .json  and  .tmp/build_order_dataset/<name>.npz + .json  per replay
 ```
 
 Same htop-style progress display as `generate_replays.py` (per-worker bars parsed from
-replay-sim's own percentage, plus an overall bar); each replay's full `replay-sim` output is
+replay-data-extraction's own percentage, plus an overall bar); each replay's full `replay-data-extraction` output is
 written to a `<replay>.dataset.log` file next to it.
 
-You can also invoke `replay-sim` directly for a single replay:
+You can also invoke `replay-data-extraction` directly for a single replay:
 
 ```bash
-./build_Release/bin/replay-sim path/to/some.replay
+./build_Release/bin/replay-data-extraction path/to/some.replay
 ```
 
 Run it (or `generate_dataset.py`) for every replay you want to train on so that
@@ -252,7 +251,7 @@ Run it (or `generate_dataset.py`) for every replay you want to train on so that
 
 ```bash
 cd extras/beowulf
-./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset --out .tmp/out/buildlocation_model
+./train_buildlocation.py --data-dir .tmp/build_location_dataset --out .tmp/out/buildlocation_model
 ```
 
 The best model (by validation top-1 accuracy) is exported to `.tmp/out/buildlocation_model.npz`,
@@ -344,7 +343,7 @@ As a starting point for a first "real" (non-smoke-test) run once you have a reas
 replays (tens to hundreds):
 
 ```bash
-./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset \
+./train_buildlocation.py --data-dir .tmp/build_location_dataset \
     --out .tmp/out/buildlocation_model --epochs 50 --batch-size 64 --lr 1e-3 --hidden 128 128
 ```
 
@@ -362,7 +361,7 @@ cat .tmp/sweeps/bo1/results.csv
 Sweep 2026-09 (BuildOrder, 100 replays, 50 epochs): all six configurations of
 `--hidden {128 128, 256 256, 256 256 256} × --lr {1e-3, 3e-4}` land at val loss 0.609–0.620 (building
 top1 0.37–0.38), but in the benchmark (10 games, 50k GF) `256 256` / `1e-3` built clearly more of
-the food/weapons chain → now the BuildOrder default (`train_buildorder.py`, `retrain.sh`). The
+the food/weapons chain → now the BuildOrder default (`train_buildorder.py --hidden 256 256`). The
 BuildLocation model was not swept yet (one CPU training takes ~2 h on 230k samples).
 
 Validation accuracy is only a proxy — benchmark the top configurations (the script prints the
@@ -372,7 +371,7 @@ and install the winner.
 Example smoke test on a single replay dataset, on CPU:
 
 ```bash
-./1_il/train_buildlocation.py --data-dir .tmp/build_location_dataset \
+./train_buildlocation.py --data-dir .tmp/build_location_dataset \
     --out .tmp/out/buildlocation_model --epochs 5 --device cpu
 ```
 
@@ -531,17 +530,34 @@ Beowulf vs. AIJH; results in `.tmp/benchmarks/<name>/summary.json`, git-ignored)
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `il_v2` (30 replays, raw counts) | 0/20 | 110k | 1444 | 14 | 7.5 | 0 | 60 | 52 |
 | `il_v3` (100 replays, Phase C/D below) | 0/20 | 130k | 1787 | 64 | 27 | 5.0 | 104 | 128 |
-| `il_v3_h256` (BO `--hidden 256 256`, installed) | 0/20 (1 timeout) | 131k | 1659 | 81 | 34 | 11.4 | 106 | 168 |
+| `il_v3_h256` (BO `--hidden 256 256`, ex-installed) | 0/20 (1 timeout) | 131k | 1659 | 81 | 34 | 11.4 | 106 | 168 |
+| `awr_v3` (AWR fine-tune of `il_v3_h256`, 320 replays, **installed**) | 0/20 (2 timeout) | 134k | 1780 | 95 | 42 | 13.1 | 97 | 104 |
 | AIJH (reference, same games) | | | ~2080 | ~120 | ~55 | ~13 | ~140 | ~330 |
 
 Ablations on `il_v2`: `--beowulf-buildlocation rule` → defeated at ~40k GF (the BL model matters a
 lot); `--beowulf-economy off` → small effect (military 52 vs. 60).
 
+`awr_v3` is now the installed default, chosen over `il_v3_h256` after chapter 2 (AWR) was actually
+run end-to-end (previously only smoke-tested — see "Chapter 2" below): it fine-tunes `il_v3_h256`
+with `--weight-by awr` on 320 replays (the original 200 AIJH-vs-AIJH + 60 Beowulf-vs-AIJH +
+100 Beowulf self-play at `--beowulf-temperature 0.5`/`1.0`, generated via
+`analysis/benchmark.py --keep-replays`), using `--metric-weights country=0.05
+territory_resources=0.02 military=3.0` (the two biggest-magnitude metrics were swamping `Phi`
+otherwise — see the normalization gotcha below). It beats the old baseline on land, food, coal and
+weapons production at 50k GF, but is still behind on military/end-game buildup (Guardhouse,
+Watchtower, Fortress, Storehouse counts stay low throughout) and hasn't won a benchmark game yet
+(0/20) — so the fundamental distribution-shift problem chapter 2/3 are meant to address isn't
+solved, this is an incremental improvement, not a fix. Two earlier AWR attempts (`awr_v1` on the
+original 200 replays, `awr_v2` on 240 replays after only partially diversifying the data) were
+*worse* than baseline before the normalization bug (below) was found and fixed, and before enough
+off-policy data was added — kept here as a cautionary note on how noisy/data-hungry AWR is in
+practice, not as rows worth comparing further.
+
 What changed from `il_v2` to `il_v3`:
 - Economy settings (tools, military, distribution, coins, troop limits) are handled by the
   rule-based `EconomyManager` (port of AIJH), previously they stayed at game defaults.
 - Shared BuildLocation search centers (`CalculateForPlayer`, see "The learning problems") incl.
-  mine-BQ fix; replay-sim candidate cap 1024, dropped samples ~1 %.
+  mine-BQ fix; replay-data-extraction candidate cap 1024, dropped samples ~1 %.
 - Count features log-normalized, new military (16) and economy (4) BuildOrder features (176 → 196).
 - 100 instead of 30 replays (1.73 M BuildOrder / 230 k BuildLocation samples). Val metrics:
   BuildOrder val loss 0.61, building top1 0.38; BuildLocation val top1 0.31, top3 0.51.
@@ -557,17 +573,20 @@ same rule as `Game::CheckObjective`) and per-player `{id, name, ai, defeated, st
 `StatisticType` values.
 
 Known issues / open items:
-- **Build rate**: `Beowulf::TryBuildNext` places at most one building per decision interval,
-  AIJH places several → probably the main reason for the lagging expansion after 20k GF
-  (few military buildings/storehouses). Candidate for the next step (e.g. repeat the decision
-  while p(build) is high, or learn the count per interval).
-- **No attacks**: Beowulf has no attack logic (AIJH `TryToAttack`), so it can only lose or time
-  out; "wins" require a rule-based or learned attack module.
+- **Build rate**: fixed — `Beowulf::TryBuildNext` now places up to 5 buildings per decision
+  interval (see "Chapter 3: Reinforcement learning" below for details). Economy/military gap vs.
+  AIJH is still essentially unchanged in a 10-game benchmark, so this alone wasn't the whole story;
+  chapter 3 self-play is expected to close it further.
+- **No attacks**: fixed — `Beowulf::TryAttack` is a rule-based port of AIJH's `TryToAttack`,
+  confirmed to fire in practice (see "Chapter 3" below). Beowulf still hasn't won a benchmark game
+  yet (0/10 vs. AIJH); attacking alone doesn't help while the economy/military gap remains.
 - AIJH's demolition of useless sawmills/other idle buildings is not ported (only
   `HandleNoMoreResources`).
 - BuildLocation hyperparameters not swept yet; the dropped ~1 % samples (mostly Barracks,
   Guardhouse, Quarry, Farm) were not examined further.
-- Only 100 of the ~400 generated replays are in the dataset (runtime/disk: ~12 GB npz).
+- The IL dataset uses 200 AIJH-vs-AIJH replays (100 capped at 50,000 GF, 100 at 250,000 GF); the
+  chapter-2 AWR dataset extends this to 320 by adding 60 Beowulf-vs-AIJH and 100 Beowulf
+  self-play replays (see the `awr_v3` benchmark row above).
 - Demolition is rule-based, not learned: `Beowulf::HandleNoMoreResources` on
   `BuildingNote::NoRessources` (mirrors AIJH, keeps woodcutters supported by a forester, removes a
   dead-end flag together with the building).
@@ -576,10 +595,226 @@ Done in step 1: win-rate benchmark incl. per-GF metrics and ablations, count nor
 hyperparameter sweep (BuildOrder), military/economy features, shared search centers,
 rule-based economy settings.
 
-Later (see `2_awr/README.md`, `3_rl/README.md`, `extras/beowulf/replay-sim/rl-discussion.md`):
-- AWR with dense economic metrics (land, produced boards/stones/food, mined ore, weapons,
-  soldiers, open-site backlog) instead of win/loss; metrics, return/advantage definition and
-  implementation steps are in `2_awr/README.md`. Needs games that differ in *policy*, not just
-  seed (Beowulf vs. AIJH, Beowulf with sampling temperature).
-- RL: PPO fine-tuning of the IL policies via self-play with potential-based reward shaping.
-- Further agents (Military/Expansion/Attack, Strategic Manager); roads stay algorithmic.
+Next up: build rate, then chapter 2 (advantage-weighted regression, below). Further agents
+(Military/Expansion/Attack, Strategic Manager) are later still; roads stay algorithmic.
+
+## Chapter 2: Advantage-weighted regression
+
+Bridge between imitation and reinforcement learning: reuse the chapter-1 training loops, but
+weight each sample by how well the deciding player's economy developed *after* the decision.
+
+Win/loss is too sparse for this (Beowulf currently wins 0/20 against AIJH, so every sample would
+get the same outcome). Instead, the outcome is measured with dense economic metrics
+(`EconomyMetric`, `common_cpp/EconomyMetrics.{h,cpp}`) tracked from the game's statistics
+(`GamePlayer::GetStatistic` / `StatisticType`, `GamePlayer::IncreaseMerchandiseStatistic`) and
+`GameObserver`.
+
+### Metrics
+
+`EconomyMetricsTracker` records, per player, every `BuildOrderDecisionIntervalGf`
+(`common_cpp/EconomyMetrics.h`'s `EconomyMetric` enum / `GetEconomyMetricNames()`; mirrored on the
+Python side in `common/metrics.py`'s `METRIC_NAMES`):
+
+| Group | Metric | Source | Kind |
+| --- | --- | --- | --- |
+| Land | `country` (territory size) | `StatisticType::Country` | level |
+| Building material | `produced_wood`, `produced_boards`, `produced_stones` | merchandise stat 0, 1, 2 | cumulative |
+| Food | `produced_food`, `produced_beer` | merchandise stat 3..5 | cumulative |
+| Mining | `mined_coal`, `mined_iron_ore`, `mined_gold_ore` | merchandise stat 6, 7, 8 | cumulative |
+| Refining | `produced_iron`, `produced_coins` | merchandise stat 9, 10 | cumulative |
+| Tools / weapons | `produced_weapons` | merchandise stat 11, 12 | cumulative |
+| Military | `military` (weighted soldier count) | `StatisticType::Military` | level |
+| Efficiency | `productivity` (average productivity) | `StatisticType::Productivity` | level |
+| Backlog | `open_building_sites` | `BuildingRegister::GetBuildingSites().size()` | level (penalty) |
+| Potential | `territory_resources` (raw resources in territory) | `GameObserver::FillPlayerTerritory`, weighted Gold > Iron = Coal > Granite | level |
+
+Notes:
+- The merchandise statistics count *produced* goods per statistic step and are reset afterwards,
+  so replay-data-extraction accumulates them into running totals (`CUMULATIVE_METRICS` in
+  `common/metrics.py`/`common_cpp/EconomyMetrics.h`).
+- `territory_resources` is a state, not a yield: mining lowers it, so it mostly mirrors land
+  growth and otherwise penalizes mining. `CountTerritoryResources` weights it Gold=2.0 > Iron=1.0 =
+  Coal=1.0 > Granite=0.5 (gold ore is the more valuable/scarcer resource; granite is comparatively
+  abundant and less critical), and the `Phi` weight (`DEFAULT_METRIC_WEIGHTS["territory_resources"]`)
+  is further reduced to 0.2 on top of that.
+- Produced wood is a raw input that's immediately consumed by sawmills to make boards (the actual
+  building material) — it's a weaker economy signal than boards/stones, so
+  `DEFAULT_METRIC_WEIGHTS["produced_wood"] = 0.0` (excluded from `Phi`).
+- The building-site backlog targets the over-building problem directly: many open sites mean
+  boards/stones and builders are spread too thin (`DEFAULT_METRIC_WEIGHTS["open_building_sites"]
+  = -1.0`, a penalty).
+- Any single metric can be gamed (e.g. "boards produced" alone rewards building sawmills over
+  and over), so `Phi` always uses the balanced combination above.
+
+### Return and advantage
+
+For decision `t` of player `p` at game frame `gf_t` (implemented in `common/returns.py`):
+
+```
+m_k(t)  = metric k, log1p'd (cumulative metrics only) then z-normalized per exact GF value,
+          using stats fitted from the ai="aijh"-tagged players in --data-dir
+Phi(t)  = sum_k w_k * m_k(t)                      (w_k = DEFAULT_METRIC_WEIGHTS, overridable via
+                                                   --metric-weights NAME=VALUE)
+R_t     = Phi(t + H) - Phi(t)                     (H = --horizon-gf, default 8000; samples too
+                                                   close to the replay's end get weight 1.0 instead)
+A_t     = R_t - b(t)                              (baseline b = mean R per exact GF bucket, over
+                                                   the whole training split)
+w_t     = min(exp(A_t / beta), w_max)             (beta: --beta, default std(A); w_max: --max-weight,
+                                                   default 20)
+```
+
+Training minimizes the IL cross-entropy weighted by `w_t` (NoOp samples included, so "build
+nothing" is rewarded when it is followed by good development). Since `R_t` is a difference of
+`Phi`, the per-step rewards telescope over a game: the implicit objective is a high `Phi` late in
+the game, and short-term spikes do not pay off.
+
+Credit assignment is noisy: `R_t` reflects all decisions inside the horizon. AWR tolerates that,
+but it needs a lot of samples, so keep the horizon moderate.
+
+### Data
+
+AWR needs samples whose *decisions* differ, not only the random seed:
+- the existing AIJH-vs-AIJH replays (reference distribution, also used for normalization — any
+  `--data-dir` passed to `train_buildorder.py --weight-by awr` must contain at least one replay
+  with an `ai: "aijh"` player, or `fit_normalization` raises an error),
+- Beowulf vs. AIJH replays (`analysis/benchmark.py --keep-replays`),
+- Beowulf with sampling instead of argmax (`Beowulf::SetExplorationTemperature`, exposed as
+  `--beowulf-temperature`), so that similar states lead to different decisions.
+
+### Implementation (done)
+
+- **C++ (`common_cpp/`, `replay-data-extraction/`, `battle/`)**: `EconomyMetricsTracker` records
+  the metric time series; the dataset `.npz` carries `metrics[T, P, M]` / `metrics_gf[T]` plus the
+  per-sample `gf`/`player_id`, and the `.json` carries `metric_names` and `players[i].ai`.
+  `Beowulf::SetExplorationTemperature()` adds softmax sampling over ranked building types.
+  `beowulf-battle --stats-interval <gf>` records the same metrics into `--result-json`;
+  `analysis/benchmark.py` reports per-metric values at fixed `--checkpoints` GFs.
+- **`common/metrics.py`**: `METRIC_NAMES`, `CUMULATIVE_METRICS`, `DEFAULT_METRIC_WEIGHTS` —
+  mirrors `EconomyMetric`/`GetEconomyMetricNames()` the same way `feature_names.py` mirrors
+  `GameObserver`.
+- **`common/returns.py`**: `AWRConfig`/`NormStats`, `fit_normalization`, `compute_returns_for_file`,
+  `compute_weights_from_returns`, plus the `--weight-by`/`--metric-weights`/`--horizon-gf`/`--beta`/
+  `--max-weight` CLI helpers shared by both training scripts.
+- **`common/dataset.py`**: both `BuildOrderDataset`/`BuildLocationDataset` take an optional
+  `awr_config`, load `gf`/`player_id`/`metrics`/`metrics_gf` and expose a per-sample `weights`
+  array (all-ones when `awr_config=None`, so existing plain-IL behavior is unchanged).
+- **`train_buildorder.py`/`train_buildlocation.py`**: `--weight-by {none,awr}` switches to the
+  weighted cross-entropy; `--init-from <prefix>` fine-tunes from an existing exported model
+  (architecture-checked, clear error on mismatch). Each epoch reports both the plain and the
+  AWR-weighted val loss/top1.
+
+> **Gotcha found while implementing this**: `beowulf-battle`'s `GeneratePlayerInfo()` used to set
+> `PlayerInfo::ps = PlayerState::Occupied`. `BasePlayerInfo::Serialize`/its deserializing
+> constructor only (de)serializes `aiInfo` when `ps == PlayerState::AI` (true for *replays*, which
+> use the `lightData` path), so every `beowulf-battle`-recorded replay silently lost its real AI
+> type and `replay-data-extraction` tagged all players `ai: "dummy"` — breaking the
+> `ai=="aijh"`-filtered normalization above. Fixed by using `PlayerState::AI` instead (semantically
+> correct for a headless/always-AI-controlled battle tool; `GamePlayer::Serialize` already treats
+> `Occupied` and `AI` identically for everything else it (de)serializes).
+
+> **Gotcha found while actually running this end-to-end**: `fit_normalization()`'s per-exact-GF
+> z-score floors `std` at `1e-6` for metrics that are literally constant across all AIJH reference
+> samples at a given GF (common early-game, e.g. nobody has built a brewery/gold mine yet). Any
+> evaluated sample that differs from that degenerate bucket by even a tiny amount then gets
+> `z = diff / 1e-6`, i.e. a value in the millions, which swamps every other (well-behaved) metric
+> in the weighted `Phi` sum regardless of `--metric-weights` (confirmed: reweighting
+> `country`/`military` changed the resulting AWR sample weights by <1e-4, correlation
+> 0.9999999999 between two very different weight configs). Fixed by clipping the per-metric
+> z-score to `±10` in `_phi_series` right after normalization (standard robust-normalization
+> practice) — this alone dropped the auto-`beta` from ~2e5 to ~4-5 and made `--metric-weights`
+> actually change the resulting weights (correlation ~0.94 between the same two configs
+> afterwards). **Any future change to `common/returns.py`'s normalization should keep an eye on
+> this**: a quick regression check is computing AWR weights for two very different
+> `--metric-weights` configs on the same data and confirming they're *not* near-perfectly
+> correlated.
+
+## Chapter 3: Reinforcement learning (planned)
+
+Fine-tune the chapter-1/2 policies (same MLPs) beyond what AIJH does, via self-play.
+
+**When to start the actual PPO loop**: not yet. Two prerequisites needed a usable win/loss signal
+and build rate before RL training (otherwise it would just confound rule/action-space limitations
+with policy quality) — both are now done (see below); the PPO loop itself and its trajectory-
+collection infra are still future work.
+
+**How** (see `extras/beowulf/replay-data-extraction/rl-discussion.md` for the full discussion):
+- Not end-to-end monolithic RL: keep the hierarchy. BuildOrder/BuildLocation (existing MLPs,
+  chapters 1+2) get a value head added for PPO; roads stay algorithmic (`RoadBuilder`); attacks
+  start rule-based (below) and may become a learned agent later (separate scope).
+- Reward = terminal win/loss + potential-based shaping `γΦ(s') − Φ(s)`, reusing the same `Φ`
+  (`beowulf::EconomyMetrics` + weights) from chapter 2 — keeps a dense signal without changing the
+  optimal policy.
+- Self-play: league of older checkpoints + AIJH, not a single fixed opponent.
+- Loop: play games with the current policy + exploration (`--beowulf-temperature`) → collect
+  trajectories in-process → PPO update (policy + value) → export `.bin` → add to league → repeat.
+
+**Infra decision**: trajectory collection goes through `extras/s25py` (Python bindings), not a
+stdout/socket protocol bolted onto `beowulf-battle` — more upfront work, but reusable and avoids
+subprocess/IPC overhead in the inner training loop. Not started yet.
+
+### Prerequisite A: build rate (done)
+
+`Beowulf::TryBuildNext` now places up to `MaxBuildsPerInterval` (5) buildings per decision
+interval instead of one, re-drawing the same build/no-build Bernoulli (from the interval-start
+scores) before every build after the first so burst length roughly follows the model's calibrated
+build probability. No dataset/model changes were needed: `replay-data-extraction` already labels
+every site placed within an interval against the same interval-start observation.
+
+Two new "pending" sets, analogous to the existing `pendingFlags_`, had to be added because
+`SetBuildingSite`/`SetFlag`/`BuildRoad` only queue commands — world state doesn't reflect them
+until executed, so planning several buildings "at once" can otherwise silently conflict:
+- `pendingBuildSites_`: excludes points within distance 2 of an already-chosen-but-not-yet-executed
+  building from `SelectBuildLocation`'s candidates (distance 2, not just exact match, because
+  `BQCalculator` considers buildings up to radius 2 away, e.g. for castle extensions).
+- `pendingRoadTiles_`: excludes tiles used by a route queued earlier in the same interval, and
+  additionally treats the radius-2 footprint of *any* pending building site (not just the one being
+  connected) as blocked, so a road computed for building N doesn't route straight through where
+  building N+1's site will end up once its own (still queued) `SetBuildingSite` executes.
+
+### Prerequisite B: rule-based attacks (done)
+
+`Beowulf::TryAttack` (called every `AttackDecisionIntervalGf` = 200 GF from `RunGF`) is a
+simplified port of `AIPlayerJH::TryToAttack`: scans own non-inland military buildings (throttled
+via `AI::randomChance` to ~40 on average), finds nearby attackable enemy military/HQ/harbor targets
+within `BASE_ATTACKING_DISTANCE`, prioritizes undefended HQs/harbors, sums available attacker
+strength per target, and commits one attack per call if attackers clear defenders (or the target is
+undefended). Purely rule-based, no model/dataset changes — exists so RL (and Beowulf in general)
+has a win condition to train/play against; a learned attack agent is future chapter-3+ work.
+
+Verified to actually fire in practice (confirmed via temporary instrumentation during development,
+since removed) and to not cause any `Test_integration`/`RTTR_Assert` regressions.
+
+**Result after both prerequisites** (`analysis/benchmark.py --count 10 --max-gf 200000
+--seed-start 1000`, Bergruft/conquer, Beowulf vs. AIJH): still 0/10 wins (9 losses, 1 timeout
+behind), economy/military gap at 100k GF essentially unchanged from the `il_v3_h256` baseline
+(e.g. military 116 vs. 279, buildings still far behind across the board). Expected: these two
+prerequisites unblock chapter 3 (RL needs *some* win signal and a build rate that isn't hard-capped
+at one), they don't by themselves close the economy gap described above — that's what chapter 3
+self-play is for.
+
+### Prerequisite C: `extras/s25py` trajectory bridge (done -- bridge only)
+
+A fast in-process way to get real observations/actions/rewards out of the engine, needed before
+the PPO loop itself can be written. See `extras/s25py/Readme.md` for the full API; summary:
+
+- `PpoPlayer` (`extras/s25py/PpoPlayer.{h,cpp}`): a new `AIPlayer` subclass, not registered with
+  `AIFactory` (training-only, not a selectable in-game AI). Reuses `Beowulf`'s own building blocks
+  (`GameObserver`, `BuildLocations`, `RoadBuilder`, `EconomyManager`/`DeconstructionPlanner`) but
+  never calls a BuildOrder/BuildLocation model itself -- it exposes a pending
+  BuildOrder/BuildLocation decision and waits for `GameEnvironment::step()` to supply the choice.
+- `GameEnvironment` (`extras/s25py/GameEnvironment.{h,cpp}`) is event-driven, not fixed-frame-count:
+  `reset()`/`step()` advance the game until `PpoPlayer`'s next decision point and return that
+  decision's `Observation` (mirroring `beowulf::Observation`'s layout 1:1, so a future PPO head
+  stays feature-compatible with the chapter-1/2 IL/AWR models) plus the reward for the decision
+  that was just resolved -- potential-based shaping `γΦ(s') − Φ(s)` (via the new
+  `beowulf::ComputeWeightedPotential`/`GetDefaultEconomyMetricWeights` helpers added to
+  `extras/beowulf/common_cpp/EconomyMetrics`) plus a terminal win/loss bonus.
+- Smoke-tested manually with a random Python policy (`extras/s25py/test.py`) driving both decision
+  types for hundreds of decisions per episode against a Beowulf opponent, without crashes, with
+  observation shapes/reward behaving sanely (negative when idling, less negative/positive when
+  actually building).
+
+Not done yet (future work, needed before the PPO loop can actually run): value head on the
+BuildOrder/BuildLocation MLPs (both C++ inference and Python training side), the PPO update itself,
+self-play league management, and the `train_ppo.py` script tying it all together.
+

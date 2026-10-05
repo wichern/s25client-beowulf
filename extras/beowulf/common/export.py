@@ -3,11 +3,65 @@ import struct
 from typing import Optional
 
 import numpy as np
+import torch
 import torch.nn as nn
 
 
 def _linear_layers(model):
     return [m for m in model.mlp if isinstance(m, nn.Linear)]
+
+
+def _load_linears(model, path_prefix: str, kind: str):
+    """Load exported `Wi`/`bi` arrays from <prefix>.npz into model's nn.Linear layers in order.
+
+    Raises a clear error if the architecture (number of layers, in/out dims) doesn't match --
+    `--init-from` only makes sense between models with identical `--hidden` (and, for
+    CandidateScorer, `--building-embed`).
+    """
+    linears = _linear_layers(model)
+    with open(path_prefix + ".json") as f:
+        meta = json.load(f)
+    saved_layers = meta["layers"]
+    if len(saved_layers) != len(linears):
+        raise ValueError(f"--init-from {path_prefix}: {len(saved_layers)} layers in the saved "
+                          f"{kind}, but the new model has {len(linears)} (check --hidden).")
+    weights = np.load(path_prefix + ".npz")
+    with torch.no_grad():
+        for i, (lin, saved) in enumerate(zip(linears, saved_layers)):
+            if lin.in_features != saved["in"] or lin.out_features != saved["out"]:
+                raise ValueError(f"--init-from {path_prefix}: layer {i} shape mismatch "
+                                  f"(saved {saved['in']}->{saved['out']}, new "
+                                  f"{lin.in_features}->{lin.out_features}); check --hidden.")
+            lin.weight.copy_(torch.from_numpy(weights[f"W{i}"]))
+            lin.bias.copy_(torch.from_numpy(weights[f"b{i}"]))
+    return meta
+
+
+def load_buildorder_model(model, path_prefix: str, global_dim: int, num_building_types: int):
+    """Load an exported BuildOrderClassifier's weights (see export_buildorder_model) into `model`,
+    for `--init-from` fine-tuning. Raises if global_dim/num_building_types/architecture mismatch."""
+    meta = _load_linears(model, path_prefix, "BuildOrderClassifier")
+    if meta["global_dim"] != global_dim or meta["num_building_types"] != num_building_types:
+        raise ValueError(f"--init-from {path_prefix}: global_dim/num_building_types "
+                          f"({meta['global_dim']}, {meta['num_building_types']}) != current dataset "
+                          f"({global_dim}, {num_building_types}).")
+
+
+def load_model(model, path_prefix: str, global_dim: int, candidate_dim: int):
+    """Load an exported CandidateScorer's weights (see export_model) into `model`, for
+    `--init-from` fine-tuning. Raises if global_dim/candidate_dim/embedding/architecture mismatch."""
+    meta = _load_linears(model, path_prefix, "CandidateScorer")
+    if meta["global_dim"] != global_dim or meta["candidate_dim"] != candidate_dim:
+        raise ValueError(f"--init-from {path_prefix}: global_dim/candidate_dim "
+                          f"({meta['global_dim']}, {meta['candidate_dim']}) != current dataset "
+                          f"({global_dim}, {candidate_dim}).")
+    if bool(meta.get("use_embed")) != bool(model.use_embed):
+        raise ValueError(f"--init-from {path_prefix}: use_embed={meta.get('use_embed')} in the "
+                          f"saved model != {model.use_embed} for the new model (check "
+                          "--building-embed).")
+    if model.use_embed:
+        with torch.no_grad():
+            model.embed.weight.copy_(torch.from_numpy(np.load(path_prefix + ".npz")["embed"]))
 
 
 def _write_bin(model, path: str, global_dim: int, candidate_dim: int):
