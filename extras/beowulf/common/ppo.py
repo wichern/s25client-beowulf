@@ -4,11 +4,13 @@ design rationale. This module holds everything reusable: the potential-based rew
 environment worker (runs one episode per task in a persistent subprocess pool), GAE, and the
 PPO losses/update.
 
-Decision-step discounting: every BuildOrder/BuildLocation decision counts as one discount step
-for GAE/the reward, *including* a BuildOrder -> BuildLocation follow-up resolved at the same game
-frame (no GF advances between them). This keeps credit assignment uniform across decisions
-instead of weighting zero-GF transitions differently, and matches how the dataset/IL/AWR training
-already treats one row per decision regardless of GF delta.
+Game-time discounting: the discount between two decisions is `gamma ** (delta_gf /
+DISCOUNT_UNIT_GF)`, i.e. `gamma` is per BuildOrder interval (50 GF), and zero-GF follow-ups
+(BuildOrder -> BuildLocation, multi-build) aren't discounted at all. Per-*decision* discounting
+made the shaped return depend on the number of decisions: each step adds `(gamma - 1) * Phi`,
+so with Phi < 0 (behind AIJH) the policy learned to farm reward by placing more buildings.
+With game-time discounting the discounted shaping telescopes to `gamma^(T/50) Phi_T - Phi_0`
+independent of how many decisions were taken.
 """
 from __future__ import annotations
 
@@ -42,6 +44,13 @@ VALUE_CONTEXT_DIM = NUM_BUILDING_TYPES + 1  # make_context_onehot: 0 = no commit
 # still assigns ~0 probability to masked entries. Keep this value identical everywhere it's used.
 MASK_NEG = -1e9
 
+# `gamma` is the discount per this many game frames (= BuildOrderDecisionIntervalGf).
+DISCOUNT_UNIT_GF = 50
+
+
+def discount_for(gamma: float, gf: int, next_gf: int) -> float:
+    return float(gamma ** ((next_gf - gf) / DISCOUNT_UNIT_GF))
+
 
 def build_networks(hidden_bo: Sequence[int], hidden_bl: Sequence[int], hidden_value: Sequence[int]
                    ) -> Tuple[BuildOrderClassifier, CandidateScorer, ValueMLP]:
@@ -60,9 +69,10 @@ def value_forward(value_net: ValueMLP, global_feats: torch.Tensor, ctx: torch.Te
 
 
 def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
-                  norm_stats: NormStats, weight_vec: np.ndarray, gamma: float,
+                  norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
                   terminal_coef: float) -> Tuple[float, float]:
-    """r_t = gamma * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward.
+    """r_t = discount_t * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward, with
+    discount_t = discount_for(gamma, gf_t, gf_{t+1}).
 
     `prev_phi` = Phi(s_t) (from the previous step, or the reset() result for t=0); `metrics`/`gf`
     describe s_{t+1} (the StepResult returned by the env.step() call that just resolved this
@@ -70,7 +80,7 @@ def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward
     next step's `prev_phi`.
     """
     phi_next = phi_single(metrics, gf, norm_stats, weight_vec)
-    reward = gamma * phi_next - prev_phi + terminal_coef * terminal_reward
+    reward = discount * phi_next - prev_phi + terminal_coef * terminal_reward
     return reward, phi_next
 
 
@@ -89,6 +99,7 @@ class Step:
     value: float
     reward: float = 0.0
     gf: int = 0
+    discount: float = 1.0  # to the next step (or the bootstrap state), see discount_for()
 
 
 @dataclass
@@ -238,8 +249,9 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
                 raise RuntimeError(f"Unexpected observation type during an active episode: {obs.type}")
 
             next_result = env.step(act)
+            step.discount = discount_for(gamma, result.gf, next_result.gf)
             reward, phi_next = shaped_reward(prev_phi, next_result.metrics, next_result.gf,
-                                             next_result.reward, norm_stats, weight_vec, gamma,
+                                             next_result.reward, norm_stats, weight_vec, step.discount,
                                              terminal_coef)
             step.reward = reward
             steps.append(step)
@@ -275,10 +287,10 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
 
 # --- GAE ---------------------------------------------------------------------------------------
 
-def compute_gae(rewards: Sequence[float], values: Sequence[float], bootstrap_value: float,
-                gamma: float, lam: float) -> Tuple[np.ndarray, np.ndarray]:
-    """Per-episode GAE. Every decision step (including zero-GF BuildOrder -> BuildLocation
-    follow-ups, see module docstring) counts as one discount step. `bootstrap_value` already
+def compute_gae(rewards: Sequence[float], values: Sequence[float], discounts: Sequence[float],
+                bootstrap_value: float, lam: float) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-episode GAE with per-step (game-time) discounts, see module docstring; lambda is
+    applied per decision. `bootstrap_value` already
     encodes the terminated-vs-truncated distinction (0.0 if terminated, V(final state) if
     truncated), so no extra "done" mask is needed beyond appending it as V_T."""
     t = len(rewards)
@@ -286,8 +298,8 @@ def compute_gae(rewards: Sequence[float], values: Sequence[float], bootstrap_val
     advantages = np.zeros(t, dtype=np.float32)
     gae = 0.0
     for i in reversed(range(t)):
-        delta = rewards[i] + gamma * values_ext[i + 1] - values_ext[i]
-        gae = delta + gamma * lam * gae
+        delta = rewards[i] + discounts[i] * values_ext[i + 1] - values_ext[i]
+        gae = delta + discounts[i] * lam * gae
         advantages[i] = gae
     returns = advantages + np.asarray(values, dtype=np.float32)
     return advantages, returns
@@ -328,12 +340,13 @@ class FlatStep:
     ret: float
 
 
-def flatten_episodes(episodes: Sequence[EpisodeResult], gamma: float, lam: float) -> List[FlatStep]:
+def flatten_episodes(episodes: Sequence[EpisodeResult], lam: float) -> List[FlatStep]:
     flat: List[FlatStep] = []
     for ep in episodes:
         rewards = [s.reward for s in ep.steps]
         values = [s.value for s in ep.steps]
-        advantages, returns = compute_gae(rewards, values, ep.bootstrap_value, gamma, lam)
+        discounts = [s.discount for s in ep.steps]
+        advantages, returns = compute_gae(rewards, values, discounts, ep.bootstrap_value, lam)
         for s, adv, ret in zip(ep.steps, advantages, returns):
             flat.append(FlatStep(kind=s.kind, policy_global=s.policy_global, action_mask=s.action_mask,
                                  candidates=s.candidates, value_global=s.value_global, value_ctx=s.value_ctx,

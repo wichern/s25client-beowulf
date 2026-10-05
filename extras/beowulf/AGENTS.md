@@ -846,16 +846,18 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
     --out-dir .tmp/ppo/run1
 ```
 
-- **Reward**: `r_t = gamma * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward`
-  (`common/ppo.py`'s `shaped_reward()`), `terminal_coef` default 5.0, same `gamma` as GAE (single
-  source of truth, `PPOConfig.gamma`) -- see the Prerequisite C note above for why this moved out
-  of C++. `Phi` uses `common/returns.py`'s `phi_single()`, fit from the same `--norm-data-dir`
-  AIJH-reference normalization as chapter 2's AWR (cached to `<out-dir>/norm_stats.npz`).
-- **Decision-step discounting**: every BuildOrder/BuildLocation decision is one GAE/discount step,
-  *including* a zero-GF BuildOrder → BuildLocation follow-up (same game frame, no engine time
-  passes) -- kept uniform with how the IL/AWR datasets already treat one row per decision
-  regardless of the GF delta to the next one, rather than trying to weight zero-GF transitions
-  differently.
+- **Reward**: `r_t = d_t * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward` with
+  `d_t = gamma^((gf_{t+1} - gf_t) / 50)` (`common/ppo.py`'s `shaped_reward()`/`discount_for()`),
+  `terminal_coef` default 5.0, same `d_t` in GAE -- see the Prerequisite C note above for why this
+  moved out of C++. `Phi` uses `common/returns.py`'s `phi_single()`, fit from the same
+  `--norm-data-dir` AIJH-reference normalization as chapter 2's AWR (cached to
+  `<out-dir>/norm_stats.npz`).
+- **Game-time discounting** (`gamma` is per 50 GF, zero-GF BuildOrder -> BuildLocation/multi-build
+  follow-ups are not discounted, lambda is per decision). The first version discounted per
+  *decision*: every step then added `(gamma - 1) * Phi`, and with `Phi ~ -40` (behind AIJH) the
+  policy farmed shaping reward by placing more and more buildings (return +0 -> +16 and steps
+  +30% in 5 iterations while final Phi didn't improve). With game-time discounting the discounted
+  shaping telescopes to `gamma^(T/50) Phi_T - Phi_0`, independent of the number of decisions.
 - **Self-play opponents**: currently both non-PPO seats are `AIType.Default` (AIJH) at `AI::Level
   ::Hard`; `ppoPlayerId = episode_index % 2` alternates which seat the policy controls. There is
   **no league of older PPO checkpoints yet** (see "Design risks / deviations" below) -- "self-play"

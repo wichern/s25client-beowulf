@@ -10,7 +10,7 @@
 
 See `AGENTS.md` -> Chapter 3 for the full design. Summary: play `--episodes-per-iter` games per
 iteration against AIJH-level opponents (alternating seats) through `extras/s25py`'s in-process
-bridge, reward each decision with potential-based shaping `gamma * Phi(s') - Phi(s)` (plus a
+bridge, reward each decision with potential-based shaping `gamma^(dGF/50) * Phi(s') - Phi(s)` (plus a
 terminal win/loss bonus) using the same economy metrics as chapter 2's AWR, compute GAE and run a
 clipped PPO update (policy + separately-optimized value head), then export the result every
 `--export-every` iterations.
@@ -118,8 +118,9 @@ def parse_args():
                          "DEFAULT_METRIC_WEIGHTS); same syntax as train_buildorder.py's "
                          "--metric-weights (default: country=0.05 territory_resources=0.02 "
                          "military=3.0, as used for the chapter-2 awr_v3 model)")
-    ap.add_argument("--gamma", type=float, default=0.999, help="Discount factor, shared by the "
-                    "reward shaping and GAE (default: 0.999)")
+    ap.add_argument("--gamma", type=float, default=0.999, help="Discount factor per 50 game frames "
+                    "(one BuildOrder interval; discounting is by game time, not per decision), shared "
+                    "by the reward shaping and GAE (default: 0.999)")
     ap.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
     ap.add_argument("--terminal-coef", type=float, default=5.0,
                     help="Weight of the terminal +1/-1 win/loss bonus in the per-step reward "
@@ -300,7 +301,7 @@ def main():
             episodes = list(pool.imap_unordered(ppo_module._collect_episode_task, tasks))
             rollout_seconds = time.time() - t_rollout
 
-            flat_steps = flatten_episodes(episodes, args.gamma, args.gae_lambda)
+            flat_steps = flatten_episodes(episodes, args.gae_lambda)
 
             t_update = time.time()
             stats = ppo_update(bo_net, bl_net, value_net, ref_bo_net, ref_bl_net, policy_opt, value_opt,
