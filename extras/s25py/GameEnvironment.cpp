@@ -32,14 +32,11 @@ namespace s25py {
 std::vector<PlayerInfo> GeneratePlayerInfo(const std::vector<AI::Info>& ais, unsigned ppoPlayerId);
 
 namespace {
-    /// Per-decision-interval discount for the potential-based reward shaping
-    /// `gamma * Phi(s') - Phi(s)` (see extras/beowulf/AGENTS.md's Chapter 3). Close to 1 since
-    /// BuildOrderDecisionIntervalGf is short relative to a game.
-    constexpr float RewardDiscount = 0.999f;
-    /// Terminal bonus added to the last step's reward when the episode ends (win/loss signal on
-    /// top of the dense potential-based shaping).
-    constexpr float WinBonus = 10.f;
-    constexpr float LossBonus = -10.f;
+    /// Terminal bonus added to the last step's reward when the episode ends (win/loss signal).
+    /// The C++ bridge only supplies a terminal +1/-1 signal now; denser shaping is computed in
+    /// Python from the raw economy metrics available in StepResult.metrics.
+    constexpr float WinBonus = 1.f;
+    constexpr float LossBonus = -1.f;
 
     /// Convert PpoPlayer's cached beowulf::Observation (+ its decision-type bookkeeping) into the
     /// pybind11-facing s25py::Observation.
@@ -52,6 +49,7 @@ namespace {
             case PendingDecisionType::BuildOrder:
                 result.type = ObservationType::BuildOrder;
                 result.global = ppoPlayer.GetPendingObservation().global;
+                result.actionMask = ppoPlayer.GetPendingActionMask();
                 return result;
             case PendingDecisionType::BuildLocation:
             {
@@ -80,10 +78,9 @@ struct GameEnvironmentImpl
     PpoPlayer* ppoPlayer = nullptr;
     Replay replay;
 
-    /// Tracks the chapter-2/3 economy metrics (Phi) for the potential-based reward.
+    /// Tracks the chapter-2/3 economy metrics (Phi) for convenience; Update() must be called
+    /// every statistic step and is invoked by Advance() each run.
     beowulf::EconomyMetricsTracker metricsTracker;
-    float lastPotential = 0.f;
-    bool havePotential = false;
 
     GameEnvironmentImpl(const GameSettings& settings, const GlobalGameSettings& ggs,
                         const std::vector<PlayerInfo>& playerInfos)
@@ -198,18 +195,27 @@ struct GameEnvironmentImpl
         if(replay.IsRecording())
             replay.UpdateLastGF(em.GetCurrentGF());
 
-        // Potential-based reward shaping (gamma * Phi(s') - Phi(s)), reusing chapter 2's Phi.
+        // Collect raw economy metrics (caller/Python may compute shaping from these).
         metricsTracker.Update(world);
-        const float potential = beowulf::ComputeWeightedPotential(metricsTracker.Get(world, ppoPlayer->GetPlayerId()));
-        if(havePotential)
-            result.reward += RewardDiscount * potential - lastPotential;
-        lastPotential = potential;
-        havePotential = true;
+        result.metrics = metricsTracker.Get(world, ppoPlayer->GetPlayerId());
 
+        // Terminal-only reward: +1 for win, -1 for loss, 0 otherwise. Python is expected to
+        // compute any denser shaping from result.metrics if desired.
         if(result.terminated)
             result.reward += world.GetPlayer(ppoPlayer->GetPlayerId()).IsDefeated() ? LossBonus : WinBonus;
 
+        result.gf = em.GetCurrentGF();
+        result.won = result.terminated && !world.GetPlayer(ppoPlayer->GetPlayerId()).IsDefeated();
+
         result.observation = ToS25Observation(*ppoPlayer);
+
+        // When the episode ended, there's no pending decision to return. Python still needs a
+        // bootstrapping global feature vector to compute values at episode end, so provide it here.
+        if(ppoPlayer->GetPendingDecisionType() == PendingDecisionType::None)
+        {
+            result.observation.global = ppoPlayer->ObserveGlobal(em.GetCurrentGF()).global;
+        }
+
         return result;
     }
 };

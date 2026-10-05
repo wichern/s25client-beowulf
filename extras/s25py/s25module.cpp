@@ -6,9 +6,12 @@
 #include "RTTR_Version.h"
 #include "s25util/System.h"
 
+#include "EconomyMetrics.h"
 #include "GameEnvironment.h"
+#include "helpers/MaxEnumValue.h"
 #include "types.h"
 
+#include "ai/beowulf/BuildOrderModel.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/GameSettingTypes.h"
 
@@ -30,6 +33,17 @@ PYBIND11_MODULE(s25py, m)
     m.def("version", &version, "Get the version of the S25Py module");
 
     m.attr("NO_OP") = NoOpChoice;
+    m.attr("BUILD_ORDER_NOOP_INDEX") = beowulf::BuildOrderNoOpIndex;
+    m.attr("NUM_BUILDING_TYPES") = helpers::NumEnumValues_v<BuildingType>;
+
+    // Expose economy metric names for Python clients to interpret StepResult.metrics.
+    {
+        const auto& arr = beowulf::GetEconomyMetricNames();
+        py::list names;
+        for(size_t i = 0; i < arr.size(); ++i)
+            names.append(std::string(arr[i]));
+        m.attr("ECONOMY_METRIC_NAMES") = names;
+    }
 
     py::enum_<ActionType>(m, "ActionType")
       .value("BuildOrder", ActionType::BuildOrder)
@@ -126,14 +140,21 @@ PYBIND11_MODULE(s25py, m)
         "candidates", [](Observation& obs) { return py::array_t<float>(obs.candidates.size(), obs.candidates.data()); })
       .def_readwrite("numCandidates", &Observation::numCandidates)
       .def_readwrite("candidateFeatureDim", &Observation::candidateFeatureDim)
-      .def_readwrite("buildingType", &Observation::buildingType);
+      .def_readwrite("buildingType", &Observation::buildingType)
+      .def_property_readonly("action_mask", [](Observation& obs) {
+          return py::array_t<float>(obs.actionMask.size(), obs.actionMask.data());
+      });
 
     py::class_<StepResult>(m, "StepResult")
       .def(py::init<>())
       .def_readwrite("observation", &StepResult::observation)
       .def_readwrite("reward", &StepResult::reward)
       .def_readwrite("terminated", &StepResult::terminated)
-      .def_readwrite("truncated", &StepResult::truncated);
+      .def_readwrite("truncated", &StepResult::truncated)
+      .def_property_readonly("metrics",
+                             [](StepResult& r) { return py::array_t<float>(r.metrics.size(), r.metrics.data()); })
+      .def_readwrite("gf", &StepResult::gf)
+      .def_readwrite("won", &StepResult::won);
 
     py::class_<GameEnvironment>(m, "GameEnvironment")
       .def(py::init<>())

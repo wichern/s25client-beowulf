@@ -6,9 +6,10 @@
 
 #include "EventManager.h"
 #include "ai/beowulf/BuildLocations.h"
-#include "ai/beowulf/BuildOrderModel.h" // BuildOrderDecisionIntervalGf
+#include "ai/beowulf/BuildOrderModel.h" // BuildOrderDecisionIntervalGf, BuildOrderNoOpIndex
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
+#include "helpers/MaxEnumValue.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/RoadNote.h"
 #include "world/GameWorld.h"
@@ -24,6 +25,10 @@ namespace {
     /// Commands are executed with a delay of a few network frames; until then FixRoadNetwork must
     /// not handle the affected flags again. Mirrors beowulf::Beowulf.
     constexpr unsigned PendingCommandTimeoutGf = 500;
+
+    /// Mirrors beowulf::Beowulf's MaxBuildsPerInterval: a single BuildOrder interval may queue
+    /// multiple building placements. Keeping the same constant ensures comparable behaviour.
+    constexpr unsigned MaxBuildsPerInterval = 5;
 
     /// Drop entries whose queued command is old enough to have been executed (or dropped) by now.
     void PruneExpired(std::map<MapPoint, unsigned, beowulf::MapPointComp>& pending, unsigned gf)
@@ -63,7 +68,8 @@ void PpoPlayer::RunGF(unsigned gf, bool gfisnwf)
     {
         if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf == 0)
             FixRoadNetwork(gf);
-        TryRaiseBuildOrderDecision(gf);
+        buildsThisInterval_ = 0;
+        RaiseBuildOrderDecision(gf);
     }
 }
 
@@ -82,7 +88,7 @@ void PpoPlayer::SetPendingFlag(const MapPoint& flagPt)
     pendingFlags_[flagPt] = gwb.GetEvMgr().GetCurrentGF();
 }
 
-void PpoPlayer::TryRaiseBuildOrderDecision(unsigned gf)
+void PpoPlayer::RaiseBuildOrderDecision(unsigned gf)
 {
     // Shouldn't normally happen (GameEnvironment::step() always resolves the pending decision
     // before advancing GFs again), but guard against raising a second one on top regardless.
@@ -102,6 +108,18 @@ void PpoPlayer::TryRaiseBuildOrderDecision(unsigned gf)
     pending_.type = PendingDecisionType::BuildOrder;
     pending_.gf = gf;
     pending_.observation = observer.BuildOrder();
+
+    // Compute the action mask: one entry per BuildingType + a trailing NoOp class.
+    const unsigned numTypes = helpers::NumEnumValues_v<BuildingType>;
+    pending_.actionMask.assign(numTypes + 1, 0.f);
+    for(unsigned i = 0; i < numTypes; ++i)
+    {
+        const BuildingType bt = static_cast<BuildingType>(i);
+        pending_.actionMask[i] =
+          (BuildingProperties::IsValid(bt) && getAIInterface().CanBuildBuildingtype(bt)) ? 1.f : 0.f;
+    }
+    // NoOp always allowed.
+    pending_.actionMask[numTypes] = 1.f;
 }
 
 void PpoPlayer::ApplyAction(int choice)
@@ -117,11 +135,20 @@ void PpoPlayer::ApplyAction(int choice)
 void PpoPlayer::ResolveBuildOrder(int choice)
 {
     const unsigned gf = pending_.gf;
-    const auto type = static_cast<BuildingType>(choice);
-    if(choice < 0 || !BuildingProperties::IsValid(type) || !getAIInterface().CanBuildBuildingtype(type))
+
+    // Explicitly treat the model's NoOp output index as NoOp here; older code relied on
+    // BuildingProperties::IsValid() rejecting that enum value implicitly, but be explicit.
+    if(choice < 0 || static_cast<unsigned>(choice) == beowulf::BuildOrderNoOpIndex)
     {
-        // NoOp (or an unbuildable/invalid type -- treated the same): go idle, next BuildOrder
-        // decision is raised at the next decision interval.
+        // NoOp: go idle, next BuildOrder decision is raised at the next decision interval.
+        pending_ = PendingDecision{};
+        return;
+    }
+
+    const auto type = static_cast<BuildingType>(choice);
+    if(!BuildingProperties::IsValid(type) || !getAIInterface().CanBuildBuildingtype(type))
+    {
+        // Invalid / unbuildable: treat like NoOp.
         pending_ = PendingDecision{};
         return;
     }
@@ -157,10 +184,20 @@ void PpoPlayer::ResolveBuildLocation(int choice)
     getAIInterface().SetBuildingSite(chosen, type);
     pendingBuildSites_[chosen] = gf;
 
-    // The road is only built once BuildingNote::BuildingSiteAdded confirms the site was actually
-    // placed (SetBuildingSite is only queued here and may fail silently) -- see
-    // OnNotification(const BuildingNote&) / ConnectBuildingSite().
+    // Count this queued build for the current interval.
+    ++buildsThisInterval_;
+
+    // End this BuildLocation pending decision now (we've queued the site). If we haven't
+    // exhausted the per-interval budget, immediately raise another BuildOrder decision at the
+    // same GF (fresh observer & action mask) instead of going idle.
     pending_ = PendingDecision{};
+    if(buildsThisInterval_ < MaxBuildsPerInterval)
+    {
+        RaiseBuildOrderDecision(gf);
+        return;
+    }
+
+    // Otherwise end the interval and go idle until the next scheduled decision.
 }
 
 void PpoPlayer::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
@@ -228,6 +265,12 @@ void PpoPlayer::OnNotification(const RoadNote& note)
 {
     if(note.type == RoadNote::ConstructionFailed)
         roadNetworkDirty_ = true;
+}
+
+beowulf::Observation PpoPlayer::ObserveGlobal(unsigned gf) const
+{
+    const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
+    return observer.BuildOrder();
 }
 
 } // namespace s25py

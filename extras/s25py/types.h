@@ -52,6 +52,11 @@ struct Observation
 
     /// Building type the pending BuildLocation decision is for (meaningless otherwise).
     BuildingType buildingType = BuildingType::Nothing9;
+
+    /// BuildOrder-only action mask: size == NUM_BUILDING_TYPES + 1 (last index = NoOp).
+    /// For i < NUM_BUILDING_TYPES: 1.f iff BuildingProperties::IsValid(BuildingType(i)) &&
+    /// aii.CanBuildBuildingtype(BuildingType(i)), else 0.f. Last element is always 1.f.
+    std::vector<float> actionMask;
 };
 
 struct StepResult
@@ -59,8 +64,15 @@ struct StepResult
     /// Observation for the newly pending decision (type == None if the episode just ended).
     Observation observation;
     float reward;
+
     bool terminated; ///< True if the episode has ended (e.g., game over)
     bool truncated;  ///< True if the episode was truncated (e.g., time limit reached)
+
+    /// Raw economy metrics (see extras/beowulf/common_cpp/EconomyMetrics.h). Always present;
+    /// call metricsTracker.Update(world) before Get() on the C++ side (GameEnvironment does).
+    std::vector<float> metrics;
+    unsigned gf = 0;  ///< Current game frame when this StepResult was produced.
+    bool won = false; ///< True iff terminated && the PPO player is not defeated.
 };
 
 } // namespace s25py

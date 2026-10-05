@@ -55,6 +55,13 @@ public:
     /// Building type of the currently pending BuildLocation decision (meaningless otherwise).
     BuildingType GetPendingBuildingType() const { return pending_.buildingType; }
 
+    /// Action mask for the currently pending BuildOrder decision (empty otherwise).
+    const std::vector<float>& GetPendingActionMask() const { return pending_.actionMask; }
+
+    /// Observe global features at 'gf' (used to provide global features when the episode ended
+    /// and no decision is currently pending).
+    beowulf::Observation ObserveGlobal(unsigned gf) const;
+
     /// Resolve the currently pending decision with an externally-supplied choice. Does nothing if
     /// GetPendingDecisionType() == None.
     ///  - BuildOrder: 'choice' is a BuildingType (cast to int) to build next, or < 0 for "build
@@ -70,8 +77,10 @@ private:
     void OnNotification(const RoadNote& note);
     std::vector<Subscription> notificationSubscriptions_;
 
-    /// Raise a BuildOrder decision (computes and caches the current global observation) if due.
-    void TryRaiseBuildOrderDecision(unsigned gf);
+    /// Raise a BuildOrder decision (caches the current observation and action mask). Called at
+    /// every decision interval and again right after a placed building while the per-interval
+    /// build budget isn't exhausted.
+    void RaiseBuildOrderDecision(unsigned gf);
     void ResolveBuildOrder(int choice);
     void ResolveBuildLocation(int choice);
 
@@ -88,12 +97,16 @@ private:
         BuildingType buildingType = BuildingType::Nothing9;
         std::vector<MapPoint> candidates; ///< only valid for BuildLocation
         beowulf::Observation observation;
-        unsigned gf = 0; ///< GF the decision was raised at
+        unsigned gf = 0;               ///< GF the decision was raised at
+        std::vector<float> actionMask; ///< BuildOrder-only action mask (see types.h)
     };
     PendingDecision pending_;
 
     beowulf::DeconstructionPlanner deconstructionPlanner_;
     beowulf::EconomyManager economyManager_;
+
+    /// How many builds have been queued so far this BuildOrder interval (mirrors beowulf).
+    unsigned buildsThisInterval_ = 0;
 
     /// Same bookkeeping as beowulf::Beowulf (see there for the detailed rationale): queued but
     /// possibly not-yet-executed commands aren't reflected in world state yet, so these track them

@@ -29,9 +29,10 @@ calls a BuildOrder/BuildLocation model itself -- it just waits for `step()`'s `A
 Every other player slot in `GameSettings.aiTypes` is a normal `AIFactory`-created AI
 (AIJH/Beowulf/Dummy).
 
-Reward is potential-based shaping `gamma * Phi(s') - Phi(s)` (reusing
-`extras/beowulf/common_cpp/EconomyMetrics`' weighted metrics, same `Phi` as chapter 2's
-AWR) plus a terminal win/loss bonus.
+Reward is only the terminal win/loss signal (+1 for a win, -1 for a loss, 0 otherwise).
+Dense potential-based shaping is omitted from the C++ bridge and can be computed in Python
+from the raw economy metrics returned in StepResult.metrics (see extras/beowulf for the
+definition of Φ and how to combine metrics).
 
 **Scope as of this writing: bridge only.** Real actions, observations and reward work
 end-to-end (see `test.py`), but there is no value head, no PPO update loop, and no
