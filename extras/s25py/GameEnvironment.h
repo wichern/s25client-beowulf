@@ -22,6 +22,9 @@ struct GameSettings
 {
     std::string mapPath;
     std::vector<AI::Type> aiTypes;
+    /// Index into aiTypes designating which player slot is controlled externally via
+    /// Action/Observation (a PpoPlayer) instead of AIFactory; aiTypes[ppoPlayerId] is ignored.
+    unsigned ppoPlayerId = 0;
     unsigned maxGameFrames = 0; // 0 means no limit
     GameObjective objective = GameObjective::TotalDomination;
     unsigned randomSeed = 0;
@@ -30,15 +33,22 @@ struct GameSettings
 
 struct GameEnvironmentImpl;
 
+/// Gym-like, event-driven bridge: reset()/step() advance the game until the PPO-agent player's
+/// next BuildOrder/BuildLocation decision point and pause there, returning the corresponding
+/// Observation instead of running a fixed number of world frames. See
+/// extras/beowulf/AGENTS.md's Chapter 3 "Infra decision" / PpoPlayer for the decision-point model.
 class GameEnvironment
 {
 public:
     GameEnvironment();
     ~GameEnvironment();
 
-    void reset(const GameSettings& settings);
+    /// Start a new episode. The returned StepResult's observation is for the first pending
+    /// decision (reward is always 0, terminated/truncated always false).
+    StepResult reset(const GameSettings& settings);
+    /// Resolve the currently pending decision with 'action' (see PpoPlayer::ApplyAction), then
+    /// advance the game until the next decision point (or the episode ends).
     StepResult step(const Action& action);
-    Observation getObservation(ObservationType type) const;
 
 private:
     std::unique_ptr<GameEnvironmentImpl> impl_;

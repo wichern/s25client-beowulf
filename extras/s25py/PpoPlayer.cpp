@@ -1,0 +1,233 @@
+// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "PpoPlayer.h"
+
+#include "EventManager.h"
+#include "ai/beowulf/BuildLocations.h"
+#include "ai/beowulf/BuildOrderModel.h" // BuildOrderDecisionIntervalGf
+#include "ai/beowulf/GameObserver.h"
+#include "ai/beowulf/RoadBuilder.h"
+#include "notifications/BuildingNote.h"
+#include "notifications/RoadNote.h"
+#include "world/GameWorld.h"
+#include "gameData/BuildingConsts.h"
+#include "gameData/BuildingProperties.h"
+
+namespace s25py {
+
+namespace {
+    /// Interval of the periodic FixRoadNetwork run (in addition to the notification-triggered one).
+    /// Mirrors beowulf::Beowulf's constant of the same name/value.
+    constexpr unsigned FixRoadNetworkIntervalGf = 1000;
+    /// Commands are executed with a delay of a few network frames; until then FixRoadNetwork must
+    /// not handle the affected flags again. Mirrors beowulf::Beowulf.
+    constexpr unsigned PendingCommandTimeoutGf = 500;
+
+    /// Drop entries whose queued command is old enough to have been executed (or dropped) by now.
+    void PruneExpired(std::map<MapPoint, unsigned, beowulf::MapPointComp>& pending, unsigned gf)
+    {
+        for(auto it = pending.begin(); it != pending.end();)
+        {
+            if(gf >= it->second + PendingCommandTimeoutGf)
+                it = pending.erase(it);
+            else
+                ++it;
+        }
+    }
+} // namespace
+
+PpoPlayer::PpoPlayer(unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
+    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface()), economyManager_(getAIInterface())
+{
+    NotificationManager& notifications = gwb.GetNotifications();
+    notificationSubscriptions_.push_back(
+      notifications.subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
+          if(note.player == playerId)
+              OnNotification(note);
+      }));
+    notificationSubscriptions_.push_back(notifications.subscribe<RoadNote>([this, playerId](const RoadNote& note) {
+        if(note.player == playerId)
+            OnNotification(note);
+    }));
+}
+
+PpoPlayer::~PpoPlayer() = default;
+
+void PpoPlayer::RunGF(unsigned gf, bool gfisnwf)
+{
+    (void)gfisnwf;
+    economyManager_.RunGF(gf);
+    if(gf % beowulf::BuildOrderDecisionIntervalGf == 0)
+    {
+        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf == 0)
+            FixRoadNetwork(gf);
+        TryRaiseBuildOrderDecision(gf);
+    }
+}
+
+void PpoPlayer::FixRoadNetwork(unsigned gf)
+{
+    roadNetworkDirty_ = false;
+    PruneExpired(pendingFlags_, gf);
+    beowulf::RoadBuilder roadBuilder(gwb);
+    roadBuilder.FixRoadNetwork(
+      getAIInterface(), [this](const MapPoint& pt) { return pendingFlags_.count(pt) > 0; },
+      [this, gf](const MapPoint& pt) { pendingFlags_[pt] = gf; });
+}
+
+void PpoPlayer::SetPendingFlag(const MapPoint& flagPt)
+{
+    pendingFlags_[flagPt] = gwb.GetEvMgr().GetCurrentGF();
+}
+
+void PpoPlayer::TryRaiseBuildOrderDecision(unsigned gf)
+{
+    // Shouldn't normally happen (GameEnvironment::step() always resolves the pending decision
+    // before advancing GFs again), but guard against raising a second one on top regardless.
+    if(pending_.type != PendingDecisionType::None)
+        return;
+    if(getAIInterface().GetStorehouses().empty())
+        return;
+
+    PruneExpired(pendingBuildSites_, gf);
+
+    // AIPlayer only exposes the abstract GameWorldBase, but every real caller (GameEnvironment
+    // always constructs this with Game::world_) actually uses a concrete GameWorld, which
+    // GameObserver needs internally. Same assumption beowulf::Beowulf relies on.
+    const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
+
+    pending_ = PendingDecision{};
+    pending_.type = PendingDecisionType::BuildOrder;
+    pending_.gf = gf;
+    pending_.observation = observer.BuildOrder();
+}
+
+void PpoPlayer::ApplyAction(int choice)
+{
+    switch(pending_.type)
+    {
+        case PendingDecisionType::None: break;
+        case PendingDecisionType::BuildOrder: ResolveBuildOrder(choice); break;
+        case PendingDecisionType::BuildLocation: ResolveBuildLocation(choice); break;
+    }
+}
+
+void PpoPlayer::ResolveBuildOrder(int choice)
+{
+    const unsigned gf = pending_.gf;
+    const auto type = static_cast<BuildingType>(choice);
+    if(choice < 0 || !BuildingProperties::IsValid(type) || !getAIInterface().CanBuildBuildingtype(type))
+    {
+        // NoOp (or an unbuildable/invalid type -- treated the same): go idle, next BuildOrder
+        // decision is raised at the next decision interval.
+        pending_ = PendingDecision{};
+        return;
+    }
+
+    const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
+    std::vector<MapPoint> candidatePoints;
+    beowulf::Observation obs = observer.BuildLocations(type, &candidatePoints);
+    if(candidatePoints.empty())
+    {
+        // Nothing to build this type on right now -- same as NoOp.
+        pending_ = PendingDecision{};
+        return;
+    }
+
+    pending_.type = PendingDecisionType::BuildLocation;
+    pending_.buildingType = type;
+    pending_.candidates = std::move(candidatePoints);
+    pending_.observation = std::move(obs);
+}
+
+void PpoPlayer::ResolveBuildLocation(int choice)
+{
+    const unsigned gf = pending_.gf;
+    if(choice < 0 || static_cast<size_t>(choice) >= pending_.candidates.size())
+    {
+        // Skip placing this building after all.
+        pending_ = PendingDecision{};
+        return;
+    }
+
+    const MapPoint chosen = pending_.candidates[static_cast<size_t>(choice)];
+    const BuildingType type = pending_.buildingType;
+    getAIInterface().SetBuildingSite(chosen, type);
+    pendingBuildSites_[chosen] = gf;
+
+    // The road is only built once BuildingNote::BuildingSiteAdded confirms the site was actually
+    // placed (SetBuildingSite is only queued here and may fail silently) -- see
+    // OnNotification(const BuildingNote&) / ConnectBuildingSite().
+    pending_ = PendingDecision{};
+}
+
+void PpoPlayer::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
+{
+    const unsigned gf = gwb.GetEvMgr().GetCurrentGF();
+    PruneExpired(pendingRoadTiles_, gf);
+
+    const MapPoint flagPt = gwb.GetNeighbour(pos, Direction::SouthEast);
+    getAIInterface().SetFlag(flagPt);
+    SetPendingFlag(flagPt);
+
+    const auto isBlocked = [this, &pos](const MapPoint& pt) {
+        if(pendingRoadTiles_.count(pt) > 0)
+            return true;
+        for(const auto& entry : pendingBuildSites_)
+        {
+            if(entry.first != pos && gwb.CalcDistance(pt, entry.first) <= 2)
+                return true;
+        }
+        return false;
+    };
+    beowulf::RoadBuilder roadBuilder(gwb, pos, BUILDING_SIZE[type]);
+    std::vector<Direction> route;
+    if(roadBuilder.FindConnectionToNearestFlag(flagPt, &route, beowulf::RoadBuilder::ShortestNoFlags, nullptr,
+                                               isBlocked))
+    {
+        getAIInterface().BuildRoad(flagPt, false, route);
+        pendingRoadTiles_[flagPt] = gf;
+        MapPoint pt = flagPt;
+        for(const Direction dir : route)
+        {
+            pt = gwb.GetNeighbour(pt, dir);
+            pendingRoadTiles_[pt] = gf;
+        }
+        return;
+    }
+
+    // No connection possible (e.g. the surrounding area changed while the command was queued) --
+    // tear the now-useless building site down again instead of leaving it stranded.
+    getAIInterface().DestroyBuilding(pos);
+}
+
+void PpoPlayer::OnNotification(const BuildingNote& note)
+{
+    switch(note.type)
+    {
+        case BuildingNote::BuildingSiteAdded: ConnectBuildingSite(note.pos, note.bld); break;
+        case BuildingNote::Destroyed:
+        case BuildingNote::Lost:
+        case BuildingNote::LostLand: roadNetworkDirty_ = true; break;
+        case BuildingNote::NoRessources:
+            deconstructionPlanner_.OnNoMoreResources(note.pos, note.bld);
+            roadNetworkDirty_ = true;
+            break;
+        case BuildingNote::Captured: economyManager_.OnMilitaryBuildingOccupied(note.pos); break;
+        case BuildingNote::SetBuildingSiteFailed:
+        case BuildingNote::DestructionFailed:
+        case BuildingNote::Constructed:
+        case BuildingNote::LuaOrder:
+        default: break;
+    }
+}
+
+void PpoPlayer::OnNotification(const RoadNote& note)
+{
+    if(note.type == RoadNote::ConstructionFailed)
+        roadNetworkDirty_ = true;
+}
+
+} // namespace s25py

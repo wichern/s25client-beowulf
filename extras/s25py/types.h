@@ -12,46 +12,55 @@ namespace s25py {
 
 enum class ActionType : int
 {
-    SetBuildingSite = 0,
+    BuildOrder = 0,
+    BuildLocation = 1,
 };
 
+/// Mirrors PpoPlayer's PendingDecisionType plus a "no decision pending" case (e.g. the episode
+/// just ended).
 enum class ObservationType : int
 {
-    Strategic = 0,
+    None = 0,
     BuildOrder,
     BuildLocation,
-    Combat
 };
+
+/// Sentinel for Action::choice meaning "build nothing now" (BuildOrder) / "skip placing this
+/// building" (BuildLocation).
+constexpr int NoOpChoice = -1;
 
 struct Action
 {
     ActionType type;
-    int arg0;
-    int arg1;
-    int arg2;
+    /// BuildOrder: a BuildingType (cast to int) to build next, or NoOpChoice.
+    /// BuildLocation: index into the pending observation's candidates, or NoOpChoice.
+    int choice = NoOpChoice;
+};
+
+/// Observation for the currently pending decision point. Mirrors beowulf::Observation's layout
+/// (see libs/s25main/ai/beowulf/Observation.h) so a future PPO head stays feature-compatible with
+/// the IL/AWR models trained by extras/beowulf -- no second, parallel feature-layout mirror
+/// needed.
+struct Observation
+{
+    ObservationType type = ObservationType::None;
+
+    std::vector<float> global;     ///< global/game-state feature vector (present if type != None)
+    std::vector<float> candidates; ///< flat [numCandidates * candidateFeatureDim], BuildLocation only
+    unsigned numCandidates = 0;
+    unsigned candidateFeatureDim = 0;
+
+    /// Building type the pending BuildLocation decision is for (meaningless otherwise).
+    BuildingType buildingType = BuildingType::Nothing9;
 };
 
 struct StepResult
 {
+    /// Observation for the newly pending decision (type == None if the episode just ended).
+    Observation observation;
     float reward;
-    bool terminated; // True if the episode has ended (e.g., game over)
-    bool truncated;  // True if the episode was truncated (e.g., time limit reached)
-};
-
-/// @brief Observation structure for the game environment.
-/// @details
-/// Examples
-///   - global features: shape = {64} (64 features)
-///   - build location candidates: shape = {128, 32} (128 candidates, each with 32 features)
-///   - map observation: shape = {64, 64, 10} (64x64 map with 10 channels)
-struct Observation
-{
-    std::vector<float> data;
-    std::vector<unsigned> shape;
-
-    // For observations with variable number of valid entries (e.g., build location candidates)
-    // when -1, the entry is invalid and should be ignored.
-    int validCount = -1;
+    bool terminated; ///< True if the episode has ended (e.g., game over)
+    bool truncated;  ///< True if the episode was truncated (e.g., time limit reached)
 };
 
 } // namespace s25py

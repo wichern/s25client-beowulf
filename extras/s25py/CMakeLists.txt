@@ -42,6 +42,7 @@ endif()
 
 add_library(s25py SHARED
     GameEnvironment.cpp
+    PpoPlayer.cpp
     s25module.cpp
 )
 
@@ -49,7 +50,7 @@ set_target_properties(s25py PROPERTIES PREFIX "")
 set_target_properties(s25py PROPERTIES SUFFIX "${PYTHON3_SUFFIX}")
 set_target_properties(s25py PROPERTIES C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-target_link_libraries(s25py PRIVATE s25Main Boost::nowide)
+target_link_libraries(s25py PRIVATE s25Main beowulf-metrics Boost::nowide)
 
 target_include_directories(s25py SYSTEM PRIVATE 
     ${PROJECT_SOURCE_DIR}/external/pybind11/include
