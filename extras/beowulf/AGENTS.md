@@ -893,8 +893,11 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   the type choice at runtime is greedy. `mean_buildings_placed` counts *queued* sites (many fail
   because candidates aren't recomputed after a queued site within the same interval -- same in the
   engine), end-of-episode metrics match `beowulf-battle` at the same GF.
-- **`Conquer3_4` = 3/4 of the *owned* land, not of the map**: an early land-grab can legitimately
-  win (seen at ~9.5k GF in a smoke run). Same rule as in `beowulf-battle`/benchmarks.
+- **Bridge must mirror `beowulf-battle`'s game loop**: the first PPO runs won 20/20 because the
+  bridge called `RunGF(gf, false)` (AIJH only builds on network frames, so it never expanded) and
+  counted `Conquer3_4` endings as wins whenever the PPO player wasn't defeated. Fixed in
+  `extras/s25py/GameEnvironment.cpp` (commands every 20 GF, winner = undefeated player with most
+  land). Sanity check after bridge changes: a NoOp-only PPO player must lose to AIJH (~8-13k GF).
 - **Value warm-up**: the first `--value-warmup-iters` (3) iterations skip the policy update
   entirely (value loss only); rollouts during warm-up measure the unchanged initial (AWR-v3)
   policy, logged as `phase=warmup` in `metrics.csv`.

@@ -8,6 +8,7 @@
 
 #include "EconomyMetrics.h"
 #include "EventManager.h"
+#include "GamePlayer.h"
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
 #include "Replay.h"
@@ -38,6 +39,8 @@ namespace {
     /// Python from the raw economy metrics available in StepResult.metrics.
     constexpr float WinBonus = 1.f;
     constexpr float LossBonus = -1.f;
+    /// Matches beowulf-battle's HeadlessGame (real games: ping-based, < 20 GF).
+    constexpr unsigned NetworkFrameLengthGf = 20;
 
     /// Convert PpoPlayer's cached beowulf::Observation (+ its decision-type bookkeeping) into the
     /// pybind11-facing s25py::Observation.
@@ -138,12 +141,26 @@ struct GameEnvironmentImpl
         replay.Close();
     }
 
-    /// Fetch+execute commands queued since the last call (same "commands execute with a frame of
-    /// delay" semantics as the real (networked) game, see AGENTS.md's AIInterface note), then
-    /// advance GFs until PpoPlayer's next decision point or the episode ends, and compute the
-    /// reward for the decision that was just resolved (empty/zero on the very first call from
-    /// reset(), since there is no previous potential yet).
-    StepResult Advance()
+    /// Winner of a finished game, same rule as beowulf-battle: the undefeated player with the most
+    /// land (Conquer3_4 ends the game without defeating the other players).
+    bool IsPpoPlayerLeading() const
+    {
+        const GamePlayer& ppo = world.GetPlayer(ppoPlayer->GetPlayerId());
+        if(ppo.IsDefeated())
+            return false;
+        const unsigned ppoCountry = ppo.GetStatisticCurrentValue(StatisticType::Country);
+        for(unsigned i = 0; i < world.GetNumPlayers(); ++i)
+        {
+            const GamePlayer& player = world.GetPlayer(i);
+            if(i != ppoPlayer->GetPlayerId() && !player.IsDefeated()
+               && player.GetStatisticCurrentValue(StatisticType::Country) >= ppoCountry)
+                return false;
+        }
+        return true;
+    }
+
+    /// Fetch+execute all players' queued commands, like a network frame in the real game.
+    void ExecuteGameCommands()
     {
         AsyncChecksum checksum;
         if(replay.IsRecording())
@@ -161,7 +178,13 @@ struct GameEnvironmentImpl
             for(const gc::GameCommandPtr& gc : cmds.gcs)
                 gc->Execute(world, player->GetPlayerId());
         }
+    }
 
+    /// Advance GFs until PpoPlayer's next decision point or the episode ends. Commands (including
+    /// the ones PpoPlayer queued for the decision just resolved) are executed on the next network
+    /// frame, same as in beowulf-battle (see AGENTS.md's AIInterface note).
+    StepResult Advance()
+    {
         StepResult result;
         result.reward = 0.f;
         result.terminated = false;
@@ -185,8 +208,13 @@ struct GameEnvironmentImpl
                     break;
                 }
 
+                // Same network-frame cadence as beowulf-battle's HeadlessGame: commands are only
+                // executed on NWFs, and AIJH only starts new constructions when told it's an NWF.
+                const bool isNwf = em.GetCurrentGF() % NetworkFrameLengthGf == 0;
+                if(isNwf)
+                    ExecuteGameCommands();
                 for(auto& player : players)
-                    player->RunGF(em.GetCurrentGF(), false);
+                    player->RunGF(em.GetCurrentGF(), isNwf);
                 game.RunGF();
 
                 if(ppoPlayer->GetPendingDecisionType() != PendingDecisionType::None)
@@ -203,11 +231,11 @@ struct GameEnvironmentImpl
 
         // Terminal-only reward: +1 for win, -1 for loss, 0 otherwise. Python is expected to
         // compute any denser shaping from result.metrics if desired.
+        result.won = result.terminated && IsPpoPlayerLeading();
         if(result.terminated)
-            result.reward += world.GetPlayer(ppoPlayer->GetPlayerId()).IsDefeated() ? LossBonus : WinBonus;
+            result.reward += result.won ? WinBonus : LossBonus;
 
         result.gf = em.GetCurrentGF();
-        result.won = result.terminated && !world.GetPlayer(ppoPlayer->GetPlayerId()).IsDefeated();
 
         result.observation = ToS25Observation(*ppoPlayer);
 

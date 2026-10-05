@@ -29,7 +29,11 @@ calls a BuildOrder/BuildLocation model itself -- it just waits for `step()`'s `A
 Every other player slot in `GameSettings.aiTypes` is a normal `AIFactory`-created AI
 (AIJH/Beowulf/Dummy).
 
-Reward is only the terminal win/loss signal (+1 for a win, -1 for a loss, 0 otherwise).
+Reward is only the terminal win/loss signal (+1 for a win, -1 for a loss, 0 otherwise). The
+winner of a finished game is the undefeated player with the most land, like in
+`beowulf-battle` (`Conquer3_4` ends the game without defeating anyone). Game commands are
+executed every 20 GF (network frames) and AIs are told which GFs are network frames, also like
+`beowulf-battle` -- AIJH only starts new constructions on network frames.
 Dense potential-based shaping is omitted from the C++ bridge and can be computed in Python
 from the raw economy metrics returned in StepResult.metrics (see extras/beowulf for the
 definition of Φ and how to combine metrics).
