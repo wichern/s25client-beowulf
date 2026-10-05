@@ -728,14 +728,13 @@ AWR needs samples whose *decisions* differ, not only the random seed:
 > `--metric-weights` configs on the same data and confirming they're *not* near-perfectly
 > correlated.
 
-## Chapter 3: Reinforcement learning (planned)
+## Chapter 3: Reinforcement learning
 
-Fine-tune the chapter-1/2 policies (same MLPs) beyond what AIJH does, via self-play.
-
-**When to start the actual PPO loop**: not yet. Two prerequisites needed a usable win/loss signal
-and build rate before RL training (otherwise it would just confound rule/action-space limitations
-with policy quality) — both are now done (see below); the PPO loop itself and its trajectory-
-collection infra are still future work.
+Fine-tune the chapter-1/2 policies (same MLPs, plus a value head) beyond what AIJH does, via
+self-play PPO. The two prerequisites below (build rate, rule-based attacks) and the `extras/s25py`
+trajectory bridge are done; the PPO loop itself (`extras/beowulf/train_ppo.py`,
+`extras/beowulf/common/ppo.py`) is now implemented and smoke-tested end-to-end (see "The PPO loop"
+below) — not yet run for a full/long training session, so no benchmark numbers yet.
 
 **How** (see `extras/beowulf/replay-data-extraction/rl-discussion.md` for the full discussion):
 - Not end-to-end monolithic RL: keep the hierarchy. BuildOrder/BuildLocation (existing MLPs,
@@ -744,13 +743,15 @@ collection infra are still future work.
 - Reward = terminal win/loss + potential-based shaping `γΦ(s') − Φ(s)`, reusing the same `Φ`
   (`beowulf::EconomyMetrics` + weights) from chapter 2 — keeps a dense signal without changing the
   optimal policy.
-- Self-play: league of older checkpoints + AIJH, not a single fixed opponent.
-- Loop: play games with the current policy + exploration (`--beowulf-temperature`) → collect
-  trajectories in-process → PPO update (policy + value) → export `.bin` → add to league → repeat.
+- Self-play: currently against two `AIType.Default` (AIJH) seats with alternating `ppoPlayerId`
+  (see below); a league of older PPO checkpoints is **not implemented yet** (see "Design risks
+  / deviations" below).
+- Loop: play games with the current policy → collect trajectories in-process (`extras/s25py`) →
+  PPO update (policy + value) → export `.bin` → repeat.
 
 **Infra decision**: trajectory collection goes through `extras/s25py` (Python bindings), not a
 stdout/socket protocol bolted onto `beowulf-battle` — more upfront work, but reusable and avoids
-subprocess/IPC overhead in the inner training loop. Not started yet.
+subprocess/IPC overhead in the inner training loop.
 
 ### Prerequisite A: build rate (done)
 
@@ -792,7 +793,7 @@ prerequisites unblock chapter 3 (RL needs *some* win signal and a build rate tha
 at one), they don't by themselves close the economy gap described above — that's what chapter 3
 self-play is for.
 
-### Prerequisite C: `extras/s25py` trajectory bridge (done -- bridge only)
+### Prerequisite C: `extras/s25py` trajectory bridge (done)
 
 A fast in-process way to get real observations/actions/rewards out of the engine, needed before
 the PPO loop itself can be written. See `extras/s25py/Readme.md` for the full API; summary:
@@ -805,16 +806,133 @@ the PPO loop itself can be written. See `extras/s25py/Readme.md` for the full AP
 - `GameEnvironment` (`extras/s25py/GameEnvironment.{h,cpp}`) is event-driven, not fixed-frame-count:
   `reset()`/`step()` advance the game until `PpoPlayer`'s next decision point and return that
   decision's `Observation` (mirroring `beowulf::Observation`'s layout 1:1, so a future PPO head
-  stays feature-compatible with the chapter-1/2 IL/AWR models) plus the reward for the decision
-  that was just resolved -- potential-based shaping `γΦ(s') − Φ(s)` (via the new
-  `beowulf::ComputeWeightedPotential`/`GetDefaultEconomyMetricWeights` helpers added to
-  `extras/beowulf/common_cpp/EconomyMetrics`) plus a terminal win/loss bonus.
+  stays feature-compatible with the chapter-1/2 IL/AWR models), `StepResult.metrics` (raw
+  `EconomyMetrics`, same order as `common/metrics.py`'s `METRIC_NAMES` -- `train_ppo.py`'s worker
+  init asserts this), `gf`, and `reward` -- **terminal-only** (+1 win / -1 loss / 0 otherwise; see
+  below for why).
+- **Reward shaping lives entirely in Python, not C++.** An earlier version of the bridge computed
+  `γΦ(s') − Φ(s)` in C++ using a *raw*, unnormalized weighted sum of metrics
+  (`beowulf::ComputeWeightedPotential`/`GetDefaultEconomyMetricWeights`, still present in
+  `common_cpp/EconomyMetrics.{h,cpp}` but unused by `GameEnvironment` -- dead code kept only
+  because removing it wasn't in scope here). That raw-sum potential drifted by `-(1-gamma)*Phi`
+  every single step (not just at episode boundaries, as potential-based shaping is supposed to):
+  with `Phi` on the order of several hundred by mid-game and `gamma=0.999`, that's a `-0.1`-ish
+  systematic reward bias per step, ~-260 over a 50k-GF/~1000-decision episode -- enough to swamp
+  the actual shaping signal. The fix was to drop the C++-side shaping entirely and compute `Phi`
+  in Python the same (normalized, per-exact-GF z-scored, clipped) way chapter 2's AWR already
+  does, via `common/returns.py`'s `phi_single()` (which reuses `_phi_series`'s exact
+  transform/normalize/clip logic so the two can't drift from each other) -- see "The PPO loop"
+  below for how `common/ppo.py` turns that into `r_t = gamma*Phi(s_{t+1}) - Phi(s_t) +
+  terminal_coef*terminal_reward`.
 - Smoke-tested manually with a random Python policy (`extras/s25py/test.py`) driving both decision
   types for hundreds of decisions per episode against a Beowulf opponent, without crashes, with
   observation shapes/reward behaving sanely (negative when idling, less negative/positive when
   actually building).
 
-Not done yet (future work, needed before the PPO loop can actually run): value head on the
-BuildOrder/BuildLocation MLPs (both C++ inference and Python training side), the PPO update itself,
-self-play league management, and the `train_ppo.py` script tying it all together.
+Not done yet (future work): a value head in the C++ `BuildOrderModel`/`BuildLocationModel`
+inference path (the exported `value_model.bin` currently only has a Python-side numpy-forward
+reference, see `common/value_model.py` -- nothing in the engine loads/uses it, since in-game
+Beowulf never needs a value estimate, only the PPO training loop does), and self-play league
+management (below, "Design risks / deviations").
+
+### The PPO loop (`train_ppo.py`, `common/ppo.py`)
+
+Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPATH`/
+`RTTR_PREFIX_DIR` are all handled by the script itself via `--build-dir`):
+
+```bash
+./train_ppo.py --iterations 100 --episodes-per-iter 20 --workers 10 \
+    --init-buildorder .tmp/out/buildorder_model_awr --init-buildlocation .tmp/out/buildlocation_model_awr \
+    --out-dir .tmp/ppo/run1
+```
+
+- **Reward**: `r_t = gamma * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward`
+  (`common/ppo.py`'s `shaped_reward()`), `terminal_coef` default 5.0, same `gamma` as GAE (single
+  source of truth, `PPOConfig.gamma`) -- see the Prerequisite C note above for why this moved out
+  of C++. `Phi` uses `common/returns.py`'s `phi_single()`, fit from the same `--norm-data-dir`
+  AIJH-reference normalization as chapter 2's AWR (cached to `<out-dir>/norm_stats.npz`).
+- **Decision-step discounting**: every BuildOrder/BuildLocation decision is one GAE/discount step,
+  *including* a zero-GF BuildOrder → BuildLocation follow-up (same game frame, no engine time
+  passes) -- kept uniform with how the IL/AWR datasets already treat one row per decision
+  regardless of the GF delta to the next one, rather than trying to weight zero-GF transitions
+  differently.
+- **Self-play opponents**: currently both non-PPO seats are `AIType.Default` (AIJH) at `AI::Level
+  ::Hard`; `ppoPlayerId = episode_index % 2` alternates which seat the policy controls. There is
+  **no league of older PPO checkpoints yet** (see "Design risks / deviations" below) -- "self-play"
+  here means the policy plays itself into a fixed AIJH opponent, not against past versions of
+  itself.
+- **Collection**: a persistent `multiprocessing` (`spawn` context) pool of `--workers` worker
+  processes, each owning exactly one `s25py.GameEnvironment` for its whole lifetime (reused across
+  episodes via `reset()`) -- `GameEnvironment()` is **never** constructed in the learner/main
+  process (see `train_ppo.py`'s module docstring: `RttrConfig::Init()` changes the process's cwd
+  as a side effect, so every path the learner needs is resolved to absolute before the pool
+  starts). One task = one episode; episode seeds are
+  `--seed * 1_000_000 + iteration * 1000 + episode_index`.
+- **Value net**: `common/value_model.py`'s `ValueMLP(196, 41, hidden)`, fresh (default) init, fed
+  `[BuildOrder global (196) || one-hot context (41)]` -- context index 0 for BuildOrder-decision
+  states, `1 + buildingType` for the BuildLocation decision immediately following it (same
+  underlying game state, different "what's committed" context, see `make_context_onehot`).
+- **PPO update**: standard clipped-surrogate PPO (`clip` 0.2) with an added `KL(pi || pi_ref)`
+  penalty against the *initial* (pre-PPO) policy (`kl_coef` 0.02, frozen reference copies made
+  once before iteration 1 or restored from `checkpoint.pt` on `--resume`), entropy bonus
+  (`ent_coef` 1e-3), separate Adam optimizers/learning rates for policy (`lr_policy` 3e-5) vs.
+  value (`lr_value` 3e-4), advantage normalization over the whole iteration's batch (BuildOrder +
+  BuildLocation steps together), and approx-KL early stopping (`1.5 * target_kl`, stops the
+  *entire* update for the iteration once triggered -- simpler than trying to continue value-only
+  updates for the remaining minibatches). Masked logits (BuildOrder's action mask, BuildLocation's
+  candidate-count padding) use a large finite `-1e9` sentinel, not `-inf`, in both the worker
+  (action sampling) and the learner (ratio/entropy/KL) -- `Categorical.entropy()`/`kl_divergence()`
+  compute `probs * logits` internally, and `0 * (-inf)` is `NaN` even though the corresponding
+  probability is exactly zero. `KL(pi || pi_ref)` is computed by hand (`common/ppo.py`
+  `categorical_kl`, from the normalized log-probs): torch's `kl_divergence(Categorical,
+  Categorical)` returns `+inf` wherever `pi_ref`'s probability underflows to 0 in float32 while
+  `pi`'s doesn't (seen with peaked BuildLocation scores).
+- **Policy parameterization differs slightly from runtime `Beowulf::TryBuildNext`**: PPO samples
+  the type from the full masked softmax (NoOp included), the engine samples build/no-build from
+  `1 - p(NoOp)` and then takes the *argmax* type (plus fallbacks). The build probability matches;
+  the type choice at runtime is greedy. `mean_buildings_placed` counts *queued* sites (many fail
+  because candidates aren't recomputed after a queued site within the same interval -- same in the
+  engine), end-of-episode metrics match `beowulf-battle` at the same GF.
+- **`Conquer3_4` = 3/4 of the *owned* land, not of the map**: an early land-grab can legitimately
+  win (seen at ~9.5k GF in a smoke run). Same rule as in `beowulf-battle`/benchmarks.
+- **Value warm-up**: the first `--value-warmup-iters` (3) iterations skip the policy update
+  entirely (value loss only); rollouts during warm-up measure the unchanged initial (AWR-v3)
+  policy, logged as `phase=warmup` in `metrics.csv`.
+- **Sanity check**: at the very first minibatch of epoch 0 of each iteration (before any optimizer
+  step), asserts `max|ratio - 1| < 1e-3` -- this would fail loudly if the worker's recorded logp
+  ever stopped matching the learner's freshly-recomputed logp for the same (not-yet-updated)
+  policy, e.g. from a masking/padding/dtype inconsistency between the two code paths. Confirmed to
+  pass on every iteration of the smoke run below.
+- **Outputs**: `<out-dir>/config.json` (args), `metrics.csv` (one row/iteration: returns, Phi,
+  per-metric means, wins/losses/truncations, all the PPO loss/KL/entropy/clip/explained-variance
+  stats, rollout/update wall time), `<out-dir>/checkpoint.pt` and `<out-dir>/iter_XXXX/
+  {buildorder,buildlocation,value}_model.{npz,json,bin}` every `--export-every` iterations (the
+  `.bin`s load directly into `beowulf-battle --beowulf-buildorder-model/--beowulf-buildlocation-
+  model`, confirmed with a short game and no load warnings).
+
+**Verified** (smoke run, `--iterations 3 --episodes-per-iter 4 --workers 4 --max-gf 8000
+--value-warmup-iters 1`): completes end-to-end, sanity check passes every iteration,
+`iter_0001`'s (warm-up-only, no policy update yet) exported `buildorder_model.bin`/
+`buildlocation_model.bin` are byte-identical (`md5sum`) to the `--init-*` models, `--resume
+<checkpoint.pt> --iterations 4` correctly continues at iteration 4, and `iter_0003`'s exported
+models load into `beowulf-battle` without warnings. Not yet run for a real (100-iteration)
+training session -- no win-rate/benchmark numbers for chapter 3 yet.
+
+**Design risks / deviations from the original sketch, flagged rather than silently resolved**:
+- **No self-play league.** The design doc said "self-play: league of older checkpoints + AIJH, not
+  a single fixed opponent"; the implementation only plays against AIJH. A fixed opponent means the
+  policy can in principle overfit to AIJH's specific (rule-based, deterministic-ish) strategy
+  rather than learning something more generally robust; adding older-checkpoint opponents to the
+  pool is natural follow-up work (`--init-buildorder`/`--init-buildlocation` style loading already
+  makes a given checkpoint easy to reload into a worker, just not wired up as an opponent yet).
+- **No exploration-temperature knob.** `Beowulf::SetExplorationTemperature()`/`--beowulf-
+  temperature` (used to diversify chapter-2's AWR dataset) has no equivalent here; action
+  diversity during rollouts comes only from sampling the categorical policy itself. This is
+  standard for on-policy PPO (unlike AWR's offline dataset, PPO's own stochastic policy *is* the
+  exploration mechanism) but is worth flagging as a deliberate simplification, not an oversight.
+- **KL-to-reference compares against the single initial policy for the whole run**, not a moving/
+  decaying reference -- intentional per the design doc, but means `kl_coef` effectively caps how
+  far the policy can ever drift from the AWR-v3 baseline, for the life of one `train_ppo.py` run
+  (a fresh run, or a deliberately-lowered `kl_coef` after enough iterations, would be needed to
+  move further).
 

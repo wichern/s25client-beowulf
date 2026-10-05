@@ -187,6 +187,28 @@ def _phi_series(metrics: np.ndarray, metrics_gf: np.ndarray, norm_stats: NormSta
     return np.tensordot(z, weight_vec, axes=([2], [0]))  # [T, P]
 
 
+def phi_single(metrics: np.ndarray, gf: int, norm_stats: NormStats, weight_vec: np.ndarray) -> float:
+    """Phi(s) for a single metric vector `metrics` [M] observed at game frame `gf`. Reuses
+    `_transform`/`_nearest_index`/`_Z_SCORE_CLIP` so this can never drift from `_phi_series`
+    (used for the AWR dataset path) -- see common/ppo.py for the PPO reward that calls this."""
+    transformed = _transform(metrics)  # [M]
+    idx = int(_nearest_index(norm_stats.gfs, np.array([gf], dtype=np.int64))[0])
+    z = (transformed - norm_stats.mean[idx]) / norm_stats.std[idx]
+    z = np.clip(z, -_Z_SCORE_CLIP, _Z_SCORE_CLIP)
+    return float(np.dot(z, weight_vec))
+
+
+def save_norm_stats(path: str, stats: NormStats) -> None:
+    """Save a fitted NormStats to a single .npz file (see also load_norm_stats)."""
+    np.savez(path, gfs=stats.gfs, mean=stats.mean, std=stats.std)
+
+
+def load_norm_stats(path: str) -> NormStats:
+    """Load a NormStats previously saved with save_norm_stats."""
+    data = np.load(path)
+    return NormStats(gfs=data["gfs"], mean=data["mean"], std=data["std"])
+
+
 def compute_returns_for_file(metrics: np.ndarray, metrics_gf: np.ndarray, gf_samples: np.ndarray,
                               player_id_samples: np.ndarray, norm_stats: NormStats,
                               weight_vec: np.ndarray, horizon_gf: int

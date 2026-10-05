@@ -3,26 +3,54 @@
 Trains the ML parts of the **Beowulf** AI (`libs/s25main/ai/beowulf`): *what* to build next
 (BuildOrder) and *where* (BuildLocation). Details for deep dives and agents: [`AGENTS.md`](AGENTS.md).
 
-## Approach
-
-| Step | Idea | Status |
-| --- | --- | --- |
-| `1_il/` Imitation Learning | Copy the rule-based AIJH from self-play replays | ✅ works end-to-end, ❌ 0/20 vs. AIJH, but economy close to AIJH until ~50k GF |
-| `2_awr/` Advantage-Weighted Regression | Same training, but weight samples by game outcome | 📝 planned |
-| `3_rl/` Reinforcement Learning | Fine-tune via self-play (PPO) beyond AIJH | 📝 planned |
-
-Shared: `data/` (replays → datasets), `common/` (dataset, model, export), `analysis/` (benchmark,
-hyperparameter sweep, debugging).
+Shared infra used by every chapter below: `common_cpp/` (the `beowulf-metrics` C++ library),
+`battle/` (binary `beowulf-battle`, self-play games), `replay-data-extraction/` (binary
+`replay-data-extraction`, dataset extraction from replays), `data/` (replay/dataset generation
+scripts), `common/` (Python dataset/model/export code), `analysis/` (benchmark, hyperparameter
+sweep, sensitivity analysis).
 
 Scope for now: **one map (Bergruft, 1v1), objective conquer.** Scale up only once the pipeline
 is reliable and measurable.
 
-## Quick start (run from this directory)
+## Workflow
+
+Three chapters, each building on the model exported by the previous one:
+
+1. **Imitation learning** (done) — learn to copy the rule-based AIJH bot's build decisions from
+   self-play replays.
+2. **Advantage-weighted regression** (done) — same training loop, but weight each sample by
+   how well the deciding player's economy developed afterwards, instead of weighting every
+   decision equally.
+3. **Reinforcement learning** (PPO loop implemented, smoke-tested; not yet run for a full
+   training session) — fine-tune the chapter-1/2 models beyond what AIJH does, via self-play.
+
+### Chapter 1: Imitation learning
+
+Status: ✅ works end-to-end, ❌ 0/20 vs. AIJH, but economy stays close to AIJH's until ~50k GF.
+Details and numbers: [`AGENTS.md` → Status & open items](AGENTS.md#status--open-items).
+
+Build the tools, generate replays, turn them into datasets, train both models, then install the
+result into the engine.
 
 ```bash
-cmake --build ../../build_Release --target beowulf-battle replay-sim
-./data/generate_replays.py --count 100          # -> .tmp/replays/Bergruft_p2_gf500000_conquer_*.replay
-./1_il/retrain.sh                               # datasets -> train both models -> install into engine
+cmake --build ../../build_Release --target beowulf-battle replay-data-extraction
+./data/generate_replays.py --count 100         # -> .tmp/replays/Bergruft_p2_gf500000_conquer_*.replay
+./data/generate_dataset.py .tmp/replays        # -> .tmp/build_location_dataset/, .tmp/build_order_dataset/
+
+# use cuda for training if available, otherwise fall back to cpu
+./train_buildlocation.py --data-dir .tmp/build_location_dataset \
+    --out .tmp/out/buildlocation_model --epochs 50 --device cpu
+./train_buildorder.py --data-dir .tmp/build_order_dataset \
+    --out .tmp/out/buildorder_model --epochs 50 --hidden 256 256 --device cpu
+
+# Install the trained models into the engine (nothing above does this automatically):
+cp .tmp/out/buildlocation_model.bin ../../libs/s25main/ai/beowulf/buildlocation_model.bin
+cp .tmp/out/buildorder_model.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin
+```
+
+Try it out:
+
+```bash
 ../../build_Release/bin/beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd" \
     --ai beowulf --ai aijh --objective conquer --maxGF 50000
 ```
@@ -33,12 +61,19 @@ How strong is it? (Beowulf vs. AIJH, alternating seats, win rate + mean end stat
 ./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir .tmp/benchmarks/<name>
 ```
 
-Which hyperparameters? (trains a grid in parallel, ranks by validation, prints benchmark commands)
+Which hyperparameters? (trains a grid in parallel, ranks by validation, prints `benchmark.py`
+commands for the best configurations)
 
 ```bash
-./analysis/sweep.py buildorder --data-dir .tmp/build_order_dataset --name <name> \
-    --hidden "128 128" "256 256" --lr 1e-3 3e-4
+./analysis/sweep.py buildorder --data-dir .tmp/build_order_dataset --name sweep_1 \
+    --hidden "64 64" "128 128" "256 256" "512 512" --lr 1e-2 1e-3 3e-4
 ```
+
+> **`sweep.py` never installs a model.** It only trains/ranks configurations under
+> `.tmp/sweeps/<name>/<config>/model.{npz,json,bin}` and prints `benchmark.py` commands that load
+> the top ones via `--beowulf-buildorder-model`/`--beowulf-buildlocation-model` (no install
+> needed just to benchmark). To actually use a sweep result in the engine, `cp` its `model.bin`
+> the same way as in the training step above.
 
 Why did the model decide X?
 
@@ -47,20 +82,98 @@ Why did the model decide X?
     --dataset .tmp/build_order_dataset/<replay>.npz --sample 0
 ```
 
+### Chapter 2: Advantage-weighted regression
+
+Win/loss is too sparse for this (Beowulf currently wins 0/20 against AIJH, so every sample would
+get the same outcome). Instead, each chapter-1 training sample is weighted by dense economic
+metrics (`common_cpp/EconomyMetrics.{h,cpp}`, mirrored in `common/metrics.py`): territory size,
+produced building materials/food, mined ore, refined iron/coins, weapons, military strength,
+productivity, open-building-site backlog, and raw resources still available in the territory.
+The full metrics table and the return/advantage formulas (`Phi`, `R_t`, baseline, weights) are in
+[`AGENTS.md` → Chapter 2: Advantage-weighted regression](AGENTS.md#chapter-2-advantage-weighted-regression).
+
+The datasets are the same ones used for chapter 1 (the `.npz`/`.json` already carry the metrics
+time series and each player's `ai` tag), as long as at least one replay has an `ai: "aijh"`
+player to normalize against — e.g. reuse `.tmp/replays`/`.tmp/build_order_dataset` from chapter 1,
+or add some Beowulf-vs-AIJH/exploration-temperature replays for more diverse decisions
+(`./analysis/benchmark.py --keep-replays`, `beowulf-battle --beowulf-temperature <t>`).
+
+```bash
+# weight-by awr switches to the AWR-weighted loss (prints weight min/mean/max and both the plain
+# and AWR-weighted val loss/top1 each epoch); --init-from fine-tunes the chapter-1 model instead
+# of training from scratch
+./train_buildlocation.py --data-dir .tmp/build_location_dataset \
+    --out .tmp/out/buildlocation_model_awr --epochs 50 --device cpu \
+    --weight-by awr --init-from .tmp/out/buildlocation_model
+./train_buildorder.py --data-dir .tmp/build_order_dataset \
+    --out .tmp/out/buildorder_model_awr --epochs 50 --hidden 256 256 --device cpu \
+    --weight-by awr --init-from .tmp/out/buildorder_model
+
+# override individual metric weights/horizon/beta/cap if needed (defaults: common/metrics.py's
+# DEFAULT_METRIC_WEIGHTS, 8000 GF horizon, beta=std(advantages), max weight 20)
+./train_buildorder.py --data-dir .tmp/build_order_dataset --weight-by awr \
+    --metric-weights produced_boards=2.0 territory_resources=0.0 --horizon-gf 5000 --max-weight 10
+
+cp .tmp/out/buildlocation_model_awr.bin ../../libs/s25main/ai/beowulf/buildlocation_model.bin
+cp .tmp/out/buildorder_model_awr.bin ../../libs/s25main/ai/beowulf/buildorder_model.bin
+```
+
+Then benchmark the same way as chapter 1 to see whether the AWR-weighted model's economy tracks
+AIJH's more closely than the plain imitation-learning one.
+
+### Chapter 3: PPO self-play
+
+Fine-tune the chapter-1/2 policies (same MLPs, plus a freshly-initialized value head) beyond what
+AIJH does, via self-play PPO: reward = terminal win/loss + potential-based shaping using the
+chapter-2 metrics (`Phi`, computed in Python, see `AGENTS.md` -> Chapter 3 for why). Loop: play
+games with the current policy against AIJH through `extras/s25py`'s in-process bridge (worker
+subprocess pool) → collect trajectories → GAE → clipped-PPO update (policy + value, separate
+optimizers, KL-to-initial-policy penalty) → export `.bin`/checkpoint → repeat. Roads/attacks stay
+rule-based. Full design, implementation notes and known limitations (no self-play league yet):
+[`AGENTS.md` → Chapter 3: Reinforcement learning](AGENTS.md#chapter-3-reinforcement-learning).
+
+Needs a built `s25py` extension module (see `extras/s25py/Readme.md`) -- `train_ppo.py` resolves
+`--build-dir` itself and sets `PYTHONPATH`/`RTTR_PREFIX_DIR` for its worker processes, so you don't
+need to set them yourself:
+
+```bash
+cd build && cmake --build . --target s25py beowulf-battle -j$(nproc) && cd ../extras/beowulf
+
+./train_ppo.py --iterations 100 --episodes-per-iter 20 --workers 10 \
+    --init-buildorder .tmp/out/buildorder_model_awr --init-buildlocation .tmp/out/buildlocation_model_awr \
+    --norm-data-dir .tmp/awr_combined2/build_order_dataset --out-dir .tmp/ppo/run1
+```
+
+Outputs: `<out-dir>/config.json`, `metrics.csv` (one row/iteration), `<out-dir>/checkpoint.pt` (for
+`--resume`), and `<out-dir>/iter_XXXX/{buildorder,buildlocation,value}_model.{npz,json,bin}` every
+`--export-every` iterations.
+
+Benchmark an exported iteration the same way as chapters 1/2 (via `--beowulf-buildorder-model`/
+`--beowulf-buildlocation-model`, which `benchmark.py` passes straight to `beowulf-battle`):
+
+```bash
+./analysis/benchmark.py --count 20 --max-gf 200000 --out-dir .tmp/benchmarks/ppo_iter50 \
+    --beowulf-buildorder-model .tmp/ppo/run1/iter_0050/buildorder_model.bin \
+    --beowulf-buildlocation-model .tmp/ppo/run1/iter_0050/buildlocation_model.bin
+```
+
+To install the result into the engine, `cp` the `.bin`s the same way as chapters 1/2 (the value
+model has no C++ consumer -- it only matters for the training loop itself, see `AGENTS.md`).
+
 ## Finding performance bottlenecks with `perf`
 
 See [`performance-improvement.md`](performance-improvement.md) for concrete findings from
 past profiling runs and a prioritized improvement plan — this chapter only covers *how*
 to reproduce a profile.
 
-`replay-sim` and `beowulf-battle` are headless CLI binaries, which makes them easy to profile with
-Linux `perf` — no GUI/audio overhead to filter out. Always profile `build_Release`
+`replay-data-extraction` and `beowulf-battle` are headless CLI binaries, which makes them easy to
+profile with Linux `perf` — no GUI/audio overhead to filter out. Always profile `build_Release`
 (`CMAKE_BUILD_TYPE=RelWithDebInfo`): it's optimized like a real run but keeps debug symbols, so
 `perf` can resolve function names. The plain `build/` dir also has `RTTR_Assert` checks active,
 which skews timings.
 
 ```bash
-cmake --build ../../build_Release --target replay-sim   # or beowulf-battle
+cmake --build ../../build_Release --target replay-data-extraction   # or beowulf-battle
 ```
 
 ### Quick hotspot list
@@ -68,21 +181,21 @@ cmake --build ../../build_Release --target replay-sim   # or beowulf-battle
 ```bash
 cd ../../build_Release/bin
 perf record -g -o /tmp/perf.data -- \
-    ./replay-sim --replay ../../extras/beowulf/.tmp/replays/Bergruft_p2_gf500000_conquer_0000.replay
+    ./replay-data-extraction --replay ../../extras/beowulf/.tmp/replays/Bergruft_p2_gf500000_conquer_0000.replay
 perf report -i /tmp/perf.data --stdio -g none --percent-limit 1 | head -30
 ```
 
-Example output (from a real `replay-sim` run), sorted by self time — this is what "extract
-observations from a replay is slow" actually looks like at the function level:
+Example output (from a real `replay-data-extraction` run), sorted by self time — this is what
+"extract observations from a replay is slow" actually looks like at the function level:
 
 ```
-6.64%  replay-sim  [.] beowulf::RoadBuilder::IsRoadPossible(Point<unsigned short> const&, Direction) const
-6.33%  replay-sim  [.] GameWorldBase::IsRoadAvailable(bool, Point<unsigned short>) const
-5.45%  replay-sim  [.] RoadPathFinder::FindPathImpl<...>(...)
-4.00%  replay-sim  [.] World::GetNO(Point<unsigned short>) const
-3.77%  replay-sim  [.] beowulf::FindPath<...>(...)
-3.69%  replay-sim  [.] BQCalculator::operator()<...>(...)
-2.76%  replay-sim  [.] beowulf::GameObserver::FillPlayerTerritory(beowulf::Observation&) const
+6.64%  replay-data-extraction  [.] beowulf::RoadBuilder::IsRoadPossible(Point<unsigned short> const&, Direction) const
+6.33%  replay-data-extraction  [.] GameWorldBase::IsRoadAvailable(bool, Point<unsigned short>) const
+5.45%  replay-data-extraction  [.] RoadPathFinder::FindPathImpl<...>(...)
+4.00%  replay-data-extraction  [.] World::GetNO(Point<unsigned short>) const
+3.77%  replay-data-extraction  [.] beowulf::FindPath<...>(...)
+3.69%  replay-data-extraction  [.] BQCalculator::operator()<...>(...)
+2.76%  replay-data-extraction  [.] beowulf::GameObserver::FillPlayerTerritory(beowulf::Observation&) const
 ```
 (`RoadBuilder`/road-pathfinding and building-quality calculation dominate — expected, since
 `GameObserver::BuildLocations` calls them for every build-location candidate.)
@@ -98,7 +211,7 @@ re-record with DWARF-based unwinding (slower to record, much more reliable with 
 code):
 
 ```bash
-perf record -g --call-graph dwarf -o /tmp/perf.data -- ./replay-sim --replay <file>.replay
+perf record -g --call-graph dwarf -o /tmp/perf.data -- ./replay-data-extraction --replay <file>.replay
 ```
 
 ### `beowulf-battle` (interactive AI-vs-AI games instead of replay extraction)
@@ -117,7 +230,7 @@ CPU time, or context-switch/page-fault overhead instead"):
 
 ```bash
 perf stat -e task-clock,context-switches,page-faults,cycles,instructions -- \
-    ./replay-sim --replay <file>.replay
+    ./replay-data-extraction --replay <file>.replay
 ```
 
 ### Flamegraph (visual, easier to scan than the text tree)
@@ -125,7 +238,7 @@ perf stat -e task-clock,context-switches,page-faults,cycles,instructions -- \
 ```bash
 git clone --depth 1 https://github.com/brendangregg/FlameGraph /tmp/FlameGraph
 perf script -i /tmp/perf.data | /tmp/FlameGraph/stackcollapse-perf.pl | /tmp/FlameGraph/flamegraph.pl \
-    > /tmp/replay-sim-profile.svg
+    > /tmp/replay-data-extraction-profile.svg
 ```
 
 Notes:
@@ -141,4 +254,4 @@ Details and numbers: [`AGENTS.md` → Status & open items](AGENTS.md#status--ope
 - Beowulf keeps up with AIJH until ~20k GF, then expands too slowly (few military buildings and
   storehouses) — likely because it places at most one building per decision interval.
 - No attack logic yet, so it can't win by conquest.
-- Next: build rate, then AWR (`2_awr/README.md`).
+- Next: build rate, then chapter 2 (advantage-weighted regression).
