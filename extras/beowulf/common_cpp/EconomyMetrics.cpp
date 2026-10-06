@@ -6,6 +6,7 @@
 
 #include "BuildingRegister.h"
 #include "GamePlayer.h"
+#include "RTTR_Assert.h"
 #include "RttrForeachPt.h"
 #include "world/GameWorldBase.h"
 #include "gameTypes/Resource.h"
@@ -71,6 +72,28 @@ const std::array<const char*, NumEconomyMetrics>& GetEconomyMetricNames()
       "mined_coal", "mined_iron_ore", "mined_gold_ore",      "produced_iron",      "produced_coins", "produced_weapons",
       "military",   "productivity",   "open_building_sites", "territory_resources"};
     return names;
+}
+
+const std::array<float, NumEconomyMetrics>& GetDefaultEconomyMetricWeights()
+{
+    static const std::array<float, NumEconomyMetrics> weights = [] {
+        std::array<float, NumEconomyMetrics> w;
+        w.fill(1.f);
+        w[static_cast<unsigned>(EconomyMetric::ProducedWood)] = 0.f;
+        w[static_cast<unsigned>(EconomyMetric::OpenBuildingSites)] = -1.f;
+        w[static_cast<unsigned>(EconomyMetric::TerritoryResources)] = 0.2f;
+        return w;
+    }();
+    return weights;
+}
+
+float ComputeWeightedPotential(const std::vector<float>& metrics, const std::array<float, NumEconomyMetrics>& weights)
+{
+    RTTR_Assert(metrics.size() == NumEconomyMetrics);
+    float phi = 0.f;
+    for(unsigned m = 0; m < NumEconomyMetrics && m < metrics.size(); ++m)
+        phi += weights[m] * metrics[m];
+    return phi;
 }
 
 EconomyMetricsTracker::EconomyMetricsTracker(unsigned numPlayers) : players_(numPlayers) {}

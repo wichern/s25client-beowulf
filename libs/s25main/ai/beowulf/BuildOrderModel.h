@@ -14,7 +14,7 @@
 
 namespace beowulf {
 
-/// Beowulf asks the build-order model for a decision every this many GFs. replay-sim samples the
+/// Beowulf asks the build-order model for a decision every this many GFs. replay-data-extraction samples the
 /// training data (incl. "build nothing" decisions) at the same cadence, so both must stay in sync.
 constexpr unsigned BuildOrderDecisionIntervalGf = 50;
 

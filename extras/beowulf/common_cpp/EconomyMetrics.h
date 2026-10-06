@@ -15,7 +15,7 @@ class GameWorldBase;
 namespace beowulf {
 
 /// Economic metrics per player used to rate how well a player develops (AWR training targets and
-/// benchmarks, see extras/beowulf/2_awr/README.md). Order is fixed and mirrored by
+/// benchmarks, see README.md). Order is fixed and mirrored by
 /// extras/beowulf/common/metrics.py.
 ///
 /// Deliberately not included: produced water (too easy to produce), produced tools (too many
@@ -44,6 +44,21 @@ constexpr unsigned NumEconomyMetrics = static_cast<unsigned>(EconomyMetric::Terr
 
 /// snake_case names of all metrics in EconomyMetric order (for JSON/npz metadata).
 const std::array<const char*, NumEconomyMetrics>& GetEconomyMetricNames();
+
+/// Default per-metric weight for ComputeWeightedPotential (see AGENTS.md -> Chapter 2 "Return and
+/// advantage"). Mirrors `common/metrics.py`'s `DEFAULT_METRIC_WEIGHTS`: everything is 1.0 except
+/// produced_wood (0, weaker signal than boards/stones), open_building_sites (-1, a backlog
+/// penalty) and territory_resources (0.2, a state rather than a yield).
+const std::array<float, NumEconomyMetrics>& GetDefaultEconomyMetricWeights();
+
+/// Weighted sum of 'metrics' (as returned by EconomyMetricsTracker::Get) using 'weights' (defaults
+/// to GetDefaultEconomyMetricWeights()). This is `Phi` from the Chapter 2/3 potential-based reward
+/// shaping (`gamma * Phi(s') - Phi(s)`); unlike the AWR training pipeline (which log1p's cumulative
+/// metrics and z-normalizes them per exact GF using statistics fit from a reference dataset), this
+/// is a cheap, dataset-free approximation meant for in-process reward shaping (extras/s25py), not a
+/// drop-in replacement for common/returns.py's offline computation.
+float ComputeWeightedPotential(const std::vector<float>& metrics,
+                               const std::array<float, NumEconomyMetrics>& weights = GetDefaultEconomyMetricWeights());
 
 /// @brief Collects EconomyMetric values for all players.
 ///

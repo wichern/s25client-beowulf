@@ -101,6 +101,7 @@ int main(int argc, char** argv)
         ("ascii-map", po::bool_switch()->default_value(false), "Print the final game state as an ASCII map (optional)")
         ("stats-interval", po::value<unsigned>()->default_value(0),"Record the economy metrics of all players every N GF into the result JSON (0 = off)")
         ("beowulf-temperature", po::value<float>()->default_value(0.f),"Beowulf: sample the building type from softmax(scores / T) (0 = best, default)")
+        ("beowulf-decision-interval", po::value<unsigned>()->default_value(0),"Beowulf: GFs between BuildOrder decisions (0 = default the bundled models were trained with)")
         ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: build location selection: model (default) | rule")
         ("beowulf-economy", po::value<std::string>()->default_value("on"),"Beowulf: rule-based economy settings (tools, military, ...): on (default) | off")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
@@ -233,6 +234,7 @@ int main(int argc, char** argv)
             if(auto* beowulfAI = dynamic_cast<beowulf::Beowulf*>(&game.GetAIPlayer(playerId)))
             {
                 beowulfAI->SetExplorationTemperature(options["beowulf-temperature"].as<float>());
+                beowulfAI->SetBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->SetUseBuildLocationModel(buildLocation == "model");
                 beowulfAI->SetEconomyManagementEnabled(economy == "on");
                 if(options.count("beowulf-buildorder-model")

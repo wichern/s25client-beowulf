@@ -24,9 +24,9 @@ cd build && cmake --build . --target s25Main -j$(nproc)
 ```
 
 Useful targets: `s25Main` (core lib), `Test_integration` (all integration/unit tests, there is no
-separate `Test_simple`), `ai-battle`, `beowulf-battle`, `replay-sim`, `s25client`.
+separate `Test_simple`), `ai-battle`, `beowulf-battle`, `replay-data-extraction`, `s25client`.
 
-Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`beowulf-battle`/`replay-sim` since
+Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`beowulf-battle`/`replay-data-extraction` since
 they link against it (a plain `cmake --build . --target <that tool>` already does this).
 
 ## Running tests

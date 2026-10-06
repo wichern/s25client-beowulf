@@ -853,7 +853,9 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   `--norm-data-dir` AIJH-reference normalization as chapter 2's AWR (cached to
   `<out-dir>/norm_stats.npz`).
 - **Game-time discounting** (`gamma` is per 50 GF, zero-GF BuildOrder -> BuildLocation/multi-build
-  follow-ups are not discounted, lambda is per decision). The first version discounted per
+  follow-ups are not discounted; GAE's lambda is applied the same way by default,
+  `--lambda-mode gametime`, `--gae-lambda 0.995` per 50 GF ~ 10k GF horizon -- run1 used lambda 0.95
+  *per decision*, which with ~3000 decisions per 50k-GF episode only looked ~300 GF ahead). The first version discounted per
   *decision*: every step then added `(gamma - 1) * Phi`, and with `Phi ~ -40` (behind AIJH) the
   policy farmed shaping reward by placing more and more buildings (return +0 -> +16 and steps
   +30% in 5 iterations while final Phi didn't improve). With game-time discounting the discounted
@@ -889,12 +891,13 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   `categorical_kl`, from the normalized log-probs): torch's `kl_divergence(Categorical,
   Categorical)` returns `+inf` wherever `pi_ref`'s probability underflows to 0 in float32 while
   `pi`'s doesn't (seen with peaked BuildLocation scores).
-- **Policy parameterization differs slightly from runtime `Beowulf::TryBuildNext`**: PPO samples
-  the type from the full masked softmax (NoOp included), the engine samples build/no-build from
-  `1 - p(NoOp)` and then takes the *argmax* type (plus fallbacks). The build probability matches;
-  the type choice at runtime is greedy. `mean_buildings_placed` counts *queued* sites (many fail
-  because candidates aren't recomputed after a queued site within the same interval -- same in the
-  engine), end-of-episode metrics match `beowulf-battle` at the same GF.
+- **Policy parameterization differs from runtime `Beowulf::TryBuildNext`**: PPO samples the type
+  from the full masked softmax (NoOp included) and the location from the candidate softmax; the
+  engine samples build/no-build from `1 - p(NoOp)` and then takes the *argmax* type and location.
+  The eval harness measures both (`--eval-modes sample runtime`): the greedy "runtime" mode is far
+  worse (AWR v3 at 50k GF: Phi -79 vs. -45 sampled) because the argmax type collapses onto
+  Barracks/Watchtower and never builds the food/beer/weapons chains, so in-game Beowulf should
+  sample the type too (`beowulf-battle --beowulf-temperature 1`).
 - **Train with `build_Release`'s `s25py` (`--build-dir` default)**: ~4x faster than `build/`
   (empty `CMAKE_BUILD_TYPE` = unoptimized), and `build/`'s active asserts hit
   `RTTR_Assert(IsDoorOpen())` in `noBuilding::CloseDoor()` (via `nofBuildingWorker::GoalReached()`)
@@ -924,6 +927,113 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   {buildorder,buildlocation,value}_model.{npz,json,bin}` every `--export-every` iterations (the
   `.bin`s load directly into `beowulf-battle --beowulf-buildorder-model/--beowulf-buildlocation-
   model`, confirmed with a short game and no load warnings).
+
+### Evaluation & diagnostics
+
+- `--eval-every N --eval-episodes M --eval-modes sample runtime`: fixed-seed evaluation before the
+  first and after every N-th iteration (episode k: seed `--eval-seed * 1e6 + k // 2`, seat `k % 2`,
+  so every map seed is played from both seats; never trained on). One row per mode in
+  `<out-dir>/eval.csv` (mean ± SE of final Phi, the AIJH opponent's Phi, the paired difference,
+  country/military of both, wins, building-site stats) and per-episode arrays in
+  `<out-dir>/eval_episodes/*.npz` (final metrics of both players, per-type action counts) for
+  offline analysis, e.g. decomposing Phi per metric. Evaluation is deterministic (same seeds ->
+  same numbers), 60 episodes give SE ~2.5 Phi at 50k GF.
+- `--eval-only <model dir>...` scores exported `iter_XXXX/` directories (or any dir with
+  `buildorder_model.npz`/`buildlocation_model.npz`) and exits.
+- `s25py.StepResult` exposes the PPO player's cumulative building-site counters
+  (`buildingSitesQueued/Added/Failed/Unconnectable`, from `PpoPlayer::BuildingSiteStats`) and the
+  first opponent's final metrics (`opponent_metrics`, only at episode end); `metrics.csv` logs the
+  site stats, `mean_bo_steps` and `noop_rate`, `type_counts.csv` the mean chosen BuildOrder class
+  counts per episode.
+- `--failed-site-penalty` (reward per failed/unconnectable site) and `--decision-interval` (BuildOrder
+  interval in GF; must match `beowulf-battle --beowulf-decision-interval` at runtime) exist for
+  experiments, both off/default by default.
+- Run with the interpreter `s25py` was built for (`UV_PYTHON=3.10 ./train_ppo.py ...` if uv would
+  otherwise pick a newer Python): otherwise `import s25py` silently resolves to the `extras/s25py/`
+  source dir as a namespace package; the worker now raises a clear error in that case.
+
+### Findings from run1 (50 iters x 20 episodes, AWR v3 init, lambda 0.95 per decision)
+
+- Did not learn: final Phi flat (-40 ± 5 in training, eval of `iter_0001/0025/0050` at 50k GF:
+  -40/-42/-42 sampled, -72/-89/-84 greedy; AIJH opponent ~0), `kl_ref` and both entropies rising.
+  The only "learned" behaviour was queueing more building sites (683 -> 1143 per episode).
+- **~85-90 % of queued sites failed** (`SetBuildingSiteFailed`, all of them military buildings
+  next to another military building, `GameWorld::IsMilitaryBuildingNearNode`): BuildLocation
+  candidates only checked BQ, so the argmax/likely candidate was retried every interval. Fixed in
+  `GameObserver::BuildLocations` (military candidates near a military building are dropped *after*
+  the global features are computed, so the features stay identical to what the bundled models
+  were trained with; also affects in-game Beowulf and replay-data-extraction, where the label was
+  valid anyway). `PpoPlayer` also didn't filter candidates near pending sites like
+  `Beowulf::SelectBuildLocation` does (fixed).
+- ~30-40 % of added sites were demolished as unconnectable: `ConnectBuildingSite`'s `isBlocked`
+  blocked every tile within distance 2 of *any* site queued in the last 500 GF, even after it had
+  been placed (24/25 would have been connectable). Now only sites not yet in the world block
+  (`Beowulf.cpp` and `PpoPlayer.cpp`).
+- Fixing the failures alone didn't improve Phi (AWR v3 still -45 sampled): Beowulf is behind AIJH on
+  every metric, most of all military (88 vs. 140 soldiers) and the farm/well/mill/brewery chain
+  (~0.4 farms per episode, zero beer, hence few weapons/coins).
+
+### run2 (after the fixes above)
+
+`--episodes-per-iter 40 --lr-policy 1e-4 --ent-coef 0 --kl-coef 0.005 --target-kl 0.02`, game-time
+lambda 0.995, AWR v3 init, 100 iterations (~35 s each + evals). Fixed-seed eval (60 episodes,
+50k GF, AIJH Hard opponent at Phi ~0):
+
+| iteration | sample | sample_type | runtime | military (sample) |
+|---|---|---|---|---|
+| 0 (AWR v3) | -44.8 ± 2.2 | -44.6 ± 2.5 | -79.0 ± 2.4 | 88 |
+| 30 | -31.9 ± 2.3 | | -45.5 ± 2.2 | 104 |
+| 100 | -33.1 ± 2.3 | -28.5 ± 1.8 | -42.0 ± 2.3 | 117 (AIJH ~137) |
+
+Learns now (entropy falls instead of rising, explained variance 0.7 -> 0.98) but plateaus around
+-31 after ~30 iterations with `kl_ref` reaching 0.33 -- still far from parity. `approx_kl` stays
+~0.002 (well below `target_kl`), so the policy step size isn't the limit; the next candidates are
+the KL anchor, the farm/food chain (~zero farms, see above), and the reward weights.
+
+Real-runtime check (`analysis/benchmark.py --count 24 --max-gf 100000 --seed-start 5000`, vs AIJH,
+Beowulf/AIJH at 50k -> 100k GF; outputs under `.tmp/benchmarks/ch3_*`):
+
+| models, temperature | country | military | weapons | productivity | losses |
+|---|---|---|---|---|---|
+| AWR v3, T=0 | 1654/2070 -> 2461/4181 | 96/140 -> 131/288 | 8 -> 28 | 75 -> 71 | 0 |
+| AWR v3, T=1 | 1492/2091 -> 2303/4243 | 90/137 -> 129/285 | 11 -> 27 | 70 -> 68 | 0 |
+| PPO run2 iter 100, T=0 | 1501/2089 -> 2214/4262 | 111/140 -> 148/284 | 3 -> 18 | 67 -> 53 | 3 |
+| PPO run2 iter 100, T=1 | 1411/2084 -> 2004/4108 | 110/139 -> 156/293 | 2 -> 10 | 69 -> 53 | 3 |
+
+=> run2 is **not installed**. It raises military/coins/beer (what Phi weights most) but loses
+land, weapons and productivity, and is conquered in 3/24 games after 50k GF (the training horizon). T=1 isn't
+better than T=0 at runtime, so the in-game default stays. Lessons: Phi at 50k GF over-rewards
+military and doesn't predict 100k GF strength. Next attempts: train/evaluate at 100k GF (`--max-gf`),
+reweight Phi towards country/weapons/productivity, and keep a stronger KL anchor to the AWR prior.
+
+### Multi-map training (`full_training/`)
+
+The bundled models only ever saw Bergruft. On some other maps they barely build: on Insel3,
+BORKUM, WAIDHEIL and TheGoldenIsland Beowulf stays at ~2 buildings for 50k GF (AIJH conquers it).
+The BuildOrder model's build probability there is ~0.01 per decision, from either seat and also with
+rule-based locations, T=1 or economy off, so the model is out of distribution. Training on many
+maps is the fix:
+
+- `train_ppo.py --map A B ...`: the map of episode `ep` is `maps[(ep // 2) % M]`, so both seats of a
+  seed play the same map. Seeds are unchanged. `--eval-maps` (default `--map`) runs
+  `--eval-episodes` per map. Results are sorted by (map, seed, seat) because `pool.run` returns in
+  completion order. `eval.csv` has a `map` column (per-map rows + `ALL`), there's one
+  `eval_episodes/*_<map>.npz` per map and `map_metrics.csv` per iteration and map. `--device` moves
+  all nets (and PPO minibatches) to cuda. `EpisodeResult.map_path`; the worker crash log is
+  `seed:seat:map`.
+- `common/progress_ui.py`: when stdout isn't a TTY (logs), it prints one plain line per finished
+  job instead of the live table.
+- Map screen (aijh vs beowulf, 50k GF, conquer). Iceland1 segfaults and dv016rmp fails to load
+  (both excluded); sea maps are excluded. The train/held-out split is in `full_training/config.sh`;
+  `run.sh`'s map check also drops maps that fail a 5k GF game.
+- `full_training/run.sh` is the multi-map version of `retrain.sh` plus benchmarks of every stage
+  (README "Full multi-map training"). Best-PPO selection uses only training maps
+  (`summarize_run.py --best-iter`). Fresh build dirs need `share/s25rttr/RTTR` -> `data/RTTR`
+  (`setup.sh` links it; normally only `cmake --install` creates it). The scripts pass the
+  `$BUILD_DIR` binaries explicitly; otherwise `generate_replays.py`/`benchmark.py` auto-detect
+  `build_Release`.
+- Verified with `run.sh --quick` from a fresh `setup.sh` build. The untrained (warm-up-only) PPO
+  export benchmarks identically to its AWR init.
 
 **Verified** (smoke run, `--iterations 3 --episodes-per-iter 4 --workers 4 --max-gf 8000
 --value-warmup-iters 1`): completes end-to-end, sanity check passes every iteration,

@@ -78,6 +78,9 @@ def parse_args() -> argparse.Namespace:
                         help="GFs at which the economy metrics are compared (default: 20000 50000 100000)")
     parser.add_argument("--beowulf-temperature", type=float, default=None,
                         help="Passed to beowulf-battle: sample Beowulf's building type with this softmax temperature")
+    parser.add_argument("--beowulf-decision-interval", type=int, default=None,
+                        help="Passed to beowulf-battle: GFs between Beowulf's BuildOrder decisions "
+                             "(must match the interval a PPO policy was trained with)")
     parser.add_argument("--beowulf-buildlocation", choices=["model", "rule"], default=None,
                         help="Passed to beowulf-battle: Beowulf build location selection (ablation)")
     parser.add_argument("--beowulf-economy", choices=["on", "off"], default=None,
@@ -123,6 +126,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--stats-interval", str(args.stats_interval)]
         if args.beowulf_temperature is not None:
             cmd += ["--beowulf-temperature", str(args.beowulf_temperature)]
+        if args.beowulf_decision_interval is not None:
+            cmd += ["--beowulf-decision-interval", str(args.beowulf_decision_interval)]
         if args.beowulf_buildlocation:
             cmd += ["--beowulf-buildlocation", args.beowulf_buildlocation]
         if args.beowulf_economy:

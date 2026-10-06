@@ -45,8 +45,12 @@ public:
         ShortestAsManyFlagsAsPossible
     };
 
+    /// 'isBlocked' additionally excludes points from the route, e.g. because they are already used
+    /// by a road queued (but not yet executed/visible in gwb_) for another building placed earlier
+    /// in the same decision interval.
     bool FindConnectionToNearestFlag(const MapPoint& flag, std::vector<Direction>* route,
-                                     Strategy strategy = ShortestNoFlags, std::vector<MapPoint>* flags = nullptr);
+                                     Strategy strategy = ShortestNoFlags, std::vector<MapPoint>* flags = nullptr,
+                                     const std::function<bool(const MapPoint&)>& isBlocked = {});
 
     /// Repair the road network of the player controlled by 'aii' (commands are only queued):
     /// 1. Remove dead-end flags (no building, at most one road) together with their road,

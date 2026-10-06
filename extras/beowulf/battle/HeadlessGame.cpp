@@ -503,7 +503,11 @@ std::vector<PlayerInfo> GeneratePlayerInfo(const std::vector<AI::Info>& ais)
     for(const AI::Info& ai : ais)
     {
         PlayerInfo pi;
-        pi.ps = PlayerState::Occupied;
+        // PlayerState::AI (not Occupied) so aiInfo actually round-trips through
+        // BasePlayerInfo::Serialize/replay recording (it's only (de)serialized for
+        // ps == PlayerState::AI) -- replay-data-extraction's per-player "ai" metadata (used e.g.
+        // to find AIJH reference players for AWR normalization) depends on this.
+        pi.ps = PlayerState::AI;
         pi.aiInfo = ai;
         switch(ai.type)
         {

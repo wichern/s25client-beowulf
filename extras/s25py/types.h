@@ -71,8 +71,19 @@ struct StepResult
     /// Raw economy metrics (see extras/beowulf/common_cpp/EconomyMetrics.h). Always present;
     /// call metricsTracker.Update(world) before Get() on the C++ side (GameEnvironment does).
     std::vector<float> metrics;
+    /// Same metrics for the first non-PPO player; only filled when the episode ended
+    /// (terminated or truncated), empty otherwise.
+    std::vector<float> opponentMetrics;
     unsigned gf = 0;  ///< Current game frame when this StepResult was produced.
     bool won = false; ///< True iff terminated && the PPO player is not defeated.
+
+    /// Cumulative per-episode building-site counters of the PPO player (see
+    /// PpoPlayer::BuildingSiteStats): queued SetBuildingSite commands, confirmed sites, failed
+    /// placements and sites demolished again because no road could be built.
+    unsigned buildingSitesQueued = 0;
+    unsigned buildingSitesAdded = 0;
+    unsigned buildingSitesFailed = 0;
+    unsigned buildingSitesUnconnectable = 0;
 };
 
 } // namespace s25py

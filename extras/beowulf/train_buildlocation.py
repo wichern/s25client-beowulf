@@ -21,8 +21,9 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.dataset import BuildLocationDataset, collate, discover_npz, read_schema
-from common.export import export_model
+from common.export import export_model, load_model
 from common.model import CandidateScorer
+from common.returns import add_awr_cli_args, awr_config_from_args, fit_normalization
 
 try:
     import plotext as tplt
@@ -130,14 +131,21 @@ def split_files(paths, val_frac, seed):
 
 
 def build_loaders(args):
+    awr_config = awr_config_from_args(args) if args.weight_by == "awr" else None
+    norm_stats = fit_normalization(discover_npz(args.data_dir)) if awr_config else None
+
     train_files, val_files = split_files(discover_npz(args.data_dir), args.val_frac, args.seed)
     if val_files:
-        train_ds, val_ds = BuildLocationDataset(train_files), BuildLocationDataset(val_files)
+        train_ds = BuildLocationDataset(train_files, awr_config, norm_stats)
+        val_ds = BuildLocationDataset(val_files, awr_config, norm_stats)
     else:
-        full = BuildLocationDataset(train_files)
+        full = BuildLocationDataset(train_files, awr_config, norm_stats)
         n_val = max(1, int(round(len(full) * args.val_frac)))
         gen = torch.Generator().manual_seed(args.seed)
         train_ds, val_ds = torch.utils.data.random_split(full, [len(full) - n_val, n_val], generator=gen)
+    if awr_config:
+        w = train_ds.weights if hasattr(train_ds, "weights") else full.weights[train_ds.indices]
+        print(f"AWR weights (train split): min {w.min():.3f} mean {w.mean():.3f} max {w.max():.3f}")
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate)
     return train_loader, val_loader
@@ -168,34 +176,46 @@ def topk_accuracy(scores, chosen, k):
 
 
 def run_epoch(model, loader, device, optimizer=None):
+    """Returns (loss, top1, top3, weighted_loss, weighted_top1). The weighted variants equal the
+    plain ones when every sample has weight 1.0 (--weight-by none)."""
     train = optimizer is not None
     model.train(train)
-    ce = torch.nn.CrossEntropyLoss()
+    ce = torch.nn.CrossEntropyLoss(reduction="none")
     total = acc1 = acc3 = n = 0.0
+    w_total = w_acc1 = w_sum = 0.0
     for batch in loader:
         g = batch["global"].to(device)
         cand = batch["candidates"].to(device)
         mask = batch["mask"].to(device)
         bt = batch["building_type"].to(device)
         chosen = batch["chosen"].to(device)
+        weight = batch["weight"].to(device)
         with torch.set_grad_enabled(train):
             scores = model(g, cand, mask, bt)
-            loss = ce(scores, chosen)
+            loss_per_sample = ce(scores, chosen)
+            # Weighted mean is the actual training objective; with --weight-by none all weights
+            # are 1.0 so this is identical to the plain mean.
+            loss = (loss_per_sample * weight).sum() / weight.sum()
             if train:
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
         bs = chosen.shape[0]
-        total += loss.item() * bs
+        total += loss_per_sample.mean().item() * bs
+        w_total += loss.item() * weight.sum().item()
+        w_sum += weight.sum().item()
         acc1 += topk_accuracy(scores, chosen, 1) * bs
         acc3 += topk_accuracy(scores, chosen, 3) * bs
+        with torch.no_grad():
+            hits1 = (scores.topk(1, dim=1).indices.squeeze(1) == chosen).float()
+            w_acc1 += (hits1 * weight).sum().item()
         n += bs
-    return total / n, acc1 / n, acc3 / n
+    return total / n, acc1 / n, acc3 / n, w_total / max(w_sum, 1e-8), w_acc1 / max(w_sum, 1e-8)
 
 
 def main():
     ap = argparse.ArgumentParser(description="Train the Beowulf build-location model (imitation learning).")
-    ap.add_argument("--data-dir", required=True, help="Directory with replay-sim *.npz/*.json datasets")
+    ap.add_argument("--data-dir", required=True, help="Directory with replay-data-extraction *.npz/*.json datasets")
     ap.add_argument("--out", default=".tmp/out/buildlocation_model",
                     help="Output prefix for exported model (.npz/.json) (default: .tmp/out/buildlocation_model, "
                          "relative to the cwd this script is run from, e.g. extras/beowulf/)")
@@ -210,6 +230,11 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--no-plot", action="store_true",
                      help="Disable the live training-curve plot (loss/top1/top3 per epoch)")
+    ap.add_argument("--init-from", default=None,
+                    help="Load an existing <prefix>.npz's weights before training (e.g. to "
+                         "fine-tune a chapter-1 IL model with --weight-by awr). Architecture "
+                         "(--hidden, --building-embed) must match the saved model.")
+    add_awr_cli_args(ap)
     args = ap.parse_args()
 
     set_seed(args.seed)
@@ -220,6 +245,9 @@ def main():
 
     model = CandidateScorer(g_dim, c_dim, tuple(args.hidden),
                             args.num_building_types, args.building_embed).to(device)
+    if args.init_from:
+        load_model(model, args.init_from, g_dim, c_dim)
+        print(f"initialized weights from {args.init_from}.npz")
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     print_model_summary(model, g_dim, c_dim)
 
@@ -234,13 +262,14 @@ def main():
             tr = run_epoch(model, train_loader, device, opt)
             va = run_epoch(model, val_loader, device, None)
             plot.erase()
+            awr_info = f" | val w_loss {va[3]:.4f} w_top1 {va[4]:.3f}" if args.weight_by == "awr" else ""
             print(f"epoch {epoch:3d} | train loss {tr[0]:.4f} top1 {tr[1]:.3f} top3 {tr[2]:.3f} "
-                  f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f}")
+                  f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f}{awr_info}")
             if va[1] > best:
                 best, best_epoch = va[1], epoch
                 export_model(model, args.out, g_dim, c_dim, extra_meta={
                     "num_building_types": args.num_building_types,
-                    "val_top1": va[1], "val_top3": va[2], "epoch": epoch})
+                    "val_top1": va[1], "val_top3": va[2], "epoch": epoch, "weight_by": args.weight_by})
                 print(f"  saved best -> {args.out}.npz/.json/.bin (val top1 {va[1]:.3f})")
             plot.update(epoch, tr, va)
     except KeyboardInterrupt:

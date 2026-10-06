@@ -159,8 +159,15 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("truncated", &StepResult::truncated)
       .def_property_readonly("metrics",
                              [](StepResult& r) { return py::array_t<float>(r.metrics.size(), r.metrics.data()); })
+      .def_property_readonly(
+        "opponent_metrics",
+        [](StepResult& r) { return py::array_t<float>(r.opponentMetrics.size(), r.opponentMetrics.data()); })
       .def_readwrite("gf", &StepResult::gf)
-      .def_readwrite("won", &StepResult::won);
+      .def_readwrite("won", &StepResult::won)
+      .def_readwrite("buildingSitesQueued", &StepResult::buildingSitesQueued)
+      .def_readwrite("buildingSitesAdded", &StepResult::buildingSitesAdded)
+      .def_readwrite("buildingSitesFailed", &StepResult::buildingSitesFailed)
+      .def_readwrite("buildingSitesUnconnectable", &StepResult::buildingSitesUnconnectable);
 
     py::class_<GameEnvironment>(m, "GameEnvironment")
       .def(py::init<>())
@@ -174,6 +181,7 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("aiLevel", &GameSettings::aiLevel)
       .def_readwrite("ppoPlayerId", &GameSettings::ppoPlayerId)
       .def_readwrite("maxGameFrames", &GameSettings::maxGameFrames)
+      .def_readwrite("decisionIntervalGf", &GameSettings::decisionIntervalGf)
       .def_readwrite("objective", &GameSettings::objective)
       .def_readwrite("randomSeed", &GameSettings::randomSeed)
       .def_readwrite("saveReplay", &GameSettings::saveReplay);

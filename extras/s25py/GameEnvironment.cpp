@@ -104,7 +104,8 @@ struct GameEnvironmentImpl
         {
             if(playerId == settings.ppoPlayerId)
             {
-                auto ppo = std::make_unique<PpoPlayer>(static_cast<unsigned char>(playerId), world, AI::Level::Easy);
+                auto ppo = std::make_unique<PpoPlayer>(static_cast<unsigned char>(playerId), world, AI::Level::Easy,
+                                                       settings.decisionIntervalGf);
                 ppoPlayer = ppo.get();
                 players.push_back(std::move(ppo));
             } else
@@ -236,6 +237,24 @@ struct GameEnvironmentImpl
             result.reward += result.won ? WinBonus : LossBonus;
 
         result.gf = em.GetCurrentGF();
+
+        if(result.terminated || result.truncated)
+        {
+            for(unsigned id = 0; id < world.GetNumPlayers(); ++id)
+            {
+                if(id != ppoPlayer->GetPlayerId())
+                {
+                    result.opponentMetrics = metricsTracker.Get(world, id);
+                    break;
+                }
+            }
+        }
+
+        const PpoPlayer::BuildingSiteStats& siteStats = ppoPlayer->GetBuildingSiteStats();
+        result.buildingSitesQueued = siteStats.queued;
+        result.buildingSitesAdded = siteStats.added;
+        result.buildingSitesFailed = siteStats.failed;
+        result.buildingSitesUnconnectable = siteStats.unconnectable;
 
         result.observation = ToS25Observation(*ppoPlayer);
 

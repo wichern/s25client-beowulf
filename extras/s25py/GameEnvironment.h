@@ -29,6 +29,8 @@ struct GameSettings
     /// Action/Observation (a PpoPlayer) instead of AIFactory; aiTypes[ppoPlayerId] is ignored.
     unsigned ppoPlayerId = 0;
     unsigned maxGameFrames = 0; // 0 means no limit
+    /// GFs between two BuildOrder decisions of the PPO player (0 = beowulf::BuildOrderDecisionIntervalGf).
+    unsigned decisionIntervalGf = 0;
     GameObjective objective = GameObjective::TotalDomination;
     unsigned randomSeed = 0;
     bool saveReplay = true;

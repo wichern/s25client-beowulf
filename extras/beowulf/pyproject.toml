@@ -7,4 +7,4 @@ dependencies = ["numpy>=1.23", "torch>=2.0", "textual>=0.60", "plotext>=5.2.8,<6
 
 # Usage (from this directory):
 #   uv sync
-#   ./1_il/train_buildlocation.py --data-dir ../../build_Release/build_location_dataset --out out/buildlocation_model
+#   ./train_buildlocation.py --data-dir .tmp/build_location_dataset --out .tmp/out/buildlocation_model

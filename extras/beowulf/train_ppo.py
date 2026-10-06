@@ -43,7 +43,7 @@ from common.export import export_buildorder_model, export_model, load_buildorder
 from common.metrics import METRIC_NAMES
 from common.ppo import (
     BUILDLOCATION_GLOBAL_DIM, BUILDORDER_GLOBAL_DIM, CANDIDATE_FEATURE_DIM, NUM_BUILDORDER_CLASSES,
-    VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, flatten_episodes, ppo_update,
+    POLICY_MODES, VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, flatten_episodes, ppo_update,
 )
 from common.returns import AWRConfig, fit_normalization, load_norm_stats, metric_weight_vector, \
     parse_metric_weights, save_norm_stats
@@ -83,9 +83,14 @@ def parse_args():
                     help="Persistent worker-process pool size for episode collection (default: 10)")
     ap.add_argument("--max-gf", type=int, default=50000,
                     help="Episode truncation horizon in game frames (default: 50000)")
-    ap.add_argument("--map", default="<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd",
-                    help="Map to play on (RttrConfig placeholders like <RTTR_RTTR> are expanded "
-                         "by the engine itself, inside the worker process)")
+    ap.add_argument("--map", nargs="+", default=["<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd"],
+                    help="Map(s) to play on (RttrConfig placeholders like <RTTR_RTTR> are expanded "
+                         "by the engine itself, inside the worker process). With several maps, "
+                         "training episode pairs (both seats, same seed) cycle through them and "
+                         "evaluation plays --eval-episodes on every map.")
+    ap.add_argument("--eval-maps", nargs="+", default=None,
+                    help="Maps of the fixed-seed evaluation (default: --map); add held-out maps here "
+                         "to measure generalization")
     ap.add_argument("--objective", choices=["conquer", "domination"], default="conquer",
                     help="Game objective (default: conquer)")
     ap.add_argument("--init-buildorder", default=".tmp/out/buildorder_model_awr",
@@ -120,7 +125,20 @@ def parse_args():
     ap.add_argument("--gamma", type=float, default=0.999, help="Discount factor per 50 game frames "
                     "(one BuildOrder interval; discounting is by game time, not per decision), shared "
                     "by the reward shaping and GAE (default: 0.999)")
-    ap.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
+    ap.add_argument("--gae-lambda", type=float, default=0.995,
+                    help="GAE lambda, per 50 GF with --lambda-mode gametime (default: 0.995, i.e. a "
+                         "~10k GF credit-assignment horizon)")
+    ap.add_argument("--lambda-mode", choices=["gametime", "decision"], default="gametime",
+                    help="Apply GAE lambda per 50 game frames like gamma (gametime, default) or per "
+                         "decision (decision; the run1 behaviour -- with ~3000 decisions per episode "
+                         "this only looks a few hundred GF ahead)")
+    ap.add_argument("--failed-site-penalty", type=float, default=0.0,
+                    help="Reward penalty per building site that failed to be placed or was demolished "
+                         "again because it couldn't be connected (default: 0 = off)")
+    ap.add_argument("--decision-interval", type=int, default=0,
+                    help="BuildOrder decision interval in GF (0 = engine default, 50). Models trained "
+                         "with a non-default interval must be run with the same "
+                         "`beowulf-battle --beowulf-decision-interval`.")
     ap.add_argument("--terminal-coef", type=float, default=5.0,
                     help="Weight of the terminal +1/-1 win/loss bonus in the per-step reward "
                          "(default: 5.0)")
@@ -139,6 +157,9 @@ def parse_args():
     ap.add_argument("--value-warmup-iters", type=int, default=3,
                     help="Number of initial iterations that update only the value net (rollouts "
                          "during warm-up measure the unchanged initial policy); default: 3")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu",
+                    help="Device of the learner's PPO update (rollouts always run on CPU in the "
+                         "workers; default: cuda if available)")
     ap.add_argument("--seed", type=int, default=0, help="Base random seed (default: 0)")
     ap.add_argument("--out-dir", default=None,
                     help="Output directory (default: .tmp/ppo/<YYYYmmdd-HHMMSS>, relative to "
@@ -153,6 +174,22 @@ def parse_args():
                     "by a previous run")
     ap.add_argument("--export-every", type=int, default=1,
                     help="Export models/checkpoint every N iterations (default: 1)")
+    ap.add_argument("--eval-every", type=int, default=0,
+                    help="Run a fixed-seed evaluation every N iterations (and before the first one) "
+                         "and append it to <out-dir>/eval.csv; 0 = off (default: 0)")
+    ap.add_argument("--eval-episodes", type=int, default=20,
+                    help="Evaluation episodes per map, as seat-swapped pairs on the same seeds "
+                         "(default: 20)")
+    ap.add_argument("--eval-modes", nargs="+", choices=POLICY_MODES, default=["runtime"],
+                    help="Policy modes to evaluate: sample = the stochastic training policy, "
+                         "sample_type = sampled type but argmax location (= in-game Beowulf with "
+                         "--beowulf-temperature 1), runtime = in-game Beowulf's default (build iff "
+                         "U < 1-p(NoOp), argmax type/location) (default: runtime)")
+    ap.add_argument("--eval-seed", type=int, default=77, help="Base seed of the evaluation games (default: 77)")
+    ap.add_argument("--eval-only", nargs="+", default=None, metavar="MODEL_DIR",
+                    help="Only evaluate the given exported model directories (containing "
+                         "buildorder_model.npz/buildlocation_model.npz, e.g. <run>/iter_0050) and "
+                         "exit; results go to <out-dir>/eval.csv")
     args = ap.parse_args()
 
     if args.out_dir is None:
@@ -171,11 +208,23 @@ def parse_args():
     args.build_dir = _resolve(args.build_dir)
     if args.resume:
         args.resume = _resolve(args.resume)
+    if args.eval_only:
+        args.eval_only = [_resolve(d) for d in args.eval_only]
 
     return args
 
 
-def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index):
+def train_map(args, episode_index: int) -> str:
+    """Map of a training episode: consecutive episodes (seat 0 and 1) play the same map."""
+    return args.map[(episode_index // 2) % len(args.map)]
+
+
+def map_label(map_path: str) -> str:
+    return Path(map_path).stem
+
+
+def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, map_path,
+              policy_mode="sample"):
     return {
         "bo_state": policy_states["bo"],
         "bl_state": policy_states["bl"],
@@ -183,7 +232,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index):
         "hidden_bo": tuple(args.hidden_bo),
         "hidden_bl": tuple(args.hidden_bl),
         "hidden_value": tuple(args.hidden_value),
-        "map_path": args.map,
+        "map_path": map_path,
         "objective": _OBJECTIVE_NAMES[args.objective],
         "max_gf": args.max_gf,
         "gamma": args.gamma,
@@ -194,11 +243,125 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index):
         "weight_vec": weight_vec,
         "seed": seed,
         "episode_index": episode_index,
+        "policy_mode": policy_mode,
+        "failed_site_penalty": args.failed_site_penalty,
+        "decision_interval_gf": args.decision_interval,
     }
 
 
 def cpu_state_dict(module: torch.nn.Module) -> dict:
     return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
+
+
+def _metric(e, name: str, opponent: bool = False) -> float:
+    m = e.opponent_final_metrics if opponent else e.final_metrics
+    return float(m[METRIC_NAMES.index(name)]) if m is not None and len(m) else float("nan")
+
+
+def episode_diagnostics(episodes) -> dict:
+    """Action/building-site diagnostics averaged over episodes (see PpoPlayer::BuildingSiteStats)."""
+    bo_steps = sum(e.bo_steps for e in episodes)
+    noop_steps = sum(e.noop_steps for e in episodes)
+    return {
+        "mean_sites_queued": float(np.mean([e.sites_queued for e in episodes])),
+        "mean_sites_added": float(np.mean([e.sites_added for e in episodes])),
+        "mean_sites_failed": float(np.mean([e.sites_failed for e in episodes])),
+        "mean_sites_unconnectable": float(np.mean([e.sites_unconnectable for e in episodes])),
+        "mean_bo_steps": bo_steps / max(1, len(episodes)),
+        "noop_rate": noop_steps / max(1, bo_steps),
+    }
+
+
+def _mean_se(values) -> tuple:
+    v = np.asarray([x for x in values if np.isfinite(x)], dtype=np.float64)
+    if len(v) == 0:
+        return float("nan"), float("nan")
+    return float(v.mean()), float(v.std(ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0
+
+
+EVAL_FIELDNAMES = ["iteration", "label", "mode", "map", "episodes", "wins", "losses", "truncations",
+                   "phi", "phi_se", "opp_phi", "opp_phi_se", "phi_diff", "phi_diff_se",
+                   "country", "country_se", "opp_country", "military", "military_se", "opp_military",
+                   "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
+                   "mean_sites_unconnectable", "noop_rate", "seconds"]
+
+
+def run_eval(pool, args, policy_states, norm_stats, weight_vec, iteration, label, eval_csv_path):
+    """Fixed-seed evaluation: episode k uses seed eval_seed*1e6 + k//2 and seat k%2, so every seed is
+    played from both seats, on every --eval-maps (default --map). Steps are discarded (never trained on). Appends one row
+    per mode and map (plus an "ALL" row with several maps) to eval.csv and returns the rows."""
+    rows = []
+    os.makedirs(os.path.join(os.path.dirname(eval_csv_path), "eval_episodes"), exist_ok=True)
+    eval_maps = args.eval_maps or args.map
+    for mode in args.eval_modes:
+        # All maps in one batch (keeps every worker busy); one row per map plus an "ALL" row.
+        tasks = [make_task(args, policy_states, norm_stats, weight_vec,
+                           args.eval_seed * 1_000_000 + k // 2, k, m, policy_mode=mode)
+                 for m in eval_maps for k in range(args.eval_episodes)]
+        t0 = time.time()
+        all_episodes = pool.run(tasks)
+        seconds = time.time() - t0
+        for e in all_episodes:
+            e.steps = []  # free memory, eval steps are never trained on
+        all_episodes.sort(key=lambda e: (eval_maps.index(e.map_path), e.seed, e.ppo_player_id))
+        groups = [(map_label(m), [e for e in all_episodes if e.map_path == m]) for m in eval_maps]
+        if len(eval_maps) > 1:
+            groups.append(("ALL", all_episodes))
+        for map_name, episodes in groups:
+            rows.append(_eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, seconds))
+    return rows
+
+
+def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, seconds):
+    phi_m, phi_se = _mean_se([e.final_phi for e in episodes])
+    opp_m, opp_se = _mean_se([e.opponent_final_phi for e in episodes])
+    diff_m, diff_se = _mean_se([e.final_phi - e.opponent_final_phi for e in episodes])
+    country_m, country_se = _mean_se([_metric(e, "country") for e in episodes])
+    military_m, military_se = _mean_se([_metric(e, "military") for e in episodes])
+    row = {
+        "iteration": iteration, "label": label, "mode": mode, "map": map_name, "episodes": len(episodes),
+        "wins": sum(1 for e in episodes if e.won),
+        "losses": sum(1 for e in episodes if e.terminated and not e.won),
+        "truncations": sum(1 for e in episodes if e.truncated and not e.terminated),
+        "phi": phi_m, "phi_se": phi_se, "opp_phi": opp_m, "opp_phi_se": opp_se,
+        "phi_diff": diff_m, "phi_diff_se": diff_se,
+        "country": country_m, "country_se": country_se,
+        "opp_country": _mean_se([_metric(e, "country", True) for e in episodes])[0],
+        "military": military_m, "military_se": military_se,
+        "opp_military": _mean_se([_metric(e, "military", True) for e in episodes])[0],
+        **{k: v for k, v in episode_diagnostics(episodes).items() if k in EVAL_FIELDNAMES},
+        "seconds": seconds,
+    }
+    # Per-episode details for offline analysis (e.g. Phi decomposition per metric); per map only.
+    if map_name != "ALL":
+        np.savez(os.path.join(os.path.dirname(eval_csv_path), "eval_episodes",
+                              f"{iteration:04d}_{Path(label).name}_{mode}_{map_name}.npz"),
+                 seeds=np.array([e.seed for e in episodes]),
+                 seats=np.array([e.ppo_player_id for e in episodes]),
+                 gf=np.array([args.max_gf for _ in episodes]),
+                 final_phi=np.array([e.final_phi for e in episodes]),
+                 opponent_final_phi=np.array([e.opponent_final_phi for e in episodes]),
+                 final_metrics=np.stack([e.final_metrics for e in episodes]),
+                 opponent_final_metrics=np.stack([e.opponent_final_metrics for e in episodes]),
+                 won=np.array([e.won for e in episodes]), terminated=np.array([e.terminated for e in episodes]),
+                 type_counts=np.stack([e.type_counts for e in episodes]))
+    fieldnames = EVAL_FIELDNAMES
+    if os.path.exists(eval_csv_path):  # keep an older run's column layout when appending
+        with open(eval_csv_path, newline="") as f:
+            fieldnames = next(csv.reader(f), None) or EVAL_FIELDNAMES
+    is_new = not os.path.exists(eval_csv_path)
+    with open(eval_csv_path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+        if is_new:
+            w.writeheader()
+        w.writerow(row)
+    print(f"  eval [{label} {mode} {map_name}] {len(episodes)} eps | W/L/T {row['wins']}/{row['losses']}/"
+          f"{row['truncations']} | phi {phi_m:+7.2f}±{phi_se:4.2f} opp {opp_m:+7.2f} "
+          f"diff {diff_m:+7.2f}±{diff_se:4.2f} | country {country_m:6.0f} (opp {row['opp_country']:6.0f}) "
+          f"military {military_m:6.1f} (opp {row['opp_military']:6.1f}) | sites q/a/f/u "
+          f"{row['mean_sites_queued']:.0f}/{row['mean_sites_added']:.0f}/{row['mean_sites_failed']:.0f}/"
+          f"{row['mean_sites_unconnectable']:.0f} noop {row['noop_rate']:.3f} | {row['seconds']:.0f}s")
+    return row
 
 
 def main():
@@ -224,7 +387,24 @@ def main():
     print(f"metric weights: {metric_weights}")
 
     # --- Networks ---------------------------------------------------------------------------------
+    device = torch.device(args.device)
+    print(f"learner device: {device}")
     bo_net, bl_net, value_net = build_networks(args.hidden_bo, args.hidden_bl, args.hidden_value)
+
+    eval_csv_path = os.path.join(args.out_dir, "eval.csv")
+    if args.eval_only:
+        pool = RolloutPool(args.workers, args.build_dir, os.path.join(args.out_dir, "crashed_episodes.txt"))
+        for model_dir in args.eval_only:
+            load_buildorder_model(bo_net, os.path.join(model_dir, "buildorder_model"), BUILDORDER_GLOBAL_DIM,
+                                  NUM_BUILDORDER_CLASSES)
+            load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), BUILDLOCATION_GLOBAL_DIM,
+                       CANDIDATE_FEATURE_DIM)
+            # The value net is irrelevant for evaluation (only used for training targets).
+            policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
+                             "value": cpu_state_dict(value_net)}
+            run_eval(pool, args, policy_states, norm_stats, weight_vec, -1, model_dir, eval_csv_path)
+        pool.close()
+        return
 
     start_iteration = 1
     if args.resume:
@@ -235,6 +415,8 @@ def main():
         ref_bo_net, ref_bl_net, _ = build_networks(args.hidden_bo, args.hidden_bl, args.hidden_value)
         ref_bo_net.load_state_dict(ckpt["ref_bo_state"])
         ref_bl_net.load_state_dict(ckpt["ref_bl_state"])
+        for net in (bo_net, bl_net, value_net, ref_bo_net, ref_bl_net):
+            net.to(device)
         policy_opt = torch.optim.Adam(list(bo_net.parameters()) + list(bl_net.parameters()), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
         policy_opt.load_state_dict(ckpt["policy_opt_state"])
@@ -247,6 +429,8 @@ def main():
         load_model(bl_net, args.init_buildlocation, BUILDLOCATION_GLOBAL_DIM, CANDIDATE_FEATURE_DIM)
         print(f"initialized BuildOrder from {args.init_buildorder}.npz, "
               f"BuildLocation from {args.init_buildlocation}.npz, value net freshly initialized")
+        for net in (bo_net, bl_net, value_net):
+            net.to(device)
         ref_bo_net = copy.deepcopy(bo_net)
         ref_bl_net = copy.deepcopy(bl_net)
         policy_opt = torch.optim.Adam(list(bo_net.parameters()) + list(bl_net.parameters()), lr=args.lr_policy)
@@ -263,7 +447,8 @@ def main():
         print(f"--iterations {args.iterations} < resumed start iteration {start_iteration}, nothing to do")
         return
 
-    cfg = PPOConfig(gamma=args.gamma, gae_lambda=args.gae_lambda, terminal_coef=args.terminal_coef,
+    cfg = PPOConfig(gamma=args.gamma, gae_lambda=args.gae_lambda, lambda_mode=args.lambda_mode,
+                    terminal_coef=args.terminal_coef,
                     clip=args.clip, ent_coef=args.ent_coef, kl_coef=args.kl_coef, lr_policy=args.lr_policy,
                     lr_value=args.lr_value, epochs=args.epochs, minibatch=args.minibatch,
                     max_grad_norm=args.max_grad_norm, target_kl=args.target_kl,
@@ -273,7 +458,8 @@ def main():
     csv_is_new = not os.path.exists(metrics_csv_path)
     fieldnames = ["iteration", "phase", "episodes", "steps", "mean_return", "mean_final_phi"] + \
         [f"mean_final_{m}" for m in _LOGGED_METRICS] + \
-        ["mean_buildings_placed", "wins", "losses", "truncations", "policy_loss", "value_loss",
+        ["mean_buildings_placed", "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
+         "mean_sites_unconnectable", "mean_bo_steps", "noop_rate", "wins", "losses", "truncations", "policy_loss", "value_loss",
          "entropy_bo", "entropy_bl", "approx_kl", "clip_fraction", "kl_ref", "explained_variance",
          "rollout_seconds", "update_seconds"]
 
@@ -282,10 +468,32 @@ def main():
     # initialized native thread pools (and we must never have imported s25py / constructed a
     # GameEnvironment in this process to begin with).
     pool = RolloutPool(args.workers, args.build_dir, os.path.join(args.out_dir, "crashed_episodes.txt"))
-    with open(metrics_csv_path, "a", newline="") as csv_file:
+    type_counts_path = os.path.join(args.out_dir, "type_counts.csv")
+    type_counts_is_new = not os.path.exists(type_counts_path)
+    map_metrics_path = os.path.join(args.out_dir, "map_metrics.csv")
+    map_metrics_is_new = not os.path.exists(map_metrics_path)
+    map_fieldnames = ["iteration", "map", "episodes", "mean_final_phi", "mean_opp_final_phi"] + \
+        [f"mean_final_{m}" for m in _LOGGED_METRICS] + \
+        ["mean_sites_queued", "mean_sites_added", "mean_sites_failed", "mean_sites_unconnectable", "mean_bo_steps",
+         "noop_rate", "wins", "losses", "truncations"]
+    with open(metrics_csv_path, "a", newline="") as csv_file, \
+            open(type_counts_path, "a", newline="") as tc_file, \
+            open(map_metrics_path, "a", newline="") as map_file:
+        map_writer = csv.DictWriter(map_file, fieldnames=map_fieldnames)
+        if map_metrics_is_new:
+            map_writer.writeheader()
         writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
         if csv_is_new:
             writer.writeheader()
+        tc_writer = csv.writer(tc_file)
+        if type_counts_is_new:
+            # Mean chosen BuildOrder actions per episode, by class index (= BuildingType, last = NoOp).
+            tc_writer.writerow(["iteration"] + [str(i) for i in range(NUM_BUILDORDER_CLASSES)])
+
+        if args.eval_every > 0 and start_iteration == 1:
+            run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
+                                  "value": cpu_state_dict(value_net)},
+                     norm_stats, weight_vec, 0, "init", eval_csv_path)
 
         for iteration in range(start_iteration, args.iterations + 1):
             phase = "warmup" if iteration <= args.value_warmup_iters else "ppo"
@@ -293,14 +501,14 @@ def main():
             policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
                              "value": cpu_state_dict(value_net)}
             tasks = [make_task(args, policy_states, norm_stats, weight_vec,
-                              args.seed * 1_000_000 + iteration * 1000 + ep, ep)
+                              args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, ep))
                     for ep in range(args.episodes_per_iter)]
 
             t_rollout = time.time()
             episodes = pool.run(tasks)
             rollout_seconds = time.time() - t_rollout
 
-            flat_steps = flatten_episodes(episodes, args.gae_lambda)
+            flat_steps = flatten_episodes(episodes, args.gae_lambda, args.lambda_mode)
 
             t_update = time.time()
             stats = ppo_update(bo_net, bl_net, value_net, ref_bo_net, ref_bl_net, policy_opt, value_opt,
@@ -314,6 +522,26 @@ def main():
             mean_return = float(np.mean([e.total_shaped_return for e in episodes]))
             mean_final_phi = float(np.mean([e.final_phi for e in episodes]))
             mean_buildings = float(np.mean([e.buildings_placed for e in episodes]))
+            diagnostics = episode_diagnostics(episodes)
+            tc_writer.writerow([iteration] + [f"{c:.2f}" for c in
+                                              np.mean([e.type_counts for e in episodes], axis=0)])
+            tc_file.flush()
+            # Per-map training statistics (stochastic, so noisier than eval.csv, but every iteration).
+            for m in args.map:
+                m_eps = [e for e in episodes if e.map_path == m]
+                if not m_eps:
+                    continue
+                map_writer.writerow({
+                    "iteration": iteration, "map": map_label(m), "episodes": len(m_eps),
+                    "mean_final_phi": float(np.mean([e.final_phi for e in m_eps])),
+                    "mean_opp_final_phi": float(np.mean([e.opponent_final_phi for e in m_eps])),
+                    **{f"mean_final_{k}": float(np.mean([_metric(e, k) for e in m_eps])) for k in _LOGGED_METRICS},
+                    **episode_diagnostics(m_eps),
+                    "wins": sum(1 for e in m_eps if e.won),
+                    "losses": sum(1 for e in m_eps if e.terminated and not e.won),
+                    "truncations": sum(1 for e in m_eps if e.truncated and not e.terminated),
+                })
+            map_file.flush()
             final_metric_means = {
                 m: float(np.mean([e.final_metrics[METRIC_NAMES.index(m)] for e in episodes]))
                 for m in _LOGGED_METRICS
@@ -323,7 +551,7 @@ def main():
                 "iteration": iteration, "phase": phase, "episodes": n_ep, "steps": len(flat_steps),
                 "mean_return": mean_return, "mean_final_phi": mean_final_phi,
                 **{f"mean_final_{m}": v for m, v in final_metric_means.items()},
-                "mean_buildings_placed": mean_buildings, "wins": wins, "losses": losses,
+                "mean_buildings_placed": mean_buildings, **diagnostics, "wins": wins, "losses": losses,
                 "truncations": truncations, "policy_loss": stats.policy_loss,
                 "value_loss": stats.value_loss, "entropy_bo": stats.entropy_bo,
                 "entropy_bl": stats.entropy_bl, "approx_kl": stats.approx_kl,
@@ -336,7 +564,9 @@ def main():
 
             print(f"iter {iteration:4d} [{phase:6s}] episodes {n_ep:3d} steps {len(flat_steps):5d} "
                   f"| return {mean_return:+8.3f} phi {mean_final_phi:+6.3f} | W/L/T {wins}/{losses}/"
-                  f"{truncations} | buildings {mean_buildings:5.1f} | "
+                  f"{truncations} | sites q/a/f/u {diagnostics['mean_sites_queued']:.0f}/"
+                  f"{diagnostics['mean_sites_added']:.0f}/{diagnostics['mean_sites_failed']:.0f}/"
+                  f"{diagnostics['mean_sites_unconnectable']:.0f} noop {diagnostics['noop_rate']:.3f} | "
                   f"pi_loss {stats.policy_loss:+7.4f} v_loss {stats.value_loss:7.4f} "
                   f"ent_bo {stats.entropy_bo:5.3f} ent_bl {stats.entropy_bl:5.3f} "
                   f"approx_kl {stats.approx_kl:+7.5f} clip% {stats.clip_fraction:5.3f} "
@@ -371,6 +601,11 @@ def main():
                 }, os.path.join(args.out_dir, "checkpoint.pt"))
                 print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model) "
                       f"and {args.out_dir}/checkpoint.pt")
+
+            if args.eval_every > 0 and iteration % args.eval_every == 0:
+                run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
+                                      "value": cpu_state_dict(value_net)},
+                         norm_stats, weight_vec, iteration, f"iter_{iteration:04d}", eval_csv_path)
 
     pool.close()
     print("done.")

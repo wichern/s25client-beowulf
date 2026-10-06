@@ -10,7 +10,9 @@ way to update a running textual app from another thread.
 """
 from __future__ import annotations
 
+import sys
 import threading
+import time
 from typing import Callable
 
 from textual.app import App, ComposeResult
@@ -82,11 +84,20 @@ class ProgressUI:
         self._lock = threading.Lock()
         self._completed = 0
         self._failed = 0
+        # Without a terminal (nohup, `| tee`, CI) textual can't render: print one line per finished job.
+        self._plain = not sys.stdout.isatty()
+        self._labels: dict = {}
+        self._t0 = time.time()
 
     def run(self, work_fn: Callable[[], None]) -> None:
         """Run the textual UI on the calling (main) thread while executing ``work_fn`` in a
         background thread. Blocks until ``work_fn`` returns, then tears down the UI and prints a
         final one-line summary. Re-raises any exception raised by ``work_fn``."""
+        if self._plain:
+            work_fn()
+            print(f"Completed {self._completed}/{self._total_jobs} (failed={self._failed})", flush=True)
+            return
+
         error: list[BaseException] = []
 
         def _worker() -> None:
@@ -111,6 +122,11 @@ class ProgressUI:
             raise error[0]
 
     def start_slot(self, slot: int, label: str) -> None:
+        if self._plain:
+            with self._lock:
+                self._labels[slot] = label
+            return
+
         def _update() -> None:
             self._app.query_one(f"#label-{slot}", Label).update(f"worker {slot:>2}")
             self._app.query_one(f"#status-{slot}", Label).update(label)
@@ -132,6 +148,11 @@ class ProgressUI:
             if not success:
                 self._failed += 1
             completed, failed = self._completed, self._failed
+            label = self._labels.pop(slot, "")
+        if self._plain:
+            print(f"[{completed}/{self._total_jobs}, failed={failed}, {time.time() - self._t0:.0f}s] "
+                  f"{'done' if success else 'FAILED'}: {label}", flush=True)
+            return
 
         def _update() -> None:
             self._app.query_one(f"#bar-{slot}", ProgressBar).update(total=100, progress=0)

@@ -1,4 +1,4 @@
-# Performance improvement plan: `beowulf-battle` / `replay-sim`
+# Performance improvement plan: `beowulf-battle` / `replay-data-extraction`
 
 This document is the "why is it slow and what should we do about it" companion to the
 [`perf` how-to chapter](README.md#finding-performance-bottlenecks-with-perf) in the
@@ -12,7 +12,7 @@ the checkboxes as items land.
 
 - Binaries built in `build_Release` (`CMAKE_BUILD_TYPE=RelWithDebInfo`: optimized code
   with debug symbols — required for `perf` to resolve reasonable stack traces/symbols).
-- `replay-sim`: profiled over a **full real replay** (`Bergruft_p2_gf500000_conquer_0000.replay`,
+- `replay-data-extraction`: profiled over a **full real replay** (`Bergruft_p2_gf500000_conquer_0000.replay`,
   ~500,000 GF, ~2,880 `SetBuildingsite` commands across both players), which exercises
   the ML-dataset-extraction code path (`GameObserver`/`BuildLocations`/`DatasetWriter`)
   in addition to plain game simulation.
@@ -36,7 +36,7 @@ the checkboxes as items land.
 
 ## Findings
 
-### `replay-sim` (dataset extraction over a full replay)
+### `replay-data-extraction` (dataset extraction over a full replay)
 
 | Self % | Function | Where |
 |---|---|---|
@@ -63,9 +63,9 @@ dataset-extraction BFS, and 4–8% is avoidable RTTI overhead.
 | 4.2% | `World::GetTerrainsAround(Point)` | core engine |
 | 3.5% | `BQCalculator::operator()<...>` | core engine, invoked from `RoadBuilder::GetBQ` |
 | 2.8% | `beowulf::BQCalculatorPreview::GetBM(Point)` | `libs/s25main/ai/beowulf/RoadBuilder.cpp` |
-| 2.9% + 1.1% + 1.7% | `__do_dyncast`, `__dynamic_cast`, `__strcmp_avx2` | RTTI overhead, same source as in `replay-sim` |
+| 2.9% + 1.1% + 1.7% | `__do_dyncast`, `__dynamic_cast`, `__strcmp_avx2` | RTTI overhead, same source as in `replay-data-extraction` |
 
-Unlike `replay-sim`, there is no disk-bound dataset writing here — this is **pure
+Unlike `replay-data-extraction`, there is no disk-bound dataset writing here — this is **pure
 decision-time cost**. Summing all of Beowulf's own road/BQ/candidate-evaluation
 functions above (`GetNeighbour` + `GetPointRoad` + `IsRoadAvailable` +
 `IsRoadPossible` + `FindPath` + `BQCalculator` + `BQCalculatorPreview` +
@@ -82,7 +82,7 @@ candidate/road/BQ evaluation machinery (`RoadBuilder`, `BuildLocations`,
 (`MapBase::GetNeighbour`, `World::GetPointRoad`, `GameWorldBase::IsRoadAvailable`,
 `BQCalculator`). RTTI overhead from `World::GetSpecObj<T>()`'s `dynamic_cast` shows up
 consistently (4–8%) in both profiles. Core-engine pathfinding (`RoadPathFinder`,
-`FreePathFinder`) is a large cost in `replay-sim` specifically because that replay is
+`FreePathFinder`) is a large cost in `replay-data-extraction` specifically because that replay is
 long and combat/economy-heavy; it is orthogonal to Beowulf and shared by all AIs/replays.
 
 ## Improvement plan
@@ -121,17 +121,17 @@ Ordered by expected impact vs. risk/effort. None of these are implemented yet.
    - Estimated effort: medium-high (core engine change, wider blast radius).
 
 3. **Investigate carrier ware-route pathfinding cost (largest single line item in
-   `replay-sim`, but likely out of Beowulf's scope).**
-   - `RoadPathFinder::FindPathImpl<Carrier>` (19% self-time in the replay-sim profile)
+   `replay-data-extraction`, but likely out of Beowulf's scope).**
+   - `RoadPathFinder::FindPathImpl<Carrier>` (19% self-time in the replay-data-extraction profile)
      is core game simulation, not Beowulf code, and affects every AI/replay equally.
    - [ ] Confirm via a profile of a replay with **no** AI attached (or AIJH-only) that
      this cost is indeed AI-independent before spending effort here — if confirmed,
      treat as a separate, non-Beowulf-specific performance topic (or explicitly
      out-of-scope for this training pipeline's goals).
 
-4. **Not recommended right now: parallelizing within a single `replay-sim`/`beowulf-battle`
+4. **Not recommended right now: parallelizing within a single `replay-data-extraction`/`beowulf-battle`
    run.**
-   - The existing workflow already runs many `replay-sim` processes concurrently
+   - The existing workflow already runs many `replay-data-extraction` processes concurrently
      (one per replay) for dataset generation; the bottleneck is per-call algorithmic
      cost (items 1–2 above), not a lack of parallelism. Revisit only after 1–2 are
      addressed and per-run cost is still too high.
@@ -144,6 +144,6 @@ Ordered by expected impact vs. risk/effort. None of these are implemented yet.
 - Run the full `Test_integration` suite (not just Beowulf suites) after any change to
   `World::GetSpecObj` or other core-engine hot paths, since those are shared by all AIs.
 - For `BuildLocations`/`MaxBuildLocationDistance` changes: re-run
-  `extras/beowulf` model evaluation (see `1_il`/`analysis`) to confirm build
+  `extras/beowulf` model evaluation (see `analysis`) to confirm build
   quality/model accuracy hasn't regressed, since the trained model's input distribution
   is coupled to these parameters (see `AGENTS.md`).

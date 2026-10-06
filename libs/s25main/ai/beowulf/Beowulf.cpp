@@ -10,7 +10,10 @@
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
 #include "ai/random.h"
+#include "buildings/nobBaseMilitary.h"
 #include "buildings/nobHQ.h"
+#include "buildings/nobMilitary.h"
+#include "helpers/containerUtils.h"
 #include "notifications/BuildingNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
@@ -22,9 +25,11 @@
 #include "world/GameWorld.h"
 #include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
+#include "gameData/MilitaryConsts.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace beowulf {
 
@@ -34,6 +39,40 @@ namespace {
     /// Commands are executed with a delay of a few network frames; until then FixRoadNetwork must not
     /// handle the affected flags again.
     constexpr unsigned PendingCommandTimeoutGf = 500;
+    /// Maximum number of buildings TryBuildNext places in a single decision interval. AIJH places
+    /// several per interval too (replay-data-extraction already labels such bursts against a single
+    /// interval-start observation), so this just lifts Beowulf's own cap to match what the BuildOrder
+    /// model was trained on, without needing a new dataset/model format.
+    constexpr unsigned MaxBuildsPerInterval = 5;
+    /// How often TryAttack looks for an attack opportunity. Coarser than BuildOrderDecisionIntervalGf
+    /// since scanning all military buildings/targets is comparatively expensive and attacks don't
+    /// need frame-perfect timing.
+    constexpr unsigned AttackDecisionIntervalGf = 200;
+    /// Rule-of-thumb limit on how many of our own military buildings TryAttack inspects per call, to
+    /// keep its cost bounded for players with many buildings (mirrors AIPlayerJH::TryToAttack's
+    /// `limit`/random-chance throttle, simplified to a hard cap since Beowulf already runs this only
+    /// every AttackDecisionIntervalGf rather than every GF).
+    constexpr unsigned MaxMilitaryBuildingsToScan = 40;
+
+    /// True if a building (site) already exists at pt, i.e. a queued SetBuildingSite was executed.
+    bool IsPlacedInWorld(const GameWorldBase& gwb, const MapPoint& pt)
+    {
+        const NodalObjectType no = gwb.GetNO(pt)->GetType();
+        return no == NodalObjectType::Building || no == NodalObjectType::Buildingsite;
+    }
+
+    /// Drop entries whose queued command is old enough to have been executed (or dropped) by now;
+    /// shared by pendingFlags_ and pendingBuildSites_.
+    void PruneExpired(std::map<MapPoint, unsigned, MapPointComp>& pending, unsigned gf)
+    {
+        for(auto it = pending.begin(); it != pending.end();)
+        {
+            if(gf >= it->second + PendingCommandTimeoutGf)
+                it = pending.erase(it);
+            else
+                ++it;
+        }
+    }
 } // namespace
 
 Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
@@ -91,24 +130,22 @@ void Beowulf::RunGF(const unsigned gf, bool gfisnwf)
     (void)gfisnwf;
     if(economyManagementEnabled_)
         economyManager_.RunGF(gf);
-    if(gf % BuildOrderDecisionIntervalGf == 0)
+    if(gf % decisionIntervalGf_ == 0)
     {
-        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf == 0)
+        // Equivalent to gf % FixRoadNetworkIntervalGf == 0 for the default interval, but still
+        // fires about once per FixRoadNetworkIntervalGf for intervals that don't divide it.
+        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf < decisionIntervalGf_)
             FixRoadNetwork(gf);
         TryBuildNext(gf);
     }
+    if(gf % AttackDecisionIntervalGf == 0)
+        TryAttack(gf);
 }
 
 void Beowulf::FixRoadNetwork(unsigned gf)
 {
     roadNetworkDirty_ = false;
-    for(auto it = pendingFlags_.begin(); it != pendingFlags_.end();)
-    {
-        if(gf >= it->second + PendingCommandTimeoutGf)
-            it = pendingFlags_.erase(it);
-        else
-            ++it;
-    }
+    PruneExpired(pendingFlags_, gf);
     RoadBuilder roadBuilder(gwb);
     roadBuilder.FixRoadNetwork(
       getAIInterface(), [this](const MapPoint& pt) { return pendingFlags_.count(pt) > 0; },
@@ -145,6 +182,8 @@ void Beowulf::TryBuildNext(unsigned gf)
     // Build locations are searched around warehouses (incl. HQ) and border military buildings.
     if(getAIInterface().GetStorehouses().empty())
         return;
+
+    PruneExpired(pendingBuildSites_, gf);
 
     if(!buildOrderModel_.IsLoaded())
     {
@@ -185,16 +224,31 @@ void Beowulf::TryBuildNext(unsigned gf)
         std::rotate(ranked.begin(), ranked.begin() + idx, ranked.begin() + idx + 1);
     }
 
-    // Only fall back to a few next-best types if the best one can't be placed, to not end up
-    // building something the model considers unlikely.
-    constexpr unsigned maxTypesToTry = 3;
-    unsigned numTried = 0;
-    for(const BuildingType type : ranked)
+    // Place more than one building per interval, like AIJH does (replay-data-extraction already
+    // labels such bursts against this same interval-start observation/ranking, so re-observing
+    // between builds isn't needed and would be inconsistent with how the model was trained).
+    // Only fall back to a few next-best types if one can't be placed, to not end up building
+    // something the model considers unlikely; give up entirely after too many consecutive
+    // failures, regardless of how many buildings were already placed this interval.
+    constexpr unsigned maxConsecutiveFailures = 3;
+    unsigned builds = 0;
+    unsigned consecutiveFailures = 0;
+    for(auto it = ranked.begin();
+        it != ranked.end() && builds < MaxBuildsPerInterval && consecutiveFailures < maxConsecutiveFailures; ++it)
     {
-        if(!BuildingProperties::IsValid(type))
+        if(!BuildingProperties::IsValid(*it))
             continue;
-        if(TryBuildType(type, gf) || ++numTried >= maxTypesToTry)
-            return;
+        // Every build beyond the first re-draws the same build/no-build decision, so a burst's
+        // length roughly follows the model's calibrated build probability instead of always
+        // maxing out MaxBuildsPerInterval.
+        if(builds > 0 && std::uniform_real_distribution<float>(0.f, 1.f)(AI::getRandomGenerator()) >= buildProbability)
+            break;
+        if(TryBuildType(*it, gf))
+        {
+            ++builds;
+            consecutiveFailures = 0;
+        } else
+            ++consecutiveFailures;
     }
 }
 
@@ -216,24 +270,131 @@ bool Beowulf::TryBuildType(BuildingType type, unsigned gf)
         return false;
 
     getAIInterface().SetBuildingSite(chosen, type);
+    pendingBuildSites_[chosen] = gf;
 
     // The road is only built once BuildingNote::BuildingSiteAdded confirms that the site was
     // actually placed (SetBuildingSite is only queued here and may fail silently, e.g. because the
     // BQ changed in the meantime) -- see OnNotification(const BuildingNote&) / ConnectBuildingSite().
-    return true; // one building decision per interval is enough for now
+    return true;
+}
+
+void Beowulf::TryAttack(unsigned gf)
+{
+    RTTR_UNUSED(gf);
+    unsigned undefendedTargets = 0;
+    std::vector<const nobBaseMilitary*> potentialTargets;
+
+    const std::list<nobMilitary*>& militaryBuildings = getAIInterface().GetMilitaryBuildings();
+    const unsigned numMilBlds = militaryBuildings.size();
+    for(const nobMilitary* milBld : militaryBuildings)
+    {
+        // Throttle: on average inspect at most MaxMilitaryBuildingsToScan buildings, regardless of
+        // how many we have (mirrors AIPlayerJH::TryToAttack).
+        if(!AI::randomChance(numMilBlds, MaxMilitaryBuildingsToScan))
+            continue;
+        if(milBld->GetFrontierDistance() == FrontierDistance::Far)
+            continue; // inland, nothing attackable nearby
+
+        const MapPoint src = milBld->GetPos();
+        for(const nobBaseMilitary* target : gwb.LookForMilitaryBuildings(src, 2))
+        {
+            if(helpers::contains(potentialTargets, target))
+                continue;
+            if(target->GetGOT() == GO_Type::NobMilitary && static_cast<const nobMilitary*>(target)->IsNewBuilt())
+                continue; // still "under construction" from the attacker's point of view
+            if(gwb.CalcDistance(src, target->GetPos()) >= BASE_ATTACKING_DISTANCE
+               || !getAIInterface().IsPlayerAttackable(target->GetPlayer())
+               || !getAIInterface().IsVisible(target->GetPos()))
+                continue;
+
+            if(target->GetGOT() != GO_Type::NobMilitary && !target->DefendersAvailable())
+            {
+                // Undefended HQ/harbor -> very attractive, try these first.
+                potentialTargets.insert(potentialTargets.begin(), target);
+                ++undefendedTargets;
+            } else
+                potentialTargets.push_back(target);
+        }
+    }
+
+    // Shuffle everything but the undefended HQs/harbors so we don't always attack the same target
+    // among equally good military-building options.
+    std::shuffle(potentialTargets.begin() + undefendedTargets, potentialTargets.end(), AI::getRandomGenerator());
+
+    for(const nobBaseMilitary* target : potentialTargets)
+    {
+        const MapPoint dest = target->GetPos();
+        unsigned attackersCount = 0;
+        unsigned attackersStrength = 0;
+        for(const nobBaseMilitary* ownBld : gwb.LookForMilitaryBuildings(dest, 2))
+        {
+            if(ownBld->GetPlayer() != playerId)
+                continue;
+            const auto* ownMil = dynamic_cast<const nobMilitary*>(ownBld);
+            if(!ownMil || ownMil->IsUnderAttack())
+                continue;
+            unsigned newAttackers = 0;
+            attackersStrength += ownMil->GetSoldiersStrengthForAttack(dest, newAttackers);
+            attackersCount += newAttackers;
+        }
+        if(attackersCount == 0)
+            continue;
+
+        if(target->GetGOT() == GO_Type::NobMilitary)
+        {
+            const auto* enemyTarget = static_cast<const nobMilitary*>(target);
+            // Only commit if we clear the defenders, or the building is effectively undefended.
+            if(enemyTarget->GetNumTroops() > 0 && attackersStrength <= enemyTarget->GetSoldiersStrength())
+                continue;
+        }
+
+        getAIInterface().Attack(dest, attackersCount, true);
+        return; // one attack per decision tick is enough for now
+    }
 }
 
 void Beowulf::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
 {
+    const unsigned gf = gwb.GetEvMgr().GetCurrentGF();
+    PruneExpired(pendingRoadTiles_, gf);
+
     const MapPoint flagPt = gwb.GetNeighbour(pos, Direction::SouthEast);
     getAIInterface().SetFlag(flagPt);
     SetPendingFlag(flagPt);
 
+    const auto isBlocked = [this, &pos](const MapPoint& pt) {
+        if(pendingRoadTiles_.count(pt) > 0)
+            return true;
+        // Also avoid routing through the footprint of a sibling building chosen earlier in the
+        // same decision interval but not yet executed in the world (so gwb_ doesn't know about it
+        // yet either) -- otherwise the route could cross a tile that becomes occupied once that
+        // sibling's SetBuildingSite actually executes (still within this same batch), silently
+        // failing this road once it is executed afterwards. Matches the radius used by
+        // SelectBuildLocation to keep sibling building footprints apart. Sites that already exist in
+        // the world are skipped: the road search sees them anyway, and blocking their surroundings
+        // for the whole PendingCommandTimeoutGf made many later sites unconnectable.
+        for(const auto& entry : pendingBuildSites_)
+        {
+            if(entry.first != pos && gwb.CalcDistance(pt, entry.first) <= 2 && !IsPlacedInWorld(gwb, entry.first))
+                return true;
+        }
+        return false;
+    };
     RoadBuilder roadBuilder(gwb, pos, BUILDING_SIZE[type]);
     std::vector<Direction> route;
-    if(roadBuilder.FindConnectionToNearestFlag(flagPt, &route))
+    if(roadBuilder.FindConnectionToNearestFlag(flagPt, &route, RoadBuilder::ShortestNoFlags, nullptr, isBlocked))
     {
         getAIInterface().BuildRoad(flagPt, false, route);
+        // Reserve the tiles used by this route (and the flag itself) so a building connected later
+        // in the same decision interval doesn't compute a route that reuses them -- see
+        // pendingRoadTiles_'s doc comment.
+        pendingRoadTiles_[flagPt] = gf;
+        MapPoint pt = flagPt;
+        for(const Direction dir : route)
+        {
+            pt = gwb.GetNeighbour(pt, dir);
+            pendingRoadTiles_[pt] = gf;
+        }
         return;
     }
 
@@ -244,6 +405,21 @@ void Beowulf::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
 
 MapPoint Beowulf::SelectBuildLocation(BuildingType type, unsigned gf) const
 {
+    // SetBuildingSite only queues a command, so a point chosen earlier in the same decision
+    // interval (TryBuildNext placing several buildings) doesn't yet show up as occupied in the
+    // world state / BuildLocations candidates below -- exclude pending ones (and their immediate
+    // surroundings, since BQCalculator considers buildings up to radius 2 away, e.g. for castle
+    // extensions) so we don't pick a spot that overlaps/conflicts with one already queued but not
+    // yet executed, which would silently fail to place once actually executed.
+    const auto isPending = [this](const MapPoint& pt) {
+        for(const auto& entry : pendingBuildSites_)
+        {
+            if(gwb.CalcDistance(pt, entry.first) <= 2)
+                return true;
+        }
+        return false;
+    };
+
     if(useBuildLocationModel_ && buildLocationModel_.IsLoaded())
     {
         // AIPlayer only exposes the abstract GameWorldBase, but every real caller (AIFactory::Create
@@ -252,17 +428,30 @@ MapPoint Beowulf::SelectBuildLocation(BuildingType type, unsigned gf) const
         const GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
         std::vector<MapPoint> candidatePoints;
         const Observation obs = observer.BuildLocations(type, &candidatePoints);
-        const MapPoint modelChoice = buildLocationModel_.SelectBuildLocation(obs, type, candidatePoints);
-        if(modelChoice.isValid())
-            return modelChoice;
-        // Model loaded but couldn't score this observation (e.g. dimension mismatch or no
-        // candidates) -> fall through to the rule-based fallback below.
+        const std::vector<float> scores = buildLocationModel_.Score(obs, type);
+        if(scores.size() == candidatePoints.size())
+        {
+            std::vector<unsigned> order(candidatePoints.size());
+            std::iota(order.begin(), order.end(), 0u);
+            std::sort(order.begin(), order.end(), [&scores](unsigned a, unsigned b) { return scores[a] > scores[b]; });
+            for(const unsigned idx : order)
+            {
+                if(!isPending(candidatePoints[idx]))
+                    return candidatePoints[idx];
+            }
+            // Every candidate is pending from an earlier build this interval -> fall through to
+            // the rule-based fallback below (very unlikely, but better than returning nothing).
+        }
+        // Model loaded but couldn't score this observation (e.g. dimension mismatch) -> fall
+        // through to the rule-based fallback below.
     }
 
     BuildLocations locations(gwb, playerId);
     locations.CalculateForPlayer(BUILDING_SIZE[type]);
     const std::vector<MapPoint> candidates = locations.Get(BUILDING_SIZE[type]);
-    return candidates.empty() ? MapPoint::Invalid() : candidates.front();
+    const auto it =
+      std::find_if(candidates.begin(), candidates.end(), [&isPending](const MapPoint& pt) { return !isPending(pt); });
+    return it == candidates.end() ? MapPoint::Invalid() : *it;
 }
 
 void Beowulf::OnNotification(const BuildingNote& note)

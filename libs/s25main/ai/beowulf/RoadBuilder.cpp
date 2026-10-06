@@ -156,7 +156,8 @@ BlockingManner RoadBuilder::GetBM(const MapPoint& pt) const
 }
 
 bool RoadBuilder::FindConnectionToNearestFlag(const MapPoint& flagPos, std::vector<Direction>* route, Strategy strategy,
-                                              std::vector<MapPoint>* flags)
+                                              std::vector<MapPoint>* flags,
+                                              const std::function<bool(const MapPoint&)>& isBlocked)
 {
     RTTR_Assert(flagPos.isValid());
 
@@ -164,6 +165,9 @@ bool RoadBuilder::FindConnectionToNearestFlag(const MapPoint& flagPos, std::vect
       flagPos, gwb_, route,
       // Condition
       [&](const MapPoint& pt, Direction dir, unsigned len) {
+          if(isBlocked && isBlocked(gwb_.GetNeighbour(pt, dir)))
+              return false;
+
           switch(strategy)
           {
               case ShortestTwoSegmentFlags:

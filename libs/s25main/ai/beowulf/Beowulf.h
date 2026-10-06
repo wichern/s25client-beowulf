@@ -71,6 +71,10 @@ public:
     /// (ablation, to isolate the contribution of the BuildOrder model).
     void SetUseBuildLocationModel(bool use) { useBuildLocationModel_ = use; }
 
+    /// GFs between two BuildOrder decisions (default: BuildOrderDecisionIntervalGf, the interval the
+    /// bundled models were trained with). Must match the interval a PPO policy was trained with.
+    void SetBuildOrderDecisionInterval(unsigned gf) { decisionIntervalGf_ = gf ? gf : BuildOrderDecisionIntervalGf; }
+
     /// Enable (default) or disable the rule-based EconomyManager (tools, military settings, ...).
     void SetEconomyManagementEnabled(bool enabled) { economyManagementEnabled_ = enabled; }
 
@@ -93,6 +97,12 @@ private:
     /// Returns true if a building decision was committed. The road is connected later, once
     /// OnNotification(const BuildingNote&) confirms the site was actually placed.
     bool TryBuildType(BuildingType type, unsigned gf);
+
+    /// Rule-based attack logic (simplified port of AIPlayerJH::TryToAttack): look for attackable
+    /// enemy military/HQ/harbor buildings near our own border military buildings, and commit one
+    /// attack per call if the attacking strength clears a simple threshold vs. the defenders. This
+    /// only exists so Beowulf has a win condition at all; a learned attack agent is future work.
+    void TryAttack(unsigned gf);
 
     /// Called when a BuildingNote::BuildingSiteAdded notification confirms that 'pos' now holds a
     /// building site of 'type'. Connects it to the road system; if no road can be built, the site is
@@ -125,12 +135,25 @@ private:
 
     /// Flags with queued but possibly not yet executed commands -> GF the command was queued.
     std::map<MapPoint, unsigned, MapPointComp> pendingFlags_;
+    /// Building sites queued (via SetBuildingSite) but possibly not yet executed -> GF queued.
+    /// SetBuildingSite only queues a command, so world state (and thus BuildLocations candidates)
+    /// doesn't reflect it until executed; excluded from candidate search so TryBuildNext doesn't
+    /// pick the same point twice when placing several buildings within one decision interval.
+    std::map<MapPoint, unsigned, MapPointComp> pendingBuildSites_;
+    /// Points used by a road just queued (via ConnectBuildingSite) but possibly not yet
+    /// executed -> GF queued. Like pendingBuildSites_, this is needed because world state doesn't
+    /// reflect queued-but-not-executed BuildRoad commands yet: without it, two buildings placed in
+    /// the same decision interval could independently compute routes that reuse the same tile, and
+    /// only the first one to actually execute would succeed, leaving the other disconnected.
+    std::map<MapPoint, unsigned, MapPointComp> pendingRoadTiles_;
     /// Set by notifications that may leave unused roads or disconnected buildings behind; triggers
     /// FixRoadNetwork on the next decision tick.
     bool roadNetworkDirty_ = false;
 
     /// See SetExplorationTemperature().
     float explorationTemperature_ = 0.f;
+    /// See SetBuildOrderDecisionInterval().
+    unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     bool useBuildLocationModel_ = true;
     bool economyManagementEnabled_ = true;
 };

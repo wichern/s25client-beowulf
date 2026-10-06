@@ -30,6 +30,13 @@ namespace {
     /// multiple building placements. Keeping the same constant ensures comparable behaviour.
     constexpr unsigned MaxBuildsPerInterval = 5;
 
+    /// True if a building (site) already exists at pt, i.e. a queued SetBuildingSite was executed.
+    bool IsPlacedInWorld(const GameWorldBase& gwb, const MapPoint& pt)
+    {
+        const NodalObjectType no = gwb.GetNO(pt)->GetType();
+        return no == NodalObjectType::Building || no == NodalObjectType::Buildingsite;
+    }
+
     /// Drop entries whose queued command is old enough to have been executed (or dropped) by now.
     void PruneExpired(std::map<MapPoint, unsigned, beowulf::MapPointComp>& pending, unsigned gf)
     {
@@ -43,8 +50,10 @@ namespace {
     }
 } // namespace
 
-PpoPlayer::PpoPlayer(unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
-    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface()), economyManager_(getAIInterface())
+PpoPlayer::PpoPlayer(unsigned char playerId, const GameWorldBase& gwb, const AI::Level level,
+                     unsigned decisionIntervalGf)
+    : AIPlayer(playerId, gwb, level), deconstructionPlanner_(getAIInterface()), economyManager_(getAIInterface()),
+      decisionIntervalGf_(decisionIntervalGf ? decisionIntervalGf : beowulf::BuildOrderDecisionIntervalGf)
 {
     NotificationManager& notifications = gwb.GetNotifications();
     notificationSubscriptions_.push_back(
@@ -64,9 +73,11 @@ void PpoPlayer::RunGF(unsigned gf, bool gfisnwf)
 {
     (void)gfisnwf;
     economyManager_.RunGF(gf);
-    if(gf % beowulf::BuildOrderDecisionIntervalGf == 0)
+    if(gf % decisionIntervalGf_ == 0)
     {
-        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf == 0)
+        // Equivalent to gf % FixRoadNetworkIntervalGf == 0 for the default interval, but still
+        // fires about once per FixRoadNetworkIntervalGf for intervals that don't divide it.
+        if(roadNetworkDirty_ || gf % FixRoadNetworkIntervalGf < decisionIntervalGf_)
             FixRoadNetwork(gf);
         buildsThisInterval_ = 0;
         RaiseBuildOrderDecision(gf);
@@ -156,6 +167,26 @@ void PpoPlayer::ResolveBuildOrder(int choice)
     const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
     std::vector<MapPoint> candidatePoints;
     beowulf::Observation obs = observer.BuildLocations(type, &candidatePoints);
+    // Like beowulf::Beowulf::SelectBuildLocation: drop candidates conflicting with a site queued
+    // earlier (not executed yet), otherwise multi-builds within one interval pick overlapping
+    // spots that silently fail once executed.
+    if(!pendingBuildSites_.empty())
+    {
+        const unsigned dim = obs.candidateFeatureDim;
+        std::vector<MapPoint> keptPoints;
+        std::vector<float> keptFeatures;
+        for(size_t i = 0; i < candidatePoints.size(); ++i)
+        {
+            if(IsNearPendingBuildSite(candidatePoints[i]))
+                continue;
+            keptPoints.push_back(candidatePoints[i]);
+            keptFeatures.insert(keptFeatures.end(), obs.candidates.begin() + i * dim,
+                                obs.candidates.begin() + (i + 1) * dim);
+        }
+        candidatePoints = std::move(keptPoints);
+        obs.candidates = std::move(keptFeatures);
+        obs.numCandidates = static_cast<uint32_t>(candidatePoints.size());
+    }
     if(candidatePoints.empty())
     {
         // Nothing to build this type on right now -- same as NoOp.
@@ -183,6 +214,7 @@ void PpoPlayer::ResolveBuildLocation(int choice)
     const BuildingType type = pending_.buildingType;
     getAIInterface().SetBuildingSite(chosen, type);
     pendingBuildSites_[chosen] = gf;
+    ++buildingSiteStats_.queued;
 
     // Count this queued build for the current interval.
     ++buildsThisInterval_;
@@ -214,7 +246,8 @@ void PpoPlayer::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
             return true;
         for(const auto& entry : pendingBuildSites_)
         {
-            if(entry.first != pos && gwb.CalcDistance(pt, entry.first) <= 2)
+            // Like beowulf::Beowulf::ConnectBuildingSite: only siblings not executed yet.
+            if(entry.first != pos && gwb.CalcDistance(pt, entry.first) <= 2 && !IsPlacedInWorld(gwb, entry.first))
                 return true;
         }
         return false;
@@ -238,13 +271,27 @@ void PpoPlayer::ConnectBuildingSite(const MapPoint& pos, BuildingType type)
     // No connection possible (e.g. the surrounding area changed while the command was queued) --
     // tear the now-useless building site down again instead of leaving it stranded.
     getAIInterface().DestroyBuilding(pos);
+    ++buildingSiteStats_.unconnectable;
+}
+
+bool PpoPlayer::IsNearPendingBuildSite(const MapPoint& pt) const
+{
+    for(const auto& entry : pendingBuildSites_)
+    {
+        if(gwb.CalcDistance(pt, entry.first) <= 2)
+            return true;
+    }
+    return false;
 }
 
 void PpoPlayer::OnNotification(const BuildingNote& note)
 {
     switch(note.type)
     {
-        case BuildingNote::BuildingSiteAdded: ConnectBuildingSite(note.pos, note.bld); break;
+        case BuildingNote::BuildingSiteAdded:
+            ++buildingSiteStats_.added;
+            ConnectBuildingSite(note.pos, note.bld);
+            break;
         case BuildingNote::Destroyed:
         case BuildingNote::Lost:
         case BuildingNote::LostLand: roadNetworkDirty_ = true; break;
@@ -253,7 +300,7 @@ void PpoPlayer::OnNotification(const BuildingNote& note)
             roadNetworkDirty_ = true;
             break;
         case BuildingNote::Captured: economyManager_.OnMilitaryBuildingOccupied(note.pos); break;
-        case BuildingNote::SetBuildingSiteFailed:
+        case BuildingNote::SetBuildingSiteFailed: ++buildingSiteStats_.failed; break;
         case BuildingNote::DestructionFailed:
         case BuildingNote::Constructed:
         case BuildingNote::LuaOrder:

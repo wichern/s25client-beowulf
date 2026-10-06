@@ -139,14 +139,23 @@ need to set them yourself:
 ```bash
 cmake --build ../../build_Release --target s25py beowulf-battle   # --build-dir default
 
-./train_ppo.py --iterations 100 --episodes-per-iter 20 --workers 10 \
+# UV_PYTHON must match the Python s25py was built for (here 3.10)
+UV_PYTHON=3.10 ./train_ppo.py --iterations 100 --episodes-per-iter 40 --workers 12 \
+    --lr-policy 1e-4 --ent-coef 0 --kl-coef 0.005 --target-kl 0.02 \
+    --eval-every 10 --eval-episodes 60 --eval-modes sample runtime --export-every 5 \
     --init-buildorder .tmp/out/buildorder_model_awr --init-buildlocation .tmp/out/buildlocation_model_awr \
-    --norm-data-dir .tmp/awr_combined2/build_order_dataset --out-dir .tmp/ppo/run1
+    --norm-data-dir .tmp/awr_combined2/build_order_dataset --out-dir .tmp/ppo/run2
+
+# Score exported models on the fixed evaluation seeds (both seats) without training:
+UV_PYTHON=3.10 ./train_ppo.py --out-dir .tmp/ppo/eval --eval-episodes 60 \
+    --eval-modes sample sample_type runtime --eval-only .tmp/ppo/run2/iter_0100
 ```
 
-Outputs: `<out-dir>/config.json`, `metrics.csv` (one row/iteration), `<out-dir>/checkpoint.pt` (for
-`--resume`), and `<out-dir>/iter_XXXX/{buildorder,buildlocation,value}_model.{npz,json,bin}` every
-`--export-every` iterations.
+Outputs: `<out-dir>/config.json`, `metrics.csv` (one row/iteration, incl. building-site and NoOp
+diagnostics), `type_counts.csv`, `eval.csv` + `eval_episodes/*.npz` (fixed-seed evaluation vs. the
+AIJH opponent, see `AGENTS.md`), `<out-dir>/checkpoint.pt` (for `--resume`), and
+`<out-dir>/iter_XXXX/{buildorder,buildlocation,value}_model.{npz,json,bin}` every `--export-every`
+iterations.
 
 Benchmark an exported iteration the same way as chapters 1/2 (via `--beowulf-buildorder-model`/
 `--beowulf-buildlocation-model`, which `benchmark.py` passes straight to `beowulf-battle`):
@@ -159,6 +168,39 @@ Benchmark an exported iteration the same way as chapters 1/2 (via `--beowulf-bui
 
 To install the result into the engine, `cp` the `.bin`s the same way as chapters 1/2 (the value
 model has no C++ consumer -- it only matters for the training loop itself, see `AGENTS.md`).
+
+`train_ppo.py` accepts several maps: `--map A B C` (consecutive episode pairs -- both seats --
+cycle through them), `--eval-maps` (default: `--map`; evaluate generalization on held-out maps) and
+`--device cuda|cpu` for the learner. `eval.csv` then has one row per map plus an `ALL` row, and
+`map_metrics.csv` has per-map training statistics.
+
+## Full multi-map training on another machine
+
+`full_training/` runs all three chapters on many maps (16 training + 5 held-out maps, see
+`full_training/config.sh`) and benchmarks every stage against AIJH on all of them. The bundled
+models were trained on Bergruft only and stall on some other maps (e.g. Insel3, build probability
+~1 %), so this is the recommended way to (re)train.
+
+```bash
+git clone --recursive <repo> && cd s25client       # commit/push your local changes first!
+INSTALL_APT=1 ./extras/beowulf/full_training/setup.sh   # deps (Ubuntu), build, uv/torch, checks
+./extras/beowulf/full_training/run.sh --quick smoke    # ~1 min smoke test of every stage
+./extras/beowulf/full_training/run.sh run1             # the real run (resumable: re-run to continue)
+# override any config value via env, e.g.:  PPO_ITERATIONS=300 JOBS=48 ./extras/beowulf/full_training/run.sh run1
+```
+
+Stages (each logs to `.tmp/full/<run>/logs/<stage>.log`, is skipped when done, and is timed in
+`stages.tsv`): environment/git info → build → map check (drops maps that fail to load) → benchmark
+of the bundled models → AIJH replays + dataset → IL → exploration games of the IL model (vs. AIJH
+at T=0.5, self-play at T=1.0) + dataset → AWR on AIJH + exploration data → benchmarks of IL and AWR
+→ PPO from AWR (eval on train + held-out maps) → benchmarks of the final and the best PPO iteration
+(best = highest runtime-mode `phi_diff` on the *training* maps) → `report.md`
+(`analysis/summarize_run.py`) → `.tmp/full/<run>_logs.tar.gz` (everything except replays and
+datasets: logs, per-game result JSONs, summaries, eval/metrics CSVs, models, checkpoint). Send that
+tarball back for analysis. Models end up in `.tmp/full/<run>/models/{il,awr,ppo_best,ppo_final}/`.
+
+The default config needs roughly 50-60 core-hours (benchmarks ~30, replays ~13, PPO ~15): about
+5-6 h on 32 cores. PPO's learner uses CUDA when available; the games themselves are CPU-only.
 
 ## Finding performance bottlenecks with `perf`
 

@@ -19,9 +19,9 @@ Incremental build of a single target (fast, only rebuilds what's needed):
 cd build && cmake --build . --target s25Main -j$(nproc)
 ```
 Useful targets: `s25Main` (core lib), `Test_integration` (all integration/unit tests,
-there is no separate `Test_simple`), `ai-battle`, `beowulf-battle`, `replay-sim`, `s25client`.
+there is no separate `Test_simple`), `ai-battle`, `beowulf-battle`, `replay-data-extraction`, `s25client`.
 
-Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`beowulf-battle`/`replay-sim`
+Always rebuild `s25Main` before `Test_integration`/`ai-battle`/`beowulf-battle`/`replay-data-extraction`
 since they link against it.
 
 ## Running tests
@@ -81,12 +81,12 @@ automatically ("Test suite X is skipped because disabled"), that's expected/norm
   value is read per type, not by changing which types are iterated.
 - **`BuildOrderModel::RankBuildingTypes()` output indices map directly to `BuildingType`
   enum values** (`static_cast<BuildingType>(idx)`); this mapping is also used by
-  `extras/beowulf/replay-sim/DatasetWriter.cpp` when generating training data — don't break it.
+  `extras/beowulf/replay-data-extraction/DatasetWriter.cpp` when generating training data — don't break it.
 - **Any change to `GameObserver` features (values, caps in `GameObserver.h`, order) breaks
   the bundled models** even if the dimension stays the same → regenerate datasets and
-  retrain (`extras/beowulf/1_il/retrain.sh`), and mirror names in
+  retrain (`extras/beowulf/README.md`), and mirror names in
   `extras/beowulf/common/feature_names.py`.
-- **BuildLocation candidates must be computed identically in Beowulf and replay-sim**:
+- **BuildLocation candidates must be computed identically in Beowulf and replay-data-extraction**:
   both call `GameObserver::BuildLocations(type, &pts)` →
   `BuildLocations::CalculateForPlayer` (search centers = storehouses + border military
   buildings, round-robin merge, cap `MaxBuildLocationCandidates`). Never make the search
@@ -119,10 +119,10 @@ automatically ("Test suite X is skipped because disabled"), that's expected/norm
   override flags (temperature, build-location mode, economy on/off, custom
   build-order/build-location `.bin` models) and `--stats-interval`, which prints a live
   console table of `beowulf::EconomyMetric`s per player (always tracked; the JSON
-  `--result-json` time series needs `--stats-interval` too). `EconomyMetrics` itself
-  lives in `extras/beowulf/metrics/` (static lib `beowulf-metrics`, linked by both
-  `beowulf-battle` and `replay-sim`) — it's only consumed by training tooling, never by
-  the in-game client or the live `Beowulf` AI, so it's not part of `s25Main`.
+  `--result-json` time series needs `--stats-interval` too). `EconomyMetrics` itself lives in
+  `extras/beowulf/common_cpp/` (static lib `beowulf-metrics`, linked by both `beowulf-battle`
+  and `replay-data-extraction`) — it's only consumed by training tooling, never by the in-game
+  client or the live `Beowulf` AI, so it's not part of `s25Main`.
 - **`RoadBuilder::FixRoadNetwork(aii, isPending, onCommandQueued)`** removes dead-end flags
   (no building, ≤1 road, recursively), reconnects buildings/sites not connected to a warehouse
   and demolishes unconnectable building sites. Beowulf runs it every `FixRoadNetworkIntervalGf`
@@ -148,10 +148,11 @@ automatically ("Test suite X is skipped because disabled"), that's expected/norm
 - `tests/s25Main/integration/` — integration tests using real world fixtures; only
   binary is `Test_integration` (built via the `Test_integration` CMake target).
 - `extras/ai-battle/` — generic, Beowulf-agnostic headless AI-vs-AI CLI tool.
-- `extras/beowulf/` — the Beowulf ML training pipeline: `metrics/` (`EconomyMetrics`,
+- `extras/beowulf/` — the Beowulf ML training pipeline: `common_cpp/` (`EconomyMetrics`,
   static lib `beowulf-metrics`), `battle/` (training fork of `ai-battle`, binary
-  `beowulf-battle`), `replay-sim/` (dataset extraction from replays), and the
-  `data/`/`common/`/numbered steps `1_il/` → `2_awr/` → `3_rl/`/`analysis/` training
-  scripts. Generated/temporary artifacts (replays, datasets, trained models,
-  benchmarks, sweeps) live under `extras/beowulf/.tmp/` (gitignored).
+  `beowulf-battle`), `replay-data-extraction/` (dataset extraction from replays), and the
+  `data/`/`common/`/`analysis/` training scripts (`train_buildorder.py`,
+  `train_buildlocation.py` are at the top level; see `extras/beowulf/README.md` for the
+  chapter-by-chapter workflow). Generated/temporary artifacts (replays, datasets, trained
+  models, benchmarks, sweeps) live under `extras/beowulf/.tmp/` (gitignored).
   `extras/beowulf/AGENTS.md` has the detailed training-pipeline notes.

@@ -10,7 +10,16 @@ DISCOUNT_UNIT_GF)`, i.e. `gamma` is per BuildOrder interval (50 GF), and zero-GF
 made the shaped return depend on the number of decisions: each step adds `(gamma - 1) * Phi`,
 so with Phi < 0 (behind AIJH) the policy learned to farm reward by placing more buildings.
 With game-time discounting the discounted shaping telescopes to `gamma^(T/50) Phi_T - Phi_0`
-independent of how many decisions were taken.
+independent of how many decisions were taken. GAE's lambda is applied the same way by default
+(`lambda ** (delta_gf / DISCOUNT_UNIT_GF)`, `lambda_mode="gametime"`): per-decision lambda with
+~3000 decisions per 50k-GF episode only looked a few hundred GF ahead.
+
+Policy modes (task["policy_mode"]):
+- "sample": sample type (incl. NoOp) and location from the policy's softmax (PPO training).
+- "sample_type": sample the type like "sample", argmax location -- the same distribution as in-game
+  Beowulf with `--beowulf-temperature 1` (evaluation only).
+- "runtime": what `beowulf::Beowulf::TryBuildNext` does in the game -- build iff
+  U < 1 - p(NoOp), then the argmax building type and argmax location (evaluation only).
 """
 from __future__ import annotations
 
@@ -51,9 +60,21 @@ MASK_NEG = -1e9
 # `gamma` is the discount per this many game frames (= BuildOrderDecisionIntervalGf).
 DISCOUNT_UNIT_GF = 50
 
+POLICY_MODES = ("sample", "sample_type", "runtime")
+
 
 def discount_for(gamma: float, gf: int, next_gf: int) -> float:
     return float(gamma ** ((next_gf - gf) / DISCOUNT_UNIT_GF))
+
+
+def lambda_factor(lam: float, gf: int, next_gf: int, mode: str) -> float:
+    """GAE lambda between two decisions: per decision ("decision") or per game time ("gametime",
+    same units as discount_for)."""
+    if mode == "decision":
+        return lam
+    if mode == "gametime":
+        return float(lam ** ((next_gf - gf) / DISCOUNT_UNIT_GF))
+    raise ValueError(f"unknown lambda mode {mode!r}")
 
 
 def build_networks(hidden_bo: Sequence[int], hidden_bl: Sequence[int], hidden_value: Sequence[int]
@@ -104,6 +125,7 @@ class Step:
     reward: float = 0.0
     gf: int = 0
     discount: float = 1.0  # to the next step (or the bootstrap state), see discount_for()
+    next_gf: int = 0  # GF of the next step (or the bootstrap state), for game-time lambda
 
 
 @dataclass
@@ -120,6 +142,18 @@ class EpisodeResult:
     num_steps: int
     wall_time: float
     ppo_player_id: int
+    seed: int = 0
+    map_path: str = ""
+    # Diagnostics (see PpoPlayer::BuildingSiteStats).
+    sites_queued: int = 0
+    sites_added: int = 0
+    sites_failed: int = 0
+    sites_unconnectable: int = 0
+    bo_steps: int = 0
+    noop_steps: int = 0
+    type_counts: Optional[np.ndarray] = None  # [NUM_BUILDORDER_CLASSES], chosen BO actions
+    opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
+    opponent_final_phi: float = 0.0
 
 
 # --- Worker (subprocess) ----------------------------------------------------------------------
@@ -147,6 +181,12 @@ def _worker_init(build_dir: str) -> None:
 
     import s25py  # noqa: F401  (imported for its side effect of being available as a global)
     globals()["s25py"] = s25py
+    if not hasattr(s25py, "GameEnvironment"):
+        # extras/ is on sys.path, so extras/s25py/ is picked up as a namespace package when the
+        # compiled module doesn't match this interpreter (e.g. built for 3.10, running 3.12).
+        raise RuntimeError(f"No usable compiled s25py in {lib_dir} for Python "
+                           f"{sys.version_info.major}.{sys.version_info.minor}; run with the "
+                           f"interpreter s25py was built for, e.g. `UV_PYTHON=3.10 ./train_ppo.py ...`")
 
     if list(s25py.ECONOMY_METRIC_NAMES) != list(__import__("common.metrics", fromlist=["METRIC_NAMES"]).METRIC_NAMES):
         raise RuntimeError("s25py.ECONOMY_METRIC_NAMES != common/metrics.py's METRIC_NAMES -- "
@@ -155,27 +195,35 @@ def _worker_init(build_dir: str) -> None:
     _WORKER_ENV = s25py.GameEnvironment()
 
 
-def _sample_buildorder(bo_net: BuildOrderClassifier, global_np: np.ndarray, mask_np: np.ndarray
-                       ) -> Tuple[int, float, torch.distributions.Categorical, torch.Tensor]:
+def _sample_buildorder(bo_net: BuildOrderClassifier, global_np: np.ndarray, mask_np: np.ndarray,
+                       mode: str = "sample") -> Tuple[int, float, torch.distributions.Categorical, torch.Tensor]:
     g = torch.from_numpy(global_np.astype(np.float32)).unsqueeze(0)
     mask = torch.from_numpy(mask_np.astype(bool)).unsqueeze(0)
     logits = bo_net(g)
     masked = logits.masked_fill(~mask, MASK_NEG)
     dist = torch.distributions.Categorical(logits=masked)
-    action = dist.sample()
+    if mode == "runtime":
+        noop = NUM_BUILDORDER_CLASSES - 1
+        build_prob = 1.0 - float(dist.probs[0, noop].item())
+        if float(torch.rand(1).item()) < build_prob:
+            action = masked[:, :noop].argmax(dim=-1)
+        else:
+            action = torch.tensor([noop])
+    else:
+        action = dist.sample()
     logp = dist.log_prob(action)
     return int(action.item()), float(logp.item()), dist, g
 
 
-def _sample_buildlocation(bl_net: CandidateScorer, global_np: np.ndarray, candidates_np: np.ndarray
-                          ) -> Tuple[int, float, torch.distributions.Categorical, torch.Tensor]:
+def _sample_buildlocation(bl_net: CandidateScorer, global_np: np.ndarray, candidates_np: np.ndarray,
+                          mode: str = "sample") -> Tuple[int, float, torch.distributions.Categorical, torch.Tensor]:
     g = torch.from_numpy(global_np.astype(np.float32)).unsqueeze(0)
     cand = torch.from_numpy(candidates_np.astype(np.float32)).unsqueeze(0)
     mask = torch.ones((1, candidates_np.shape[0]), dtype=torch.bool)
     scores = bl_net(g, cand, mask)
     scores = torch.nan_to_num(scores, neginf=MASK_NEG)
     dist = torch.distributions.Categorical(logits=scores)
-    action = dist.sample()
+    action = scores.argmax(dim=-1) if mode in ("runtime", "sample_type") else dist.sample()
     logp = dist.log_prob(action)
     return int(action.item()), float(logp.item()), dist, g
 
@@ -199,6 +247,8 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     weight_vec = task["weight_vec"]
     gamma = task["gamma"]
     terminal_coef = task["terminal_coef"]
+    mode = task.get("policy_mode", "sample")
+    failed_site_penalty = task.get("failed_site_penalty", 0.0)
 
     ppo_player_id = task["episode_index"] % 2
     settings = s25py.GameSettings()
@@ -207,6 +257,7 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     settings.ppoPlayerId = ppo_player_id
     settings.aiLevel = s25py.AILevel.Hard
     settings.maxGameFrames = task["max_gf"]
+    settings.decisionIntervalGf = task.get("decision_interval_gf", 0)
     settings.objective = getattr(s25py.GameObjective, task["objective"])
     settings.randomSeed = task["seed"]
     settings.saveReplay = False
@@ -216,10 +267,14 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     t_start = time.time()
     steps: List[Step] = []
     buildings_placed = 0
+    bo_steps = 0
+    noop_steps = 0
+    type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
 
     with torch.no_grad():
         result = env.reset(settings)
         prev_phi = phi_single(result.metrics, result.gf, norm_stats, weight_vec)
+        prev_bad_sites = 0
         pending_bo_global: Optional[np.ndarray] = None
 
         while not (result.terminated or result.truncated):
@@ -227,7 +282,11 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
             if obs.type == s25py.ObservationType.BuildOrder:
                 global_np = np.asarray(obs.global_, dtype=np.float32)
                 mask_np = np.asarray(obs.action_mask, dtype=np.float32) > 0.5
-                action, logp, _, _ = _sample_buildorder(bo_net, global_np, mask_np)
+                action, logp, _, _ = _sample_buildorder(bo_net, global_np, mask_np, mode)
+                bo_steps += 1
+                type_counts[action] += 1
+                if action == NUM_BUILDORDER_CLASSES - 1:
+                    noop_steps += 1
                 pending_bo_global = global_np
                 step = Step(kind=0, policy_global=global_np, action_mask=mask_np, candidates=None,
                            building_type=-1, value_global=global_np, value_ctx=-1, action=action,
@@ -241,7 +300,7 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
                 candidates_np = np.asarray(obs.candidates, dtype=np.float32).reshape(
                     obs.numCandidates, obs.candidateFeatureDim)
                 building_type = int(obs.buildingType)
-                action, logp, _, _ = _sample_buildlocation(bl_net, global_np, candidates_np)
+                action, logp, _, _ = _sample_buildlocation(bl_net, global_np, candidates_np, mode)
                 value_global = pending_bo_global if pending_bo_global is not None else global_np
                 ctx_np = make_context_onehot(VALUE_CONTEXT_DIM, building_type)
                 step = Step(kind=1, policy_global=global_np, action_mask=None, candidates=candidates_np,
@@ -258,9 +317,15 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
 
             next_result = env.step(act)
             step.discount = discount_for(gamma, result.gf, next_result.gf)
+            step.next_gf = next_result.gf
             reward, phi_next = shaped_reward(prev_phi, next_result.metrics, next_result.gf,
                                              next_result.reward, norm_stats, weight_vec, step.discount,
                                              terminal_coef)
+            # Failed / unconnectable sites only show up once the queued command was executed, i.e.
+            # a few steps later; GAE propagates the penalty back to the deciding step.
+            bad_sites = next_result.buildingSitesFailed + next_result.buildingSitesUnconnectable
+            reward -= failed_site_penalty * (bad_sites - prev_bad_sites)
+            prev_bad_sites = bad_sites
             step.reward = reward
             steps.append(step)
             prev_phi = phi_next
@@ -290,6 +355,18 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
         num_steps=len(steps),
         wall_time=time.time() - t_start,
         ppo_player_id=ppo_player_id,
+        map_path=task["map_path"],
+        seed=task["seed"],
+        opponent_final_metrics=np.asarray(result.opponent_metrics, dtype=np.float32),
+        opponent_final_phi=(phi_single(result.opponent_metrics, result.gf, norm_stats, weight_vec)
+                            if len(result.opponent_metrics) else float("nan")),
+        sites_queued=int(result.buildingSitesQueued),
+        sites_added=int(result.buildingSitesAdded),
+        sites_failed=int(result.buildingSitesFailed),
+        sites_unconnectable=int(result.buildingSitesUnconnectable),
+        bo_steps=bo_steps,
+        noop_steps=noop_steps,
+        type_counts=type_counts,
     )
 
 
@@ -329,7 +406,7 @@ class RolloutPool:
             print(f"  worker crashed; {len(pending)} unfinished episodes (seeds {seeds}) logged to "
                   f"{self.crash_log}, retrying with new seeds", flush=True)
             with open(self.crash_log, "a") as f:
-                f.write(" ".join(f"{t['seed']}:{t['episode_index'] % 2}" for t in pending) + "\n")
+                f.write(" ".join(f"{t['seed']}:{t['episode_index'] % 2}:{t['map_path']}" for t in pending) + "\n")
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = self._create()
             for t in pending:
@@ -343,18 +420,19 @@ class RolloutPool:
 # --- GAE ---------------------------------------------------------------------------------------
 
 def compute_gae(rewards: Sequence[float], values: Sequence[float], discounts: Sequence[float],
-                bootstrap_value: float, lam: float) -> Tuple[np.ndarray, np.ndarray]:
-    """Per-episode GAE with per-step (game-time) discounts, see module docstring; lambda is
-    applied per decision. `bootstrap_value` already
-    encodes the terminated-vs-truncated distinction (0.0 if terminated, V(final state) if
-    truncated), so no extra "done" mask is needed beyond appending it as V_T."""
+                bootstrap_value: float, lam) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-episode GAE with per-step (game-time) discounts, see module docstring. `lam` is either
+    a scalar (applied per decision) or a per-step sequence of lambda factors (see lambda_factor).
+    `bootstrap_value` already encodes the terminated-vs-truncated distinction (0.0 if terminated,
+    V(final state) if truncated), so no extra "done" mask is needed beyond appending it as V_T."""
     t = len(rewards)
     values_ext = list(values) + [bootstrap_value]
+    lams = [float(lam)] * t if np.isscalar(lam) else list(lam)
     advantages = np.zeros(t, dtype=np.float32)
     gae = 0.0
     for i in reversed(range(t)):
         delta = rewards[i] + discounts[i] * values_ext[i + 1] - values_ext[i]
-        gae = delta + discounts[i] * lam * gae
+        gae = delta + discounts[i] * lams[i] * gae
         advantages[i] = gae
     returns = advantages + np.asarray(values, dtype=np.float32)
     return advantages, returns
@@ -366,6 +444,7 @@ def compute_gae(rewards: Sequence[float], values: Sequence[float], discounts: Se
 class PPOConfig:
     gamma: float = 0.999
     gae_lambda: float = 0.95
+    lambda_mode: str = "gametime"
     terminal_coef: float = 5.0
     clip: float = 0.2
     ent_coef: float = 1e-3
@@ -395,13 +474,15 @@ class FlatStep:
     ret: float
 
 
-def flatten_episodes(episodes: Sequence[EpisodeResult], lam: float) -> List[FlatStep]:
+def flatten_episodes(episodes: Sequence[EpisodeResult], lam: float, lambda_mode: str = "gametime"
+                     ) -> List[FlatStep]:
     flat: List[FlatStep] = []
     for ep in episodes:
         rewards = [s.reward for s in ep.steps]
         values = [s.value for s in ep.steps]
         discounts = [s.discount for s in ep.steps]
-        advantages, returns = compute_gae(rewards, values, discounts, ep.bootstrap_value, lam)
+        lams = [lambda_factor(lam, s.gf, s.next_gf, lambda_mode) for s in ep.steps]
+        advantages, returns = compute_gae(rewards, values, discounts, ep.bootstrap_value, lams)
         for s, adv, ret in zip(ep.steps, advantages, returns):
             flat.append(FlatStep(kind=s.kind, policy_global=s.policy_global, action_mask=s.action_mask,
                                  candidates=s.candidates, value_global=s.value_global, value_ctx=s.value_ctx,
@@ -490,6 +571,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
     sanity-check below still runs every minibatch (it validates worker<->learner logp
     consistency and is cheap), it just never calls `policy_opt.step()`.
     """
+    dev = next(bo_net.parameters()).device  # learner device (see train_ppo.py --device)
     n = len(flat_steps)
     advantages = np.array([s.advantage for s in flat_steps], dtype=np.float32)
     adv_mean, adv_std = advantages.mean(), advantages.std()
@@ -516,8 +598,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 break
             idx = order[start:start + cfg.minibatch]
             mb = [flat_steps[i] for i in idx]
-            mb_adv = torch.from_numpy(adv_norm[idx])
-            mb_ret = torch.from_numpy(pre_returns[idx])
+            mb_adv = torch.from_numpy(adv_norm[idx]).to(dev)
+            mb_ret = torch.from_numpy(pre_returns[idx]).to(dev)
 
             bo_mb = [s for s in mb if s.kind == 0]
             bl_mb = [s for s in mb if s.kind == 1]
@@ -525,12 +607,12 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             new_logps, old_logps, ratios, clip_losses, entropies_bo, entropies_bl, kls = [], [], [], [], [], [], []
 
             if bo_mb:
-                g, mask, action = _stack_buildorder(bo_mb)
+                g, mask, action = (t.to(dev) for t in _stack_buildorder(bo_mb))
                 dist = _masked_buildorder_dist(bo_net, g, mask)
                 with torch.no_grad():
                     ref_dist = _masked_buildorder_dist(ref_bo_net, g, mask)
                 new_logp = dist.log_prob(action)
-                old_logp = torch.tensor([s.old_logp for s in bo_mb], dtype=torch.float32)
+                old_logp = torch.tensor([s.old_logp for s in bo_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 0]]
                 ratio = torch.exp(new_logp - old_logp)
                 clipped = torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv
@@ -545,12 +627,12 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 kls.append(kl)
 
             if bl_mb:
-                g, cand, mask, action = _stack_buildlocation(bl_mb)
+                g, cand, mask, action = (t.to(dev) for t in _stack_buildlocation(bl_mb))
                 dist = _masked_buildlocation_dist(bl_net, g, cand, mask)
                 with torch.no_grad():
                     ref_dist = _masked_buildlocation_dist(ref_bl_net, g, cand, mask)
                 new_logp = dist.log_prob(action)
-                old_logp = torch.tensor([s.old_logp for s in bl_mb], dtype=torch.float32)
+                old_logp = torch.tensor([s.old_logp for s in bl_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 1]]
                 ratio = torch.exp(new_logp - old_logp)
                 clipped = torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv
@@ -613,7 +695,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean
 
             if not stop:
-                vg, vctx = _stack_value_inputs(mb)
+                vg, vctx = (t.to(dev) for t in _stack_value_inputs(mb))
                 value_pred = value_forward(value_net, vg, vctx)
                 value_loss = nn.functional.mse_loss(value_pred, mb_ret)
                 value_opt.zero_grad()
@@ -622,7 +704,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 value_opt.step()
             else:
                 with torch.no_grad():
-                    vg, vctx = _stack_value_inputs(mb)
+                    vg, vctx = (t.to(dev) for t in _stack_value_inputs(mb))
                     value_pred = value_forward(value_net, vg, vctx)
                     value_loss = nn.functional.mse_loss(value_pred, mb_ret)
 

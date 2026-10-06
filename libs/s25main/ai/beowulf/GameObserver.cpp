@@ -69,8 +69,19 @@ Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint
     result.global.push_back(Normalize(buildLocations.GetSum(), 0, 500));
     result.global.push_back(Normalize(buildLocations.GetSize(), 0, MaxBuildLocationCandidates));
 
-    result.numCandidates = 0;
+    // Military buildings can't be placed close to another military building (see
+    // GameWorld::SetBuildingSite); such candidates would always fail. Filtered only here, after the
+    // global features above, so those stay identical to what the bundled models were trained with.
+    std::vector<MapPoint> points;
     for(const auto& [pt, bq] : buildLocations.GetAll())
+    {
+        if(BuildingProperties::IsMilitary(type) && world_.IsMilitaryBuildingNearNode(pt, playerId_))
+            continue;
+        points.push_back(pt);
+    }
+
+    result.numCandidates = 0;
+    for(const MapPoint& pt : points)
     {
         FillBuildLocationsCandidateState(result, pt, type);
         result.numCandidates++;
@@ -84,11 +95,7 @@ Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint
         result.candidateFeatureDim = 0;
 
     if(buildLocationPoints)
-    {
-        buildLocationPoints->clear();
-        for(const auto& [pt, bq] : buildLocations.GetAll())
-            buildLocationPoints->push_back(pt);
-    }
+        *buildLocationPoints = std::move(points);
 
     return result;
 }

@@ -7,7 +7,7 @@
 Trains one model per configuration of a grid (or a random subset of it, --random N) over
 --hidden / --lr / --batch-size (and --building-embed for the BuildLocation model), several
 configurations in parallel (CPU: the cores are split between the jobs). Every configuration is
-trained with `1_il/train_<model>.py --no-plot` into `.tmp/sweeps/<name>/<config>/model.{npz,json,bin}`;
+trained with `train_<model>.py --no-plot` into `.tmp/sweeps/<name>/<config>/model.{npz,json,bin}`;
 the best validation metrics (from the exported .json) are collected in `.tmp/sweeps/<name>/results.csv`,
 sorted best first:
 
@@ -91,7 +91,7 @@ def config_id(cfg: dict) -> str:
 
 def train(args: argparse.Namespace, cfg: dict, out_dir: Path, threads: int) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, str(ROOT / "1_il" / f"train_{args.model}.py"),
+    cmd = [sys.executable, str(ROOT / f"train_{args.model}.py"),
            "--data-dir", str(args.data_dir), "--out", str(out_dir / "model"),
            "--epochs", str(args.epochs), "--lr", str(cfg["lr"]), "--batch-size", str(cfg["batch_size"]),
            "--seed", str(args.seed), "--no-plot", "--hidden", *cfg["hidden"].split()]

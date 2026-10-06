@@ -9,7 +9,7 @@
 
 Games between the rule-based AIJH bots are recorded; their build-order/build-location
 decisions are what the Beowulf models learn to imitate (see
-extras/beowulf/replay-sim/rl-discussion.md), so replays recorded here can be fed into
+extras/beowulf/replay-data-extraction/rl-discussion.md), so replays recorded here can be fed into
 `generate_dataset.py` to build a training set.
 
 Multiple maps, player counts, game-frame limits and win conditions (objectives) can be
@@ -116,7 +116,7 @@ def parse_args() -> argparse.Namespace:
                          help="Directory to write replay files to (default: extras/beowulf/.tmp/replays)")
     parser.add_argument("--max-gf", action="append", type=int, default=None,
                          help="Maximum number of game frames per game, repeatable for multiple limits "
-                              "(default: 500000)")
+                              "(default: 50000)")
     parser.add_argument("--objective", action="append", choices=["domination", "conquer"], default=None,
                          help="Game objective, repeatable for multiple objectives (default: conquer)")
     parser.add_argument("--seed-start", type=int, default=None,
@@ -174,7 +174,7 @@ def main() -> int:
     maps = args.map or [DEFAULT_MAP]
     players_counts = args.players or [2]
     objectives = args.objective or ["conquer"]
-    max_gfs = args.max_gf or [500000]
+    max_gfs = args.max_gf or [250000]
 
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)

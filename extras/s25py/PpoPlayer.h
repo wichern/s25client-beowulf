@@ -39,7 +39,9 @@ enum class PendingDecisionType
 class PpoPlayer : public AIPlayer
 {
 public:
-    PpoPlayer(unsigned char playerId, const GameWorldBase& gwb, AI::Level level);
+    /// 'decisionIntervalGf': GFs between two BuildOrder decision points (0 = use
+    /// beowulf::BuildOrderDecisionIntervalGf, the interval the bundled models were trained with).
+    PpoPlayer(unsigned char playerId, const GameWorldBase& gwb, AI::Level level, unsigned decisionIntervalGf = 0);
     ~PpoPlayer() override;
 
     void RunGF(unsigned gf, bool gfisnwf) override;
@@ -71,6 +73,16 @@ public:
     ///  - BuildLocation: 'choice' is an index into GetPendingObservation()'s candidates (0-based),
     ///    or out of range / negative to skip placing this building after all.
     void ApplyAction(int choice);
+
+    /// Per-episode building-site counters (diagnostics for the PPO training loop).
+    struct BuildingSiteStats
+    {
+        unsigned queued = 0;        ///< SetBuildingSite commands queued by ResolveBuildLocation
+        unsigned added = 0;         ///< confirmed via BuildingNote::BuildingSiteAdded
+        unsigned failed = 0;        ///< BuildingNote::SetBuildingSiteFailed
+        unsigned unconnectable = 0; ///< placed, but demolished again since no road was possible
+    };
+    const BuildingSiteStats& GetBuildingSiteStats() const { return buildingSiteStats_; }
 
 private:
     void OnNotification(const BuildingNote& note);
@@ -104,6 +116,13 @@ private:
 
     beowulf::DeconstructionPlanner deconstructionPlanner_;
     beowulf::EconomyManager economyManager_;
+
+    const unsigned decisionIntervalGf_;
+    BuildingSiteStats buildingSiteStats_;
+
+    /// True if 'pt' is within distance 2 of a building site queued but possibly not yet executed
+    /// (same rule as beowulf::Beowulf::SelectBuildLocation).
+    bool IsNearPendingBuildSite(const MapPoint& pt) const;
 
     /// How many builds have been queued so far this BuildOrder interval (mirrors beowulf).
     unsigned buildsThisInterval_ = 0;

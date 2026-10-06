@@ -43,8 +43,9 @@ public:
     void Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 30);
     /// Calculate the build locations of the whole player: around the flags of all warehouses and of all
     /// military buildings at the territory border (see GetSearchCenters). The centers contribute
-    /// their nearest locations in turns (round robin), so each gets an equal share of the location cap. Used by Beowulf
-    /// and by replay-sim's dataset generation alike, so the chosen location never influences the candidate set.
+    /// their nearest locations in turns (round robin), so each gets an equal share of the location cap. Used by
+    /// Beowulf and by replay-data-extraction's dataset generation alike, so the chosen location never influences
+    /// the candidate set.
     void CalculateForPlayer(BuildingQuality minBq);
     /// Search centers of CalculateForPlayer: flag positions and search radius, in a deterministic order
     /// (warehouses first, then military buildings, each in building register order).

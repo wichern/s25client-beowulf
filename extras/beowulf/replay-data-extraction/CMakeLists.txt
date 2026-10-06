@@ -33,15 +33,15 @@ FetchContent_Declare(
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(nlohmann_json)
 
-add_executable(replay-sim
+add_executable(replay-data-extraction
     main.cpp
     ReplaySimulator.cpp
     DatasetWriter.cpp
 )
 
-target_link_libraries(replay-sim PRIVATE s25Main beowulf-metrics Boost::program_options Boost::nowide cnpy nlohmann_json::nlohmann_json)
+target_link_libraries(replay-data-extraction PRIVATE s25Main beowulf-metrics Boost::program_options Boost::nowide cnpy nlohmann_json::nlohmann_json)
 
 if(WIN32)
     include(GatherDll)
-    gather_dll_copy(replay-sim)
+    gather_dll_copy(replay-data-extraction)
 endif()
