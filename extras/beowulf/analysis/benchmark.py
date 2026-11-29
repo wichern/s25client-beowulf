@@ -33,6 +33,7 @@ import math
 import os
 import queue
 import random
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -122,6 +123,13 @@ def is_valid_result(path: Path) -> bool:
         return False
 
 
+def mirror_a_seat(path: Path) -> int:
+    """Seat of AI A in a game file named <map>_<objective>_gf<N>_<index>_<seat0>-vs-<seat1>.json:
+    play() puts A in seat 0 for even game indices and in seat 1 for odd ones."""
+    match = re.search(r"_(\d{4})_[^_]+-vs-[^_]+\.json$", path.name)
+    return int(match.group(1)) % 2 if match else 0
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w") as f:
@@ -206,7 +214,9 @@ def summarize(args: argparse.Namespace, out_dir: Path) -> dict:
         if path.name in ("summary.json", "benchmark_args.json") or not is_valid_result(path):
             continue
         with open(path) as f:
-            results.append(json.load(f))
+            res = json.load(f)
+        res["_mirror_a_seat"] = mirror_a_seat(path)
+        results.append(res)
 
     counts = {"win": 0, "loss": 0, "timeout_lead": 0, "timeout_behind": 0, "other": 0}
     finish_gfs = []
@@ -219,8 +229,9 @@ def summarize(args: argparse.Namespace, out_dir: Path) -> dict:
         players = res["players"]
         a_ids = [p["id"] for p in players if p["ai"] == args.ai_a]
         if args.ai_a == args.ai_b or len(a_ids) != 1:
-            # Mirror matches can't be attributed per AI; count by seat instead (player 0 = "A").
-            a_ids = [0]
+            # Mirror matches: "A" is the seat the alternation gave it (seat 0 in even games, seat 1
+            # in odd ones). Counting seat 0 as "A" measured the map's seat advantage instead.
+            a_ids = [res["_mirror_a_seat"]]
         a_id = a_ids[0]
         if res["finished"]:
             finish_gfs.append(res["gf"])

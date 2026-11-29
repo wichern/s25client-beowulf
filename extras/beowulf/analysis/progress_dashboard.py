@@ -79,6 +79,9 @@ def load_games(map_dir: Path):
             continue
         g = read_json(p)
         if g and "players" in g:
+            # Mirror matches: A is in seat 0 for even game indices, seat 1 for odd ones (benchmark.py).
+            idx = p.stem.split("_")[-2] if p.stem.count("_") >= 2 else "0"
+            g["_mirror_a_seat"] = int(idx) % 2 if idx.isdigit() else 0
             games.append(g)
     return games
 
@@ -94,10 +97,18 @@ def a_and_b(g, ai_a, ai_b):
     players = g["players"]
     a = [p for p in players if p["ai"] == ai_a]
     if ai_a == ai_b or len(a) != 1:
-        a = [p for p in players if p["id"] == 0]
+        a = [p for p in players if p["id"] == g.get("_mirror_a_seat", 0)]
     a = a[0]
     b = next(p for p in players if p["id"] != a["id"])
     return a, b
+
+
+def land_ratio(rows):
+    """Total land of A / total land of B at game end. A mean of per-game ratios explodes when one
+    side is nearly wiped out (e.g. 179 on Suempfe in the AIJH mirror); the ratio of totals doesn't."""
+    if not rows:
+        return math.nan
+    return sum(r["land_a"] for r in rows) / max(sum(r["land_b"] for r in rows), 1)
 
 
 def load_variant(vdir: Path):
@@ -114,7 +125,7 @@ def load_variant(vdir: Path):
         for g in games:
             a, b = a_and_b(g, ai_a, ai_b)
             ca, cb = a["stats"].get("country", 0), b["stats"].get("country", 0)
-            row = {"score": game_outcome(g, a["id"]), "land_ratio": ca / max(cb, 1),
+            row = {"score": game_outcome(g, a["id"]), "land_a": ca, "land_b": cb,
                    "a_military": a["stats"].get("military", 0), "b_military": b["stats"].get("military", 0),
                    "gf": g.get("gf", 0)}
             for side, p in (("a", a), ("b", b)):
@@ -136,8 +147,9 @@ def load_variant(vdir: Path):
         n = len(rows)
         s = sum(r["score"] for r in rows)
         return {"games": n, "score": s / n if n else math.nan, "ci": wilson(s, n),
-                "land_ratio": mean([r["land_ratio"] for r in rows]),
-                "military_ratio": mean([r["a_military"] / max(r["b_military"], 1) for r in rows]),
+                "land_ratio": land_ratio(rows),
+                "military_ratio": (sum(r["a_military"] for r in rows) / max(sum(r["b_military"] for r in rows), 1)
+                                   if rows else math.nan),
                 "buildings": {b: (mean([r.get(f"a_{b}") for r in rows]), mean([r.get(f"b_{b}") for r in rows]))
                               for b in KEY_BUILDINGS}}
 
@@ -312,7 +324,8 @@ def bar_chart(variants, key, target, label, vmax):
                 parts.append(f'<line x1="{x(lo):.1f}" y1="{cy}" x2="{x(hi):.1f}" y2="{cy}" class="ci"/>'
                              f'<line x1="{x(lo):.1f}" y1="{cy - 4}" x2="{x(lo):.1f}" y2="{cy + 4}" class="ci"/>'
                              f'<line x1="{x(hi):.1f}" y1="{cy - 4}" x2="{x(hi):.1f}" y2="{cy + 4}" class="ci"/>')
-            parts.append(f'<text x="{x(val) + 4:.1f}" y="{y + 15}" class="val">{fmt(val)}</text>')
+            label_x = x(max(val, pool["ci"][1])) if key == "score" and pool["games"] else x(val)
+            parts.append(f'<text x="{label_x + 5:.1f}" y="{y + 15}" class="val">{fmt(val)}</text>')
     parts.append(f'<line x1="{x(target):.1f}" y1="4" x2="{x(target):.1f}" y2="{height - 22}" class="target"/>'
                  f'<text x="{x(target) + 4:.1f}" y="12" class="target-label">target {target:g}</text>')
     parts.append("</svg>")
@@ -357,6 +370,11 @@ def render(progress, variants, jobs, ppo_runs, big_files):
     kpis = []
     if current:
         kpis.append(kpi("Current step", esc(current["id"]), esc(current["title"])))
+    else:
+        nxt = next((s for ph in progress.get("phases", []) for s in ph.get("steps", [])
+                    if s.get("status") == "todo"), None)
+        if nxt:
+            kpis.append(kpi("Next step", esc(nxt["id"]), esc(nxt["title"])))
     if best:
         h = best["holdout"]
         lo, hi = h["ci"]
@@ -420,7 +438,7 @@ def render(progress, variants, jobs, ppo_runs, big_files):
             map_rows += (f'<tr><td>{esc(name)}</td><td>{m["split"]}</td><td class="num">{n}</td>'
                          f'<td class="num">{fmt(s / n if n else math.nan)}</td>'
                          f'<td class="num">{fmt(lo)}–{fmt(hi)}</td>'
-                         f'<td class="num">{fmt(mean([r["land_ratio"] for r in rows]))}</td>'
+                         f'<td class="num">{fmt(land_ratio(rows))}</td>'
                          f'<td class="num">{m["crashed"]}</td></tr>')
         allrows = {"train": focus["train"], "holdout": focus["holdout"]}
         for b in KEY_BUILDINGS:

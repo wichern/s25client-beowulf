@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": null,
+  "best_variant": "awr_v3_noguards",
   "upstream_base": "82cd54026",
   "phases": [
     {
@@ -47,20 +47,41 @@
         {
           "id": "0.7",
           "title": "Baseline: AIJH mirror (sanity, expect 0.5)",
-          "status": "running",
-          "variant": "aijh_mirror"
+          "status": "done",
+          "variant": "aijh_mirror",
+          "note": "train 0.49, held-out 0.52, land 0.97/1.01: protocol is fair"
         },
         {
           "id": "0.8",
           "title": "Baseline: bundled awr_v3, all guards on",
-          "status": "running",
-          "variant": "awr_v3"
+          "status": "done",
+          "variant": "awr_v3",
+          "note": "train 0.04, held-out 0.19, land 0.47/0.43"
         },
         {
           "id": "0.9",
           "title": "Baseline: bundled awr_v3, guards off (how much do the rules carry?)",
-          "status": "running",
-          "variant": "awr_v3_noguards"
+          "status": "done",
+          "variant": "awr_v3_noguards",
+          "note": "train 0.10, held-out 0.29, land 0.51/0.52: better than guards on"
+        },
+        {
+          "id": "0.10",
+          "title": "Recover .npz/.json of the bundled models from the engine .bin (analysis/import_bin.py)",
+          "status": "done",
+          "note": "byte-identical round trip"
+        },
+        {
+          "id": "0.11",
+          "title": "Regenerate the AIJH replay dataset (IL/AWR data, PPO normalization stats)",
+          "status": "todo",
+          "note": "lost with .tmp/; needed for phases 2 and 3"
+        },
+        {
+          "id": "0.12",
+          "title": "Verify PPO graceful stop/resume on a real run",
+          "status": "todo",
+          "note": "needs 0.11"
         }
       ]
     },
