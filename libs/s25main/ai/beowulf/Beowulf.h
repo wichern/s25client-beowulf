@@ -9,9 +9,12 @@
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/ModelPlacement.h"
 #include "ai/beowulf/SupplyGuard.h"
+#include "ai/beowulf/Helper.h"
+#include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
 #include <boost/filesystem/path.hpp>
+#include <map>
 
 namespace beowulf {
 
@@ -78,6 +81,11 @@ protected:
 private:
     /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
     void queueJobsFor(BuildingType type);
+
+    /// Building sites ordered with a token whose execution is still pending -> type. A rejected one
+    /// (SetBuildingSiteFailed) gets its token back.
+    std::map<MapPoint, BuildingType, MapPointComp> orderedSites_;
+    Subscription subBuildingNotes_;
 
     ModelBuildOrder buildOrder_;
     ModelPlacement placement_;

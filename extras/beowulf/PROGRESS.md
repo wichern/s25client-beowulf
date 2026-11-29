@@ -231,3 +231,37 @@ With AIJH deciding what to build, the location model is now close to AIJH's own 
 full Beowulf the gain is smaller. AIJH's placement still does better there, because the
 BuildOrder model's choices (e.g. many barracks) and the location model interact. The BuildOrder
 model is the next step (2.0).
+
+## 2026-11-30 · BuildOrder labels: only accepted build orders
+
+- **Extraction:** a `SetBuildingSite` command becomes a sample only once the game accepted it
+  (`BuildingSiteAdded`). The observation is still taken before the command executes.
+  - An interval whose orders all failed produces no "build nothing" sample either.
+  - About 40 % of AIJH's build orders are rejected military attempts. They had made up half of all
+    "build" labels:
+
+    | building | old labels | new labels |
+    | --- | --- | --- |
+    | barracks | 17.8 % | 4.7 % |
+    | watchtower | 15.7 % | 3.4 % |
+    | guardhouse | 14.8 % | 4.7 % |
+    | fortress | 10.3 % | 4.2 % |
+
+  - Rare buildings now get twice their old share (brewery 0.24 → 0.47 %, well 1.4 → 2.8 %).
+- **`bo_v5`** (imitation only, 2 × 256, best epoch 15). Beowulf's building mix now matches AIJH
+  (barracks 6.4 vs. 6.6, farms 5.6 vs. 6.6, wells 5.3 vs. 5.8), but it doesn't win more land:
+
+  | variant | train score | held-out | land train / held-out |
+  | --- | --- | --- | --- |
+  | old BO (AWR), AIJH places | 0.38 | 0.54 | 0.85 / 1.17 |
+  | bo_v5, AIJH places | 0.26 | 0.48 | 0.66 / 0.89 |
+  | Beowulf, old BO + bl_v4 | 0.32 | 0.40 | 0.76 / 0.76 |
+  | Beowulf, bo_v5 + bl_v4 | 0.32 | 0.38 | 0.72 / 0.75 |
+
+  The old model's surplus of military orders happened to expand faster.
+- **Token refund:** a build site the game rejects now gives its token back. Logically correct, but
+  no measurable effect: `v5r_*` and `v4r_*` are within noise of the variants without it.
+- **Not installed.** The installed BuildOrder model stays the old AWR model. Next: why so many
+  build tokens go unused (backlog #1), and an AWR fine-tune of bo_v5.
+- **Noteworthy game:** Beowulf's first decisive win against AIJH (`v4_beowulf`, STEFFEN5, game 14,
+  GF 81000) is in `.tmp/noteworthy/20261129-first-win-vs-aijh` (`tools/view_replay.sh`).

@@ -8,6 +8,8 @@
 #include "ai/random.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
+#include "notifications/BuildingNote.h"
+#include "EventManager.h"
 #include "world/GameWorld.h"
 #include "gameData/BuildingProperties.h"
 
@@ -45,6 +47,17 @@ Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const A
 {
     buildOrder_.load(getDefaultBuildOrderModelPath());
     placement_.load(getDefaultBuildLocationModelPath());
+    subBuildingNotes_ = gwb.getNotifications().subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
+        if(note.player != playerId)
+            return;
+        const auto it = orderedSites_.find(note.pos);
+        if(it == orderedSites_.end())
+            return;
+        if(note.type == BuildingNote::SetBuildingSiteFailed && usesBuildOrderModel())
+            buildOrder_.refund(it->second, getWorld().getEvMgr().getCurrentGF());
+        if(note.type == BuildingNote::SetBuildingSiteFailed || note.type == BuildingNote::BuildingSiteAdded)
+            orderedSites_.erase(it);
+    });
 }
 
 Beowulf::~Beowulf() = default;
@@ -151,10 +164,13 @@ MapPoint Beowulf::chooseBuildingPosition(const BuildingType type, const MapPoint
     return placement_.select(static_cast<const GameWorld&>(getWorld()), getPlayerId(), type).value_or(aijhChoice);
 }
 
-void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint /*pt*/)
+void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint pt)
 {
     if(usesBuildOrderModel())
+    {
         buildOrder_.spend(type);
+        orderedSites_[pt] = type;
+    }
 }
 
 } // namespace beowulf

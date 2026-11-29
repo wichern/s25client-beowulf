@@ -169,7 +169,8 @@
         {
           "id": "2.0",
           "title": "BuildOrder labels: only successful AIJH build orders (failed military attempts inflate barracks)",
-          "status": "todo"
+          "status": "done",
+          "note": "labels fixed (barracks 17.8% -> 4.7%); building mix now ~AIJH's, but land not better yet (bo_v5 not installed)"
         },
         {
           "id": "2.1",
@@ -297,15 +298,10 @@
   ],
   "backlog": [
     {
-      "title": "Finish the token-refund benchmark (rejected sites give their build token back)",
-      "why": "running; decides whether the new BuildOrder model's lost expansion is due to rejected sites",
-      "effort": "S",
-      "status": "running"
-    },
-    {
       "title": "Unused build tokens: find out why AIJH places only a fraction of what the model decides",
       "why": "e.g. farm 20 granted / 3 used, iron smelter 18 / 2: the 'what' decisions are lost before they matter",
-      "effort": "M"
+      "effort": "M",
+      "status": "running"
     },
     {
       "title": "AWR fine-tune of the new BuildOrder model (bo_v5), land-weighted",

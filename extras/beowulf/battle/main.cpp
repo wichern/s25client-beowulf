@@ -292,7 +292,7 @@ int main(int argc, char** argv)
                 {
                     if(bo.granted()[type])
                         bnw::cout << " " << BUILDING_NAMES[type] << " " << bo.granted()[type] << "/"
-                                  << bo.spent()[type] << ",";
+                                  << bo.spent()[type] << (bo.refunded()[type] ? " (refunded " + std::to_string(bo.refunded()[type]) + ")" : "") << ",";
                 }
                 bnw::cout << std::endl;
             }

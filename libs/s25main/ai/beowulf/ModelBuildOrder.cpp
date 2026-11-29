@@ -71,6 +71,15 @@ void ModelBuildOrder::grant(BuildingType type, unsigned gf)
     ++granted_[type];
 }
 
+void ModelBuildOrder::refund(BuildingType type, unsigned gf)
+{
+    // Half the lifetime, so a type that keeps failing doesn't keep being retried.
+    tokens_.push_back({type, gf + TokenLifetimeGf / 2});
+    if(spent_[type] > 0)
+        --spent_[type];
+    ++refunded_[type];
+}
+
 bool ModelBuildOrder::hasToken(BuildingType type) const
 {
     return std::any_of(tokens_.begin(), tokens_.end(), [type](const Token& t) { return t.type == type; });

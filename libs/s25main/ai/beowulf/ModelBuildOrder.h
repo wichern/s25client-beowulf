@@ -52,9 +52,14 @@ public:
     /// for another military type, e.g. after the host upgraded the size, spend that one).
     void spend(BuildingType type);
 
-    /// Statistics: per type, tokens granted / spent.
+    /// A building site ordered with a token was rejected by the game (e.g. another military building
+    /// nearby): give the token back, so the decision isn't lost.
+    void refund(BuildingType type, unsigned gf);
+
+    /// Statistics: per type, tokens granted / spent (net of refunds) / refunded.
     const helpers::EnumArray<unsigned, BuildingType>& granted() const { return granted_; }
     const helpers::EnumArray<unsigned, BuildingType>& spent() const { return spent_; }
+    const helpers::EnumArray<unsigned, BuildingType>& refunded() const { return refunded_; }
 
 private:
     struct Token
@@ -69,6 +74,7 @@ private:
     std::vector<Token> tokens_;
     helpers::EnumArray<unsigned, BuildingType> granted_{};
     helpers::EnumArray<unsigned, BuildingType> spent_{};
+    helpers::EnumArray<unsigned, BuildingType> refunded_{};
 };
 
 } // namespace beowulf
