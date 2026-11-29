@@ -218,6 +218,38 @@
           "status": "todo"
         }
       ]
+    },
+    {
+      "id": "5",
+      "title": "More learned decisions (later, after building decisions are on par with AIJH)",
+      "steps": [
+        {
+          "id": "5.1",
+          "title": "Decision interface: every decision point pluggable (rules vs. model), observation + action + reward per point",
+          "status": "todo"
+        },
+        {
+          "id": "5.2",
+          "title": "Learned attacks: whether/where/how many soldiers; reward per attack (buildings won, soldiers lost)",
+          "status": "todo"
+        },
+        {
+          "id": "5.3",
+          "title": "Learned coin distribution / soldier promotion",
+          "status": "todo"
+        },
+        {
+          "id": "5.4",
+          "title": "Learned economy settings (tools, distribution, transport, military settings)",
+          "status": "todo"
+        },
+        {
+          "id": "5.5",
+          "title": "Explore ant colony optimization for the road network (offline vs. current road builder)",
+          "status": "todo",
+          "note": "much later"
+        }
+      ]
     }
   ]
 }

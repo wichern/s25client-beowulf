@@ -136,3 +136,12 @@ the comparison clean: each hybrid differs from plain AIJH only in the swapped pa
   Same picture as before the rebase. The Suempfe crash of the `aijh+bomodel` hybrid didn't recur:
   the random sequence differs now, so the bug is still open but no longer reproducible with that
   seed.
+
+## 2026-11-29 · Scope decisions
+
+- Beowulf must be its own computer player, selectable in the lobby next to AIJH. AIJH's behaviour
+  must not change. Any shared code needs defaults that keep AIJH bit-identical, and the lobby
+  doesn't offer Beowulf yet.
+- Long-term, more decisions should be learned: attacks, coin distribution and economy settings
+  (phase 5). Ant colony optimization for roads is to be explored much later. The decision points
+  should therefore be built as pluggable interfaces (rules or model) from the start.
