@@ -45,7 +45,7 @@ from .value_model import ValueMLP, make_context_onehot
 # in train_ppo.py) and so can't read them from s25py directly.
 BUILDORDER_GLOBAL_DIM = 196
 BUILDLOCATION_GLOBAL_DIM = 84
-CANDIDATE_FEATURE_DIM = 14
+CANDIDATE_FEATURE_DIM = 15
 NUM_BUILDING_TYPES = 40
 NUM_BUILDORDER_CLASSES = NUM_BUILDING_TYPES + 1  # + NoOp
 VALUE_CONTEXT_DIM = NUM_BUILDING_TYPES + 1  # make_context_onehot: 0 = no commit, 1+type = BuildLocation
@@ -115,7 +115,7 @@ class Step:
     kind: int  # 0 = BuildOrder, 1 = BuildLocation
     policy_global: np.ndarray  # [196] (BO) or [84] (BL)
     action_mask: Optional[np.ndarray]  # [41] bool, BO only
-    candidates: Optional[np.ndarray]  # [C, 14], BL only
+    candidates: Optional[np.ndarray]  # [C, CANDIDATE_FEATURE_DIM], BL only
     building_type: int  # BL only (meaningless for BO)
     value_global: np.ndarray  # [196], always the BuildOrder global of the current state
     value_ctx: int  # -1 for BO steps, buildingType for BL steps

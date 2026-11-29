@@ -105,6 +105,13 @@ private:
     unsigned availableResources(const MapPoint& pt, BuildingType type) const;
     unsigned availableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
     unsigned availableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
+    /// Sum of the sizes of the surface stone piles (quarries) reachable on foot within radius.
+    unsigned availableStones(const MapPoint& pt, unsigned radius) const;
+    /// Points within radius without a nodal object (space for a forester to plant).
+    unsigned freeSpace(const MapPoint& pt, unsigned radius) const;
+    /// Share of the points within a military building's radius around pt not owned by us yet, i.e.
+    /// the land it would conquer (0 for non-military types).
+    float militaryLandGain(const MapPoint& pt, BuildingType type) const;
 
     const GameWorld& world_;
     uint8_t playerId_;

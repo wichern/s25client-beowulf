@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "bjh_beowulf",
+  "best_variant": "v4_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -146,6 +146,19 @@
           "title": "AIJH bit-identical to upstream (analysis/check_aijh_identity.py)",
           "status": "done",
           "note": "12 games x 100k GF: commands and final state identical"
+        },
+        {
+          "id": "1.9",
+          "title": "Where-diagnosis: loss is in economy placement, military is near AIJH",
+          "status": "done",
+          "note": "model places military only: land 0.92/0.90; economy only: 0.78/0.84"
+        },
+        {
+          "id": "1.10",
+          "title": "Fix candidate features, new dataset (576 AIJH replays), retrain location model (bl_v4, installed)",
+          "status": "done",
+          "variant": "v4_beowulf",
+          "note": "where-only land 0.76/0.86 -> 0.84/1.00; Beowulf 0.70/0.79 -> 0.76/0.76"
         }
       ]
     },
@@ -153,6 +166,11 @@
       "id": "2",
       "title": "BuildOrder builds the economy itself (rules become masks)",
       "steps": [
+        {
+          "id": "2.0",
+          "title": "BuildOrder labels: only successful AIJH build orders (failed military attempts inflate barracks)",
+          "status": "todo"
+        },
         {
           "id": "2.1",
           "title": "Logit adjustment / class-balanced decoding, sweep tau",

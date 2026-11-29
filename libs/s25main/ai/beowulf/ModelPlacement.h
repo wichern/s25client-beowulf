@@ -9,6 +9,7 @@
 #include "gameTypes/MapCoordinates.h"
 #include "helpers/EnumArray.h"
 #include <boost/filesystem/path.hpp>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -30,8 +31,10 @@ public:
 
     /// Best-scored candidate for `type`, skipping points within distance 2 of a spot this object
     /// returned in the last PendingGf GFs (an ordered building site only appears in the world a few
-    /// GFs later, so it isn't excluded from the candidates yet). Invalid if there is no candidate.
-    MapPoint select(const GameWorld& world, unsigned char playerId, BuildingType type);
+    /// GFs later, so it isn't excluded from the candidates yet). Invalid if there is no candidate;
+    /// std::nullopt if the model can't decide at all (e.g. its input dimensions don't match the
+    /// observation), so the caller can fall back to another placement instead of building nothing.
+    std::optional<MapPoint> select(const GameWorld& world, unsigned char playerId, BuildingType type);
 
     /// How often select() found a spot / had none (then the caller builds nothing there).
     unsigned numSelected() const { return numSelected_; }

@@ -44,6 +44,14 @@ public:
     /// Use the models (default) or AIJH's rules for "what" / "where" (ablations).
     void setUseBuildOrderModel(bool use) { useBuildOrderModel_ = use; }
     void setUseBuildLocationModel(bool use) { useBuildLocationModel_ = use; }
+    /// Which buildings the BuildLocation model places (the others use AIJH's spot): diagnostics.
+    enum class PlacementScope
+    {
+        All,
+        Military,
+        Economy
+    };
+    void setBuildLocationScope(PlacementScope scope) { placementScope_ = scope; }
     /// Sample the first building type of a decision from softmax(scores / T); 0 (default) = best-ranked.
     void setExplorationTemperature(float temperature) { buildOrder_.setTemperature(temperature); }
     /// GFs between two BuildOrder decisions (0 = the interval the bundled models were trained with).
@@ -75,6 +83,7 @@ private:
     ModelPlacement placement_;
     bool useBuildOrderModel_ = true;
     bool useBuildLocationModel_ = true;
+    PlacementScope placementScope_ = PlacementScope::All;
     ExpansionGuard expansionGuard_;
     bool expansionGuardEnabled_ = false;
     SupplyGuard supplyGuard_;

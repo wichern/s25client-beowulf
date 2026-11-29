@@ -113,7 +113,8 @@ def supervise(job_dir: Path) -> int:
     status["runs"] = status.get("runs", 0) + 1
     write_json_atomic(status_path, status)
 
-    env = dict(os.environ, **job.get("env", {}))
+    # Unbuffered Python output, so the log (and the dashboard's "last log line") stays current.
+    env = dict(os.environ, PYTHONUNBUFFERED="1", **job.get("env", {}))
     if job.get("workers"):
         env.setdefault("JOBS", str(job["workers"]))
     def lower_priority() -> None:

@@ -20,6 +20,8 @@
 #include "figures/nofFarmhand.h"
 #include "figures/nofForester.h"
 #include "figures/nofPassiveSoldier.h"
+#include "helpers/EnumRange.h"
+#include "nodeObjs/noGranite.h"
 #include "pathfinding/PathConditionHuman.h"
 #include "gameTypes/BuildingQuality.h"
 #include "gameData/BuildingConsts.h"
@@ -34,6 +36,7 @@
 #include "gameTypes/StatisticTypes.h"
 #include "gameData/MilitaryConsts.h"
 #include <algorithm>
+#include <set>
 #include <array>
 #include <cmath>
 
@@ -430,6 +433,71 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
     result.candidates.push_back(normalize(distanceToNearestEnemyMilitary, 0, MaxDistanceToNearestEnemyMilitary));
     result.candidates.push_back(normalize(distanceToNearestEnemyCatapult, 0, MaxDistanceToNearestEnemyCatapult));
     result.candidates.push_back(normalize(distanceToNearestMilitary, 0, MaxDistanceToNearestMilitary));
+    result.candidates.push_back(militaryLandGain(pt, type));
+}
+
+unsigned GameObserver::availableStones(const MapPoint& pt, unsigned radius) const
+{
+    const auto& world = world_;
+    PathConditionHuman walkable(world);
+    std::set<MapPoint, MapPointComp> nearReachable; // points next to a reachable point
+    depthFirstSearch(
+      world, pt,
+      [&](const MapPoint& pt2, Direction dir) {
+          if(world.calcDistance(pt, pt2) > radius)
+              return false;
+          return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+      },
+      [&](const MapPoint& pt2) {
+          // Stone piles block walking, so look at the neighbours of every reachable point.
+          for(const Direction dir : helpers::EnumRange<Direction>{})
+          {
+              const MapPoint nb = world.getNeighbour(pt2, dir);
+              if(world.calcDistance(pt, nb) <= radius)
+                  nearReachable.insert(nb);
+          }
+      });
+    unsigned amount = 0;
+    for(const MapPoint& stonePt : nearReachable)
+    {
+        if(const auto* granite = dynamic_cast<const noGranite*>(world.getNO(stonePt)))
+            amount += granite->getSize() + 1;
+    }
+    return amount;
+}
+
+unsigned GameObserver::freeSpace(const MapPoint& pt, unsigned radius) const
+{
+    unsigned amount = 0;
+    for(const MapPoint& curPt : world_.getPointsInRadiusWithCenter(pt, radius))
+    {
+        const noBase* obj = world_.getNO(curPt);
+        if(!obj || obj->getType() == NodalObjectType::Nothing)
+            ++amount;
+    }
+    return amount;
+}
+
+float GameObserver::militaryLandGain(const MapPoint& pt, BuildingType type) const
+{
+    unsigned radius;
+    switch(type)
+    {
+        case BuildingType::Barracks: radius = MILITARY_RADIUS[0]; break;
+        case BuildingType::Guardhouse: radius = MILITARY_RADIUS[1]; break;
+        case BuildingType::Watchtower: radius = MILITARY_RADIUS[2]; break;
+        case BuildingType::Fortress: radius = MILITARY_RADIUS[3]; break;
+        default: return 0.f;
+    }
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+    const auto points = world_.getPointsInRadiusWithCenter(pt, radius);
+    unsigned notOwned = 0;
+    for(const MapPoint& curPt : points)
+    {
+        if(world_.getNode(curPt).owner != playerOwner)
+            ++notOwned;
+    }
+    return points.empty() ? 0.f : static_cast<float>(notOwned) / static_cast<float>(points.size());
 }
 
 float GameObserver::normalizeLog(unsigned value, unsigned max)
@@ -467,9 +535,14 @@ unsigned GameObserver::availableResources(const MapPoint& pt, BuildingType type)
         case BuildingType::Woodcutter:
             return availableWalkableResources(pt, ResourceType::Nothing, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Woodcutter));
         case BuildingType::Fishery:
-            return availableWalkableResources(pt, ResourceType::Fish, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Fisher));
+            // Fish live in the water, which isn't walkable: count all points in the radius.
+            return availableResources(pt, ResourceType::Fish, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Fisher));
         case BuildingType::Quarry:
-            return availableWalkableResources(pt, ResourceType::Granite, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Stonemason));
+            // Surface stone piles; ResourceType::Granite is the underground resource of granite mines.
+            return availableStones(pt, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Stonemason));
+        case BuildingType::GraniteMine: return availableResources(pt, ResourceType::Granite, 2);
+        case BuildingType::Forester:
+            return freeSpace(pt, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Forester));
         case BuildingType::IronMine: return availableResources(pt, ResourceType::Iron, 2);
         case BuildingType::GoldMine: return availableResources(pt, ResourceType::Gold, 2);
         case BuildingType::CoalMine: return availableResources(pt, ResourceType::Coal, 2);

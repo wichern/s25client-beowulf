@@ -112,12 +112,12 @@ def build_location_global_feature_names() -> List[str]:
 
 
 def build_location_candidate_feature_names() -> List[str]:
-    """Per-candidate feature vector from GameObserver::FillBuildLocationsCandidateState (14
+    """Per-candidate feature vector from GameObserver::fillBuildLocationsCandidateState (15
     features, fixed order)."""
     return [
         "distance_to_hq", "distance_to_nearest_same_type", "distance_to_nearest_consumer",
         "distance_to_nearest_warehouse", "distance_to_nearest_farm", "available_resources",
         "fogged_count", "owned_territory", "enemy_territory", "distance_to_enemy",
         "distance_to_border", "distance_to_nearest_enemy_military",
-        "distance_to_nearest_enemy_catapult", "distance_to_nearest_military",
+        "distance_to_nearest_enemy_catapult", "distance_to_nearest_military", "military_land_gain",
     ]

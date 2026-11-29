@@ -142,7 +142,13 @@ MapPoint Beowulf::chooseBuildingPosition(const BuildingType type, const MapPoint
 {
     if(!usesBuildLocationModel())
         return aijhChoice;
-    return placement_.select(static_cast<const GameWorld&>(getWorld()), getPlayerId(), type);
+    const bool military = BuildingProperties::isMilitary(type);
+    if((placementScope_ == PlacementScope::Military && !military)
+       || (placementScope_ == PlacementScope::Economy && military))
+        return aijhChoice;
+    // A model that can't score the observation (e.g. trained with other features) must not stall the
+    // AI: use AIJH's spot then.
+    return placement_.select(static_cast<const GameWorld&>(getWorld()), getPlayerId(), type).value_or(aijhChoice);
 }
 
 void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint /*pt*/)

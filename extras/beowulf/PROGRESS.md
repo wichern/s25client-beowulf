@@ -188,3 +188,46 @@ the comparison clean: each hybrid differs from plain AIJH only in the swapped pa
 
   Next ML work: the BuildLocation model (largest remaining loss), then the military-type bias of
   the BuildOrder model.
+
+## 2026-11-29 · Where-to-build model improved
+
+- **Diagnosis.** New option `--beowulf-buildlocation-scope military|economy`, with AIJH deciding
+  what to build:
+  - the model places only military buildings: land 0.92 / 0.90, nearly AIJH's level;
+  - the model places only economy buildings: land 0.78 / 0.84.
+
+  So the loss was almost all in economy placement.
+- **Feature bugs found and fixed** (`GameObserver`):
+  - Quarries counted *underground* granite (what granite mines use) instead of the stone piles on
+    the surface.
+  - Fisheries only searched walkable land, but the fish are in the water.
+  - Granite mines had no resource feature at all.
+  - Foresters had no signal for free planting space.
+  - New candidate feature: `military_land_gain`, the share of a military building's radius we
+    don't own yet. Candidate features: 14 → 15.
+- **Dataset v4:** 576 AIJH-vs-AIJH replays (6 training maps × 50k/200k GF × 48), 253k placement
+  samples. The replays take about 1 s each, the extraction 1–2 s.
+  - 51 % of AIJH's build orders are dropped: they are *failed* military attempts right next to
+    another military building, which the game rejects.
+  - Before the candidate fix (1.4) these invalid spots were training labels.
+  - The BuildOrder dataset still counts them as decisions, which probably causes the barracks bias
+    (step 2.0).
+- **Model `bl_v4`** (2 × 128, 30 epochs, GPU, about 15 min): validation top-1 0.30, top-3 0.50.
+  A larger model (2 × 256, 60 epochs) reached 0.315 but didn't play better, so the smaller one is
+  installed as `libs/s25main/ai/beowulf/buildlocation_model.bin`.
+- **Robustness:** a location model whose input dimensions don't match the observation now falls
+  back to AIJH's spot instead of placing nothing.
+
+| variant (192 games) | train score | held-out score | land train / held-out |
+| --- | --- | --- | --- |
+| AIJH (reference) | 0.53 | 0.48 | 1.00 / 0.93 |
+| what = AIJH, where = old model | 0.29 | 0.42 | 0.76 / 0.86 |
+| **what = AIJH, where = bl_v4** | **0.44** | **0.54** | **0.84 / 1.00** |
+| Beowulf with the old location model | 0.27 | 0.40 | 0.70 / 0.79 |
+| **Beowulf with bl_v4 (installed)** | **0.32** | **0.40** | **0.76 / 0.76** |
+| Beowulf, where = AIJH (for comparison) | 0.38 | 0.54 | 0.85 / 1.17 |
+
+With AIJH deciding what to build, the location model is now close to AIJH's own placement. In the
+full Beowulf the gain is smaller. AIJH's placement still does better there, because the
+BuildOrder model's choices (e.g. many barracks) and the location model interact. The BuildOrder
+model is the next step (2.0).

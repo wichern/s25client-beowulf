@@ -90,6 +90,8 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: what Beowulf builds, by its model or AIJH's rules (ablation)")
     parser.add_argument("--beowulf-buildlocation", choices=["model", "aijh"], default=None,
                         help="Passed to beowulf-battle: where Beowulf builds, by its model or AIJH's spot (ablation)")
+    parser.add_argument("--beowulf-buildlocation-scope", choices=["all", "military", "economy"], default=None,
+                        help="Passed to beowulf-battle: which buildings the location model places (diagnostics)")
     parser.add_argument("--beowulf-expansion-guard", choices=["on", "off"], default=None,
                         help="Beowulf: rule-based ExpansionGuard (cheap military building first), beowulf-battle "
                              "default: off")
@@ -165,6 +167,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-decision-interval", str(args.beowulf_decision_interval)]
         if args.beowulf_buildlocation:
             cmd += ["--beowulf-buildlocation", args.beowulf_buildlocation]
+        if args.beowulf_buildlocation_scope:
+            cmd += ["--beowulf-buildlocation-scope", args.beowulf_buildlocation_scope]
         if args.beowulf_buildorder:
             cmd += ["--beowulf-buildorder", args.beowulf_buildorder]
         if args.beowulf_expansion_guard:

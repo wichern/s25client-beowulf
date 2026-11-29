@@ -107,6 +107,7 @@ int main(int argc, char** argv)
         ("beowulf-decision-interval", po::value<unsigned>()->default_value(0),"Beowulf: GFs between BuildOrder decisions (0 = default the bundled models were trained with)")
         ("beowulf-buildorder", po::value<std::string>()->default_value("model"),"Beowulf: what to build: model (default) | aijh (AIJH's rules; ablation)")
         ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: where to build: model (default) | aijh (AIJH's spot; ablation)")
+        ("beowulf-buildlocation-scope", po::value<std::string>()->default_value("all"),"Beowulf: buildings the location model places, the others use AIJH's spot: all (default) | military | economy (diagnostics)")
         ("beowulf-expansion-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on | off (default)")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
@@ -247,6 +248,15 @@ int main(int argc, char** argv)
                 beowulfAI->setBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->setUseBuildOrderModel(buildOrder == "model");
                 beowulfAI->setUseBuildLocationModel(buildLocation == "model");
+                const auto scope = options["beowulf-buildlocation-scope"].as<std::string>();
+                if(scope != "all" && scope != "military" && scope != "economy")
+                {
+                    bnw::cerr << "Invalid --beowulf-buildlocation-scope value" << std::endl;
+                    return 1;
+                }
+                beowulfAI->setBuildLocationScope(scope == "military" ? beowulf::Beowulf::PlacementScope::Military :
+                                                 scope == "economy"  ? beowulf::Beowulf::PlacementScope::Economy :
+                                                                       beowulf::Beowulf::PlacementScope::All);
                 beowulfAI->setExpansionGuardEnabled(expansionGuard == "on");
                 beowulfAI->setSupplyGuardEnabled(supplyGuard == "on");
                 if(options.count("beowulf-buildorder-model")
