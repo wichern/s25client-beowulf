@@ -16,11 +16,14 @@ struct BuildingNote
     {
         Constructed,
         Destroyed,
-        Captured,     /// Military building was captured (player = new owner)
-        Lost,         /// Military building was captured or lost
-        NoRessources, /// Building can't find any more resources
-        LuaOrder,     /// Ordered to build by lua
-        LostLand      /// Lost land to another player's military building
+        Captured,              /// Military building was captured (player = new owner)
+        Lost,                  /// Military building was captured or lost
+        NoRessources,          /// Building can't find any more resources
+        LuaOrder,              /// Ordered to build by lua
+        LostLand,              /// Lost land to another player's military building
+        BuildingSiteAdded,     /// SetBuildingSite successfully placed a building site
+        SetBuildingSiteFailed, /// SetBuildingSite was rejected (invalid location, disabled, etc.)
+        DestructionFailed      /// DestroyBuilding was rejected (e.g. military demolition disabled)
     };
 
     BuildingNote(Type type, unsigned player, const MapPoint& pos, BuildingType bld)

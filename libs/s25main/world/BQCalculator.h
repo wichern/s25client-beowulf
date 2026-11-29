@@ -7,6 +7,7 @@
 #include "World.h"
 #include "helpers/containerUtils.h"
 #include "gameData/TerrainDesc.h"
+#include "nodeObjs/noBase.h"
 
 struct BQCalculator
 {
@@ -15,7 +16,10 @@ struct BQCalculator
     template<typename T_IsOnRoad>
     BuildingQuality operator()(MapPoint pt, T_IsOnRoad isOnRoad, bool flagOnly = false) const;
 
-private:
+protected:
+    virtual BlockingManner getBM(const MapPoint& pt) const {
+        return world.getNO(pt)->getBM();
+    }
     const World& world;
 };
 
@@ -23,7 +27,7 @@ template<typename T_IsOnRoad>
 BuildingQuality BQCalculator::operator()(const MapPoint pt, T_IsOnRoad isOnRoad, const bool flagOnly /*= false*/) const
 {
     // Cannot build on blocking objects
-    if(world.getNO(pt)->getBM() != BlockingManner::None)
+    if(getBM(pt) != BlockingManner::None)
         return BuildingQuality::Nothing;
 
     //////////////////////////////////////////////////////////////////////////
@@ -130,7 +134,7 @@ BuildingQuality BQCalculator::operator()(const MapPoint pt, T_IsOnRoad isOnRoad,
     // Blocking manners of neighbours (cache for reuse)
     helpers::EnumArray<BlockingManner, Direction> neighbourBlocks;
     for(const auto dir : helpers::EnumRange<Direction>{})
-        neighbourBlocks[dir] = world.getNO(neighbours[dir])->getBM();
+        neighbourBlocks[dir] = getBM(neighbours[dir]);
 
     // Don't build anything around charburner piles
     if(helpers::contains(neighbourBlocks, BlockingManner::NothingAround))
@@ -182,7 +186,7 @@ BuildingQuality BQCalculator::operator()(const MapPoint pt, T_IsOnRoad isOnRoad,
     {
         for(unsigned i = 0; i < 12; ++i)
         {
-            BlockingManner bm = world.getNO(world.getNeighbour2(pt, i))->getBM();
+            BlockingManner bm = getBM(world.getNeighbour2(pt, i));
 
             if(bm == BlockingManner::Building)
             {

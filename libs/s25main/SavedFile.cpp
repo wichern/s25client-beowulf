@@ -89,9 +89,9 @@ bool SavedFile::readFileHeader(BinaryFile& file)
                               _("File has an old version and cannot be used (version: %1%.%2%, expected: %3%.%4%)!") :
                               _("File was created with more recent program and cannot be used (version: %1%.%2%, "
                                 "expected: %3%.%4%)!"));
-            lastErrorMsg =
-              (fmt % majorVersion_.value() % minorVersion_.value() % getLatestMajorVersion() % getLatestMinorVersion())
-                .str();
+            lastErrorMsg = (fmt % unsigned(majorVersion_.value()) % unsigned(minorVersion_.value())
+                            % unsigned(getLatestMajorVersion()) % unsigned(getLatestMinorVersion()))
+                             .str();
             return false;
         }
     } catch(const std::runtime_error& e)

@@ -1,0 +1,548 @@
+// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "ai/beowulf/GameObserver.h"
+
+#include "NodalObjectTypes.h"
+#include "RttrForeachPt.h"
+#include "addons/const_addons.h"
+#include "ai/AIInterface.h"
+#include "ai/AIPlayer.h"
+#include "ai/beowulf/BuildLocations.h"
+#include "ai/beowulf/Helper.h"
+#include "buildings/noBuilding.h"
+#include "buildings/nobBaseWarehouse.h"
+#include "buildings/nobHQ.h"
+#include "buildings/nobMilitary.h"
+#include "buildings/nobUsual.h"
+#include "figures/nofFarmer.h"
+#include "figures/nofFarmhand.h"
+#include "figures/nofForester.h"
+#include "figures/nofPassiveSoldier.h"
+#include "pathfinding/PathConditionHuman.h"
+#include "gameTypes/BuildingQuality.h"
+#include "gameData/BuildingConsts.h"
+#include "gameData/BuildingProperties.h"
+#include "gameData/GameConsts.h"
+#include "gameData/JobConsts.h"
+#include "gameData/MapConsts.h"
+
+#include "GamePlayer.h"
+#include "world/GameWorld.h"
+#include "gameTypes/JobTypes.h"
+#include "gameTypes/StatisticTypes.h"
+#include "gameData/MilitaryConsts.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace {
+std::vector<BuildingType> getBuildingsExpectingGood(GoodType good)
+{
+    std::vector<BuildingType> result;
+    for(BuildingType bt : helpers::enumRange<BuildingType>())
+        if(helpers::contains(BLD_WORK_DESC[bt].waresNeeded, good))
+            result.push_back(bt);
+    return result;
+}
+} // namespace
+
+namespace beowulf {
+
+GameObserver::GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf)
+    : world_(world), playerId_(playerId), gf_(gf)
+{}
+
+Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints) const
+{
+    Observation result;
+    fillGenericGlobalState(result);
+    fillPlayerInventory(result);
+
+    beowulf::BuildLocations buildLocations(world_, playerId_, true, MaxBuildLocationCandidates);
+    // Candidates around all warehouses and border military buildings (same for Beowulf and dataset
+    // generation, so the chosen location doesn't influence the candidate set).
+    buildLocations.calculateForPlayer(BUILDING_SIZE[type], BuildingProperties::isMilitary(type));
+
+    // @todo: what are reasonable max values?
+    result.global.push_back(Normalize(buildLocations.getSum(), 0, 500));
+    result.global.push_back(Normalize(buildLocations.getSize(), 0, MaxBuildLocationCandidates));
+
+    // Military buildings can't be placed close to another military building (see
+    // GameWorld::SetBuildingSite); such candidates would always fail. Filtered only here, after the
+    // global features above, so those stay identical to what the bundled models were trained with.
+    std::vector<MapPoint> points;
+    for(const auto& [pt, bq] : buildLocations.getAll())
+    {
+        if(BuildingProperties::isMilitary(type) && world_.isMilitaryBuildingNearNode(pt, playerId_))
+            continue;
+        points.push_back(pt);
+    }
+
+    result.numCandidates = 0;
+    for(const MapPoint& pt : points)
+    {
+        fillBuildLocationsCandidateState(result, pt, type);
+        result.numCandidates++;
+    }
+
+    if(result.numCandidates > 0)
+    {
+        RTTR_Assert(result.candidates.size() % result.numCandidates == 0);
+        result.candidateFeatureDim = result.candidates.size() / result.numCandidates;
+    } else
+        result.candidateFeatureDim = 0;
+
+    if(buildLocationPoints)
+        *buildLocationPoints = std::move(points);
+
+    return result;
+}
+
+Observation GameObserver::BuildOrder() const
+{
+    Observation result;
+    fillGenericGlobalState(result);
+    fillPlayerInventory(result);
+    fillPlayerBuildings(result);
+    fillPlayerTerritory(result);
+    fillPlayerMilitary(result);
+    fillPlayerEconomy(result);
+
+    result.numCandidates = 0;
+    result.candidateFeatureDim = 0;
+
+    return result;
+}
+
+void GameObserver::fillGenericGlobalState(Observation& result) const
+{
+    const auto& world = world_;
+
+    result.global.push_back(Normalize(gf_, 0, MaxEarlyGameDurationGf));
+    result.global.push_back(Normalize(world.getWidth(), 0, MAX_MAP_SIZE));
+    result.global.push_back(Normalize(world.getHeight(), 0, MAX_MAP_SIZE));
+    result.global.push_back(Normalize(world.getNumPlayers(), 0, world.getNumPlayers()));
+}
+
+void GameObserver::fillPlayerInventory(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+
+    const auto& inv = player.getInventory();
+    for(auto good : helpers::enumRange<GoodType>())
+        result.global.push_back(normalizeLog(inv[good], MaxInventoryGoods));
+    for(auto job : helpers::enumRange<Job>())
+        result.global.push_back(normalizeLog(inv[job], MaxInventoryJobs));
+}
+
+void GameObserver::fillPlayerBuildings(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+
+    // getBuildingRegister().getBuildings(bt) only supports "usual" building types (it asserts
+    // otherwise); getBuildingNums() aggregates counts for all categories (usual, warehouses,
+    // military, harbors) and is therefore safe to call for every valid BuildingType.
+    const BuildingCount counts = player.getBuildingRegister().getBuildingNums();
+    for(auto bt : helpers::enumRange<BuildingType>())
+        if(BuildingProperties::isValid(bt))
+            result.global.push_back(normalizeLog(counts.buildings[bt], MaxBuildingsPerType));
+    // Open building sites per type (and in total): without them, a pending site is indistinguishable
+    // from "not built at all", which makes the model order the same building type again and again.
+    for(auto bt : helpers::enumRange<BuildingType>())
+        if(BuildingProperties::isValid(bt))
+            result.global.push_back(normalizeLog(counts.buildingSites[bt], MaxBuildingSitesPerType));
+    result.global.push_back(normalizeLog(static_cast<unsigned>(player.getBuildingRegister().getBuildingSites().size()),
+                                         MaxBuildingSitesTotal));
+}
+
+void GameObserver::fillPlayerMilitary(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+    const auto& buildings = player.getBuildingRegister();
+
+    // Soldiers per rank: in warehouses, then in military buildings
+    const auto& inv = player.getInventory();
+    for(const Job job : SOLDIER_JOBS)
+        result.global.push_back(normalizeLog(inv[job], MaxSoldiersPerRank));
+    std::array<unsigned, NUM_SOLDIER_RANKS> soldiersInBuildings{};
+    // Military buildings per FrontierDistance (Far, Mid, Harbor, Near)
+    helpers::EnumArray<unsigned, FrontierDistance> numByFrontierDistance{};
+    for(const nobMilitary* bld : buildings.getMilitaryBuildings())
+    {
+        ++numByFrontierDistance[bld->getFrontierDistance()];
+        for(const auto& soldier : bld->getTroops())
+            ++soldiersInBuildings[std::min<unsigned>(soldier.getRank(), NUM_SOLDIER_RANKS - 1)];
+    }
+    for(const unsigned num : soldiersInBuildings)
+        result.global.push_back(normalizeLog(num, MaxSoldiersPerRank));
+    for(const unsigned num : numByFrontierDistance)
+        result.global.push_back(normalizeLog(num, MaxMilitaryBuildings));
+
+    // Threat: visible enemy military buildings near own military buildings/warehouses
+    std::vector<MapPoint> ownPositions;
+    for(const nobMilitary* bld : buildings.getMilitaryBuildings())
+        ownPositions.push_back(bld->getPos());
+    for(const nobBaseWarehouse* wh : buildings.getStorehouses())
+        ownPositions.push_back(wh->getPos());
+    unsigned enemyMilitaryNearby = 0;
+    unsigned ownLand = player.getStatisticCurrentValue(StatisticType::Country);
+    unsigned maxEnemyLand = 0;
+    for(unsigned otherId = 0; otherId < world.getNumPlayers(); ++otherId)
+    {
+        const GamePlayer& other = world.getPlayer(otherId);
+        if(otherId == playerId_ || !other.isUsed() || other.isDefeated() || player.isAlly(otherId))
+            continue;
+        maxEnemyLand = std::max(maxEnemyLand, other.getStatisticCurrentValue(StatisticType::Country));
+        for(const nobMilitary* enemyBld : other.getBuildingRegister().getMilitaryBuildings())
+        {
+            const MapPoint enemyPos = enemyBld->getPos();
+            if(world.calcVisiblityWithAllies(enemyPos, playerId_) == Visibility::Invisible)
+                continue;
+            if(std::any_of(ownPositions.begin(), ownPositions.end(), [&](const MapPoint& pos) {
+                   return world.calcDistance(pos, enemyPos) <= EnemyMilitaryNearbyDistance;
+               }))
+                ++enemyMilitaryNearby;
+        }
+    }
+    result.global.push_back(normalizeLog(enemyMilitaryNearby, MaxEnemyMilitaryNearby));
+    // Own share of the land compared to the strongest enemy (0.5 = equal)
+    result.global.push_back(ownLand + maxEnemyLand == 0 ? 0.5f :
+                                                          static_cast<float>(ownLand) / (ownLand + maxEnemyLand));
+}
+
+void GameObserver::fillPlayerEconomy(Observation& result) const
+{
+    const GamePlayer& player = world_.getPlayer(playerId_);
+    const auto& buildings = player.getBuildingRegister();
+    const auto& inv = player.getInventory();
+
+    unsigned unoccupied = 0;
+    // Unoccupied buildings whose worker can't be recruited right now (no worker and no tool in store)
+    unsigned missingTool = 0;
+    unsigned productivitySum = 0;
+    unsigned numOccupied = 0;
+    for(const auto bt : helpers::enumRange<BuildingType>())
+    {
+        if(!BuildingProperties::isValid(bt) || !BuildingProperties::isUsual(bt))
+            continue;
+        for(const nobUsual* bld : buildings.getBuildings(bt))
+        {
+            if(bld->hasWorker())
+            {
+                productivitySum += bld->getProductivity();
+                ++numOccupied;
+                continue;
+            }
+            ++unoccupied;
+            const auto job = BLD_WORK_DESC[bt].job;
+            if(job && inv[*job] == 0)
+            {
+                const auto tool = JOB_CONSTS[*job].tool;
+                if(tool && inv[*tool] == 0)
+                    ++missingTool;
+            }
+        }
+    }
+    unsigned unoccupiedMilitary = 0;
+    for(const nobMilitary* bld : buildings.getMilitaryBuildings())
+    {
+        if(bld->getNumTroops() == 0)
+            ++unoccupiedMilitary;
+    }
+    result.global.push_back(normalizeLog(unoccupied, MaxUnoccupiedBuildings));
+    result.global.push_back(normalizeLog(missingTool, MaxUnoccupiedBuildings));
+    result.global.push_back(normalizeLog(unoccupiedMilitary, MaxUnoccupiedBuildings));
+    result.global.push_back(numOccupied == 0 ? 0.f : Normalize(productivitySum / numOccupied, 0, 100));
+}
+
+void GameObserver::fillPlayerTerritory(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+    const MapPoint hqPos = player.getHQPos();
+
+    // Available raw resources within the player's territory
+    unsigned trees = 0;
+    unsigned animals = 0;
+    unsigned iron = 0;
+    unsigned gold = 0;
+    unsigned coal = 0;
+    unsigned granite = 0;
+    unsigned water = 0;
+    unsigned fish = 0;
+
+    // Available build locations per BuildingQuality within the player's territory
+    unsigned bqFlag = 0;
+    unsigned bqMine = 0;
+    unsigned bqHut = 0;
+    unsigned bqHouse = 0;
+    unsigned bqCastle = 0;
+    unsigned bqHarbor = 0;
+
+    unsigned distanceToNearestEnemy = std::numeric_limits<unsigned>::max();
+
+    RTTR_FOREACH_PT(MapPoint, world.getSize())
+    {
+        const MapNode& node = world.getNode(pt);
+        if(node.owner == playerOwner)
+        {
+            const Resource resource = node.resources;
+            switch(resource.getType())
+            {
+                case ResourceType::Iron: iron += resource.getAmount(); break;
+                case ResourceType::Gold: gold += resource.getAmount(); break;
+                case ResourceType::Coal: coal += resource.getAmount(); break;
+                case ResourceType::Granite: granite += resource.getAmount(); break;
+                case ResourceType::Water: water += resource.getAmount(); break;
+                case ResourceType::Fish: fish += resource.getAmount(); break;
+                case ResourceType::Nothing: break;
+            }
+
+            if(const auto* obj = world.getNO(pt))
+            {
+                if(obj->getType() == NodalObjectType::Tree)
+                    ++trees;
+                else if(obj->getType() == NodalObjectType::Animal)
+                    ++animals;
+            }
+
+            switch(world.getBQ(pt, playerId_))
+            {
+                case BuildingQuality::Flag: ++bqFlag; break;
+                case BuildingQuality::Mine: ++bqMine; break;
+                case BuildingQuality::Hut: ++bqHut; break;
+                case BuildingQuality::House: ++bqHouse; break;
+                case BuildingQuality::Castle: ++bqCastle; break;
+                case BuildingQuality::Harbor: ++bqHarbor; break;
+                case BuildingQuality::Nothing: break;
+            }
+        } else if(node.owner != 0)
+            distanceToNearestEnemy = std::min(distanceToNearestEnemy, world.calcDistance(hqPos, pt));
+    }
+
+    result.global.push_back(Normalize(trees, 0, MaxTerritoryObjectCount));
+    result.global.push_back(Normalize(animals, 0, MaxTerritoryObjectCount));
+    result.global.push_back(Normalize(iron, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(gold, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(coal, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(granite, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(water, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(Normalize(fish, 0, MaxTerritoryResourceAmount));
+
+    result.global.push_back(Normalize(bqFlag, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqMine, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHut, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHouse, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqCastle, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(Normalize(bqHarbor, 0, MaxBuildLocationsPerQuality));
+
+    result.global.push_back(Normalize(distanceToNearestEnemy, 0, MAX_MAP_SIZE));
+}
+
+void GameObserver::fillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+
+    // Distance to HQ
+    unsigned distance = world.calcDistance(pt, player.getHQPos());
+    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToHQ));
+
+    // Distance to nearest building of the same type
+    distance = distanceToNearest(pt, playerId_, {type});
+    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+
+    // Distance to nearest building that consumes the goods produced by this building type
+    if(holds_alternative<GoodType>(BLD_WORK_DESC[type].producedWare))
+    {
+        const GoodType producedGood = get<GoodType>(BLD_WORK_DESC[type].producedWare);
+        const auto consumingBuildingTypes = getBuildingsExpectingGood(producedGood);
+        distance = distanceToNearest(pt, playerId_, consumingBuildingTypes);
+        result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+    } else
+        result.candidates.push_back(-1.0f); // no producing building
+
+    // Distance to nearest warehouse
+    static const std::vector<BuildingType> warehouseTypes = {BuildingType::Headquarters, BuildingType::HarborBuilding,
+                                                             BuildingType::Storehouse};
+    distance = distanceToNearest(pt, playerId_, warehouseTypes);
+    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+
+    // Distance to nearest farm
+    distance = distanceToNearest(pt, playerId_, {BuildingType::Farm});
+    result.candidates.push_back(Normalize(distance, 0, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Farmer) + 2));
+
+    // In case the building needs raw materials, get the available materials in the surrounding area
+    unsigned numResources = availableResources(pt, type);
+    result.candidates.push_back(Normalize(numResources, 0, MaxResources));
+
+    // collect stats about sourrounding (BuildingQualities, Visible vs Fogged, enemy buildings, etc.)
+    unsigned foggedCount = 0;
+    unsigned enemyTerritory = 0;
+    unsigned ownedTerritory = 0;
+    unsigned distanceToEnemy = std::numeric_limits<unsigned>::max();
+    unsigned distanceToBorder = std::numeric_limits<unsigned>::max();
+    unsigned distanceToNearestEnemyMilitary = std::numeric_limits<unsigned>::max();
+    unsigned distanceToNearestEnemyCatapult = std::numeric_limits<unsigned>::max();
+    unsigned distanceToNearestMilitary = std::numeric_limits<unsigned>::max();
+    const auto& pointsInRadius = world.getPointsInRadius(pt, 10);
+    for(const MapPoint& nb : pointsInRadius)
+    {
+        const MapNode& node = world.getNode(nb);
+        if(world.calcVisiblityWithAllies(nb, playerId_) == Visibility::FogOfWar)
+            foggedCount++;
+        if(node.owner == playerOwner)
+            ownedTerritory++;
+        else if(node.owner != 0)
+        {
+            enemyTerritory++;
+            distanceToEnemy = std::min(distanceToEnemy, world.calcDistance(pt, nb));
+        } else
+            distanceToBorder = std::min(distanceToBorder, world.calcDistance(pt, nb));
+
+        const auto* building = world.getSpecObj<noBuilding>(nb);
+        if(building)
+        {
+            const unsigned distance = world.calcDistance(pt, nb);
+            if(BuildingProperties::isMilitary(building->getBuildingType()))
+                distanceToNearestMilitary = std::min(distanceToNearestMilitary, distance);
+            if(building->getPlayer() != playerId_)
+            {
+                if(BuildingProperties::isMilitary(building->getBuildingType()))
+                    distanceToNearestEnemyMilitary = std::min(distanceToNearestEnemyMilitary, distance);
+                else if(building->getBuildingType() == BuildingType::Catapult)
+                    distanceToNearestEnemyCatapult = std::min(distanceToNearestEnemyCatapult, distance);
+            }
+        }
+    }
+    result.candidates.push_back(Normalize(foggedCount, 0, pointsInRadius.size()));
+    result.candidates.push_back(Normalize(ownedTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(Normalize(enemyTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(Normalize(distanceToEnemy, 0, MaxDistanceToNearestEnemyBorder));
+    result.candidates.push_back(Normalize(distanceToBorder, 0, MaxDistanceToBorder));
+    result.candidates.push_back(Normalize(distanceToNearestEnemyMilitary, 0, MaxDistanceToNearestEnemyMilitary));
+    result.candidates.push_back(Normalize(distanceToNearestEnemyCatapult, 0, MaxDistanceToNearestEnemyCatapult));
+    result.candidates.push_back(Normalize(distanceToNearestMilitary, 0, MaxDistanceToNearestMilitary));
+}
+
+float GameObserver::normalizeLog(unsigned value, unsigned max)
+{
+    return std::min(1.f, static_cast<float>(std::log1p(value) / std::log1p(max)));
+}
+
+float GameObserver::Normalize(unsigned value, unsigned min, unsigned max) const
+{
+    if(value < min)
+        return 0.0f;
+    if(value > max)
+        return 1.0f;
+    return static_cast<float>(value - min) / static_cast<float>(max - min);
+}
+
+unsigned GameObserver::distanceToNearest(const MapPoint& pt, uint8_t playerId,
+                                         const std::vector<BuildingType>& buildingTypes) const
+{
+    unsigned distance = std::numeric_limits<unsigned>::max();
+    for(const BuildingType buildingType : buildingTypes)
+        if(BuildingProperties::isUsual(buildingType))
+            for(const auto* bld : world_.getPlayer(playerId).getBuildingRegister().getBuildings(buildingType))
+                distance = std::min(distance, world_.calcDistance(pt, bld->getPos()));
+    return distance;
+}
+
+unsigned GameObserver::availableResources(const MapPoint& pt, BuildingType type) const
+{
+    const auto& world = world_;
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+
+    switch(type)
+    {
+        case BuildingType::Woodcutter:
+            return availableWalkableResources(pt, ResourceType::Nothing, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Woodcutter));
+        case BuildingType::Fishery:
+            return availableWalkableResources(pt, ResourceType::Fish, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Fisher));
+        case BuildingType::Quarry:
+            return availableWalkableResources(pt, ResourceType::Granite, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Stonemason));
+        case BuildingType::IronMine: return availableResources(pt, ResourceType::Iron, 2);
+        case BuildingType::GoldMine: return availableResources(pt, ResourceType::Gold, 2);
+        case BuildingType::CoalMine: return availableResources(pt, ResourceType::Coal, 2);
+        case BuildingType::Well: return availableResources(pt, ResourceType::Water, 2);
+        case BuildingType::Vineyard:
+            return availableResources(pt, ResourceType::Nothing, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Winegrower));
+        case BuildingType::Farm:
+        {
+            PathConditionHuman walkable(world);
+            unsigned radius = nofFarmhand::getWorkRadius(world_.getGGS(), Job::Farmer);
+            unsigned amount = 0;
+            depthFirstSearch(
+              world, pt,
+              [&](const MapPoint& pt2, Direction dir) {
+                  if(world.calcDistance(pt, pt2) > radius)
+                      return false;
+                  return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+              },
+              [&](const MapPoint& pt2) {
+                  if(world.getNode(pt2).owner != playerOwner)
+                      return;
+                  if(nofFarmer::getNewFieldPointQuality(world, pt2) == nofFarmhand::PointQuality::Class2)
+                      ++amount;
+              });
+            return amount;
+        }
+        default: return 0;
+    }
+}
+
+unsigned GameObserver::availableResources(const MapPoint& pt, ResourceType type, unsigned radius) const
+{
+    unsigned amount = 0;
+    for(const MapPoint& curPt : world_.getPointsInRadiusWithCenter(pt, radius))
+    {
+        const Resource resource = world_.getNode(curPt).resources;
+        if(type == ResourceType::Nothing)
+        {
+            if(resource.getType() == ResourceType::Nothing)
+                ++amount;
+        } else if(resource.getType() == type)
+            amount += resource.getAmount();
+    }
+    return amount;
+}
+
+unsigned GameObserver::availableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const
+{
+    const auto& world = world_;
+    PathConditionHuman walkable(world);
+    unsigned amount = 0;
+
+    depthFirstSearch(
+      world, pt,
+      [&](const MapPoint& pt2, Direction dir) {
+          if(world.calcDistance(pt, pt2) > radius)
+              return false;
+          return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+      },
+      [&](const MapPoint& pt2) {
+          if(type == ResourceType::Nothing)
+          {
+              if(world.getNO(pt2) && world.getNO(pt2)->getType() == NodalObjectType::Tree)
+                  ++amount;
+              return;
+          }
+
+          const Resource resource = world.getNode(pt2).resources;
+          if(resource.getType() == type)
+              amount += resource.getAmount();
+      });
+
+    return amount;
+}
+
+} // namespace beowulf

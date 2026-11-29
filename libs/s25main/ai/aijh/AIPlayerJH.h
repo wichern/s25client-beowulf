@@ -11,6 +11,7 @@
 #include "helpers/OptionalEnum.h"
 #include "gameTypes/MapCoordinates.h"
 #include <boost/container/static_vector.hpp>
+#include <functional>
 #include <list>
 #include <memory>
 #include <queue>
@@ -49,6 +50,16 @@ public:
 
     void runGF(unsigned gf, bool gfisnwf) override;
     void onChatMessage(unsigned sendPlayerId, ChatDestination, const std::string& msg) override;
+
+    /// Experiment hook (beowulf-battle --ai aijh+blmodel): once findPositionForBuildingAround
+    /// found a valid spot for `type` (so AIJH's own feasibility checks passed), the override replaces
+    /// it; an invalid point means "no spot" (the job fails like when AIJH finds none). Unset (default)
+    /// = plain AIJH.
+    using PositionOverride = std::function<MapPoint(BuildingType type, const MapPoint& aijhChoice)>;
+    void setPositionOverride(PositionOverride positionOverride) { positionOverride_ = std::move(positionOverride); }
+    /// Experiment hook (beowulf-battle --ai aijh+bomodel): called at the start of every runGF of an
+    /// undefeated AIJH, before its own logic. Unset (default) = plain AIJH.
+    void setGFCallback(std::function<void(unsigned gf)> gfCallback) { gfCallback_ = std::move(gfCallback); }
 
     /// Test whether the player should resign or not
     bool testDefeat();
@@ -238,6 +249,8 @@ private:
 
     Subscription subBuilding, subExpedition, subResource, subRoad, subShip, subBQ;
     std::vector<MapPoint> nodesWithOutdatedBQ;
+    PositionOverride positionOverride_;
+    std::function<void(unsigned gf)> gfCallback_;
 };
 
 } // namespace AIJH

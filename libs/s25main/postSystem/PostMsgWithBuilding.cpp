@@ -11,7 +11,7 @@ PostMsgWithBuilding::PostMsgWithBuilding(unsigned sendFrame, const std::string& 
 {}
 
 PostMsgWithBuilding::PostMsgWithBuilding(unsigned sendFrame, const std::string& text, PostCategory cat,
-                                         BuildingType bld, Nation nation, const MapPoint& pos /*= MapPoint::Invalid()*/)
+                                         BuildingType bld, Nation nation, const MapPoint& pos /*= MapPoint::invalid()*/)
     : PostMsg(sendFrame, text, cat, pos), bldType(bld), nation(nation)
 {}
 

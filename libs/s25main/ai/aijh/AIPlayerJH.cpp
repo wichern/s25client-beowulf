@@ -74,6 +74,11 @@ void handleBuildingNote(AIEventManager& eventMgr, const BuildingNote& note)
         case BuildingNote::LuaOrder:
             ev = std::make_unique<AIEvent::Building>(EventType::LuaConstructionOrder, note.pos, note.bld);
             break;
+        // AIJH doesn't need these (it tracks building-site placement synchronously via
+        // AIConstruction::ConstructionOrdered instead of waiting for a notification), so just ignore them.
+        case BuildingNote::BuildingSiteAdded:
+        case BuildingNote::SetBuildingSiteFailed:
+        case BuildingNote::DestructionFailed: return;
         default: RTTR_Assert(false); return;
     }
     eventMgr.addAIEvent(std::move(ev));
@@ -224,6 +229,9 @@ void AIPlayerJH::runGF(const unsigned gf, bool gfisnwf)
 
     if(testDefeat())
         return;
+
+    if(gfCallback_)
+        gfCallback_(gf);
     if(!isInitGfCompleted)
     {
         initStoreAndMilitarylists();
@@ -1008,6 +1016,8 @@ MapPoint AIPlayerJH::findPositionForBuildingAround(BuildingType type, const MapP
             break;
         default: foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius); break;
     }
+    if(positionOverride_ && foundPos.isValid())
+        foundPos = positionOverride_(type, foundPos);
     return foundPos;
 }
 

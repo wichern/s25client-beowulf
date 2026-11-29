@@ -21,6 +21,7 @@ struct Deserializer : s25util::VersionedDeserializer<Deserializer>
     static unsigned getCurrentVersion();
 };
 
+class GameCommandViewer;
 class GameCommand;
 // Use this for safely using Pointers to GameCommands
 using GameCommandPtr = boost::intrusive_ptr<GameCommand>;
@@ -75,6 +76,7 @@ private:
     /// Type of this command
     GCType gcType;
     unsigned refCounter_;
+    friend class GameCommandViewer;
     friend void intrusive_ptr_add_ref(GameCommand* x);
     friend void intrusive_ptr_release(GameCommand* x);
 
@@ -121,4 +123,5 @@ inline void intrusive_ptr_release(GameCommand* x)
 // Only factory classes should be in here
 #define GC_FRIEND_DECL        \
     friend class GameCommand; \
+    friend class ::gc::GameCommandViewer; \
     friend class ::GameCommandFactory

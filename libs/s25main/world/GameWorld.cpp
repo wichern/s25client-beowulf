@@ -131,23 +131,35 @@ void GameWorld::setPointRoad(MapPoint pt, const Direction dir, const PointRoad t
 void GameWorld::SetBuildingSite(const BuildingType type, const MapPoint pt, const unsigned char player)
 {
     if(!getPlayer(player).isBuildingEnabled(type))
+    {
+        getNotifications().publish(BuildingNote(BuildingNote::SetBuildingSiteFailed, player, pt, type));
         return;
+    }
 
     // Gucken, ob das Gebäude hier überhaupt noch gebaut wrden kann
     if(!canUseBq(getBQ(pt, player), BUILDING_SIZE[type]))
+    {
+        getNotifications().publish(BuildingNote(BuildingNote::SetBuildingSiteFailed, player, pt, type));
         return;
+    }
 
     // Wenn das ein Militärgebäude ist und andere Militärgebäude bereits in der Nähe sind, darf dieses nicht gebaut
     // werden
     if(BuildingProperties::isMilitary(type))
     {
         if(isMilitaryBuildingNearNode(pt, player))
+        {
+            getNotifications().publish(BuildingNote(BuildingNote::SetBuildingSiteFailed, player, pt, type));
             return;
+        }
     }
 
     // Prüfen ob Katapult und ob Katapult erlaubt ist
     if(type == BuildingType::Catapult && !getPlayer(player).canBuildCatapult())
+    {
+        getNotifications().publish(BuildingNote(BuildingNote::SetBuildingSiteFailed, player, pt, type));
         return;
+    }
 
     destroyNO(pt, false);
 
@@ -158,6 +170,8 @@ void GameWorld::SetBuildingSite(const BuildingType type, const MapPoint pt, cons
 
     // Bauplätze drumrum neu berechnen
     recalcBQAroundPointBig(pt);
+
+    getNotifications().publish(BuildingNote(BuildingNote::BuildingSiteAdded, player, pt, type));
 }
 
 void GameWorld::DestroyBuilding(const MapPoint pt, const unsigned char player)
@@ -170,14 +184,21 @@ void GameWorld::DestroyBuilding(const MapPoint pt, const unsigned char player)
 
         // Ist das Gebäude auch von dem Spieler, der es abreißen will?
         if(nbb->getPlayer() != player)
+        {
+            getNotifications().publish(BuildingNote(BuildingNote::DestructionFailed, player, pt, nbb->getBuildingType()));
             return;
+        }
 
         // Militärgebäude?
         if(nbb->getGOT() == GO_Type::NobMilitary)
         {
             // Darf das Gebäude abgerissen werden?
             if(!static_cast<nobMilitary*>(nbb)->isDemolitionAllowed())
+            {
+                getNotifications().publish(
+                  BuildingNote(BuildingNote::DestructionFailed, player, pt, nbb->getBuildingType()));
                 return;
+            }
         }
 
         destroyNO(pt);

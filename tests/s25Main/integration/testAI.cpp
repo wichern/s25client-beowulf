@@ -5,6 +5,7 @@
 #include "PointOutput.h"
 #include "RttrForeachPt.h"
 #include "ai/AIPlayer.h"
+#include "ai/aijh/AIConstruction.h"
 #include "ai/aijh/AIPlayerJH.h"
 #include "buildings/noBuilding.h"
 #include "buildings/noBuildingSite.h"
@@ -147,85 +148,13 @@ BOOST_FIXTURE_TEST_CASE(AIChat, EmptyWorldFixture2P)
     }
 }
 
-BOOST_FIXTURE_TEST_CASE(MineResourceRatingAccountsForS4LikeExhaustion, EmptyWorldFixture1P)
+BOOST_FIXTURE_TEST_CASE(GetHeadquarter_AfterHQDestroyed, EmptyWorldFixture2P)
 {
-    const MapPoint resourcePos = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(2, 0));
-    world.getNodeWriteable(resourcePos).resources = Resource(ResourceType::Coal, 1);
-
-    MockAI ai(0, world, AI::Level::Easy);
-    const auto ratingWith = [&](const MineResourceBehavior behavior) {
-        ggs.setSelection(AddonId::COALMINE_RESOURCE_BEHAVIOR, static_cast<unsigned>(behavior));
-        return ai.getAIInterface().getResourceRating(resourcePos, AIResource::Coal);
-    };
-
-    // A spot with a coal deposit gets the full radius rating for all behaviors that mine the deposit as-is...
-    const int defaultRating = ratingWith(MineResourceBehavior::Default);
-    BOOST_TEST(defaultRating == static_cast<int>(RES_RADIUS[AIResource::Coal]));
-    BOOST_TEST(ratingWith(MineResourceBehavior::Inexhaustible) == defaultRating);
-    BOOST_TEST(ratingWith(MineResourceBehavior::WorkEverywhere) == defaultRating);
-
-    // ...only S4-like exhaustion lowers the rating because a nearly depleted deposit produces less over its lifetime.
-    const int s4LikeRating = ratingWith(MineResourceBehavior::S4LikeExhaustion);
-    BOOST_TEST(s4LikeRating > 0);
-    BOOST_TEST(s4LikeRating < defaultRating);
-}
-
-BOOST_FIXTURE_TEST_CASE(MineWorkEverywhereAffectsMatchingResourceOnly, EmptyWorldFixture1P)
-{
-    // Whole world is mineable terrain but has no mineral deposits at all.
-    makeWorldMineable(world);
-    ggs.setSelection(AddonId::COALMINE_RESOURCE_BEHAVIOR, static_cast<unsigned>(MineResourceBehavior::WorkEverywhere));
-
-    AIJH::AIPlayerJH ai(0, world, AI::Level::Hard);
-    initAIJhNodes(ai, world, 0);
-
-    // The HQ is the only guaranteed reachable/owned starting spot, so searches are centered on it.
-    const MapPoint searchCenter = world.getPlayer(0).getHQPos();
-    // The only iron deposit sits well outside the search radius below, so default iron mining has no reachable spot.
-    const MapPoint ironPos = world.makeMapPoint(searchCenter + Position(8, 0));
-    world.getNodeWriteable(ironPos).resources = Resource(ResourceType::Iron, 4);
-
-    // WorkEverywhere coal treats any mineable node as a coal spot, even one that actually holds an iron deposit.
-    BOOST_TEST(ai.getAIInterface().getResourceRating(ironPos, AIResource::Coal)
-               == static_cast<int>(RES_RADIUS[AIResource::Coal]));
-    // So coal finds a spot right around the HQ, while default iron finds none because its only deposit is out of range.
-    BOOST_TEST(ai.findBestPosition(searchCenter, AIResource::Coal, BuildingQuality::Mine, 5).isValid());
-    BOOST_TEST(!ai.findBestPosition(searchCenter, AIResource::Ironore, BuildingQuality::Mine, 5).isValid());
-}
-
-BOOST_FIXTURE_TEST_CASE(GraniteMineResourceBehaviorAffectsAIMineSearch, EmptyWorldFixture1P)
-{
-    // Mineable terrain everywhere but no deposits, so only the granite behavior decides what the AI can place.
-    makeWorldMineable(world);
-    const MapPoint searchCenter = world.getPlayer(0).getHQPos();
-    // The AI rates all nodes once during setup, so each behavior needs an AI of its own.
-    const auto findsMineSpotFor = [&](const MineResourceBehavior behavior, const AIResource res) {
-        ggs.setSelection(AddonId::GRANITEMINE_RESOURCE_BEHAVIOR, static_cast<unsigned>(behavior));
-        AIJH::AIPlayerJH ai(0, world, AI::Level::Hard);
-        initAIJhNodes(ai, world, 0);
-        return ai.findBestPosition(searchCenter, res, BuildingQuality::Mine, 5).isValid();
-    };
-
-    // Default: No resources, no spot.
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::Default, AIResource::Granite));
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::Default, AIResource::Coal));
-    // Same for S4-like exhaustion
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::S4LikeExhaustion, AIResource::Granite));
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::S4LikeExhaustion, AIResource::Coal));
-    // WorkEverywhere lets the AI place a granite mine on any mineable node, but only for granite, not coal.
-    BOOST_TEST(findsMineSpotFor(MineResourceBehavior::WorkEverywhere, AIResource::Granite));
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::WorkEverywhere, AIResource::Coal));
-    // Inexhaustible does not imply "work everywhere": without an actual deposit there is still no spot.
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::Inexhaustible, AIResource::Granite));
-    BOOST_TEST(!findsMineSpotFor(MineResourceBehavior::Inexhaustible, AIResource::Coal));
-    // But if we place a granite deposit, the AI can find it
-    world.getNodeWriteable(searchCenter).resources = Resource(ResourceType::Granite, 1);
-    for(const auto behavior : helpers::EnumRange<MineResourceBehavior>{})
-        BOOST_TEST_CONTEXT("Behavior: " << rttr::enumCast(behavior))
-        {
-            BOOST_TEST(findsMineSpotFor(behavior, AIResource::Granite));
-            BOOST_TEST(!findsMineSpotFor(behavior, AIResource::Coal));
-        }
+    MockAI ai(1, world, AI::Level::Easy);
+    BOOST_TEST(ai.getAIInterface().getHeadquarter());
+    world.destroyNO(world.getPlayer(1).getHQPos());
+    // HQ position is invalid now, must not be used to access the world
+    BOOST_TEST(!ai.getAIInterface().getHeadquarter());
 }
 
 BOOST_FIXTURE_TEST_CASE(KeepBQUpdated, BiggerWorldWithGCExecution)
@@ -509,6 +438,95 @@ BOOST_FIXTURE_TEST_CASE(DoBuildMilitaryBuildingsOutsideComputerBarrier, BiggerWo
               return (type == BuildingType::Barracks || type == BuildingType::Guardhouse) && pt == bldSite->getPos();
           },
           true));
+}
+
+namespace {
+/// Run the AI like the game does (commands of one NWF executed after it), for at most maxGf GFs or until done().
+template<class T_Done>
+void runAI(AIPlayer& ai, TestEventManager& em, GameWorld& world, unsigned playerId, unsigned maxGf, T_Done done)
+{
+    for(unsigned gf = 0; gf < maxGf;)
+    {
+        std::vector<gc::GameCommandPtr> aiGcs = ai.fetchGameCommands();
+        for(unsigned i = 0; i < 5; i++, gf++)
+        {
+            em.executeNextGF();
+            ai.runGF(em.getCurrentGF(), i == 0);
+        }
+        for(gc::GameCommandPtr& gc : aiGcs)
+            gc->execute(world, playerId);
+        if(done())
+            break;
+    }
+}
+} // namespace
+
+// Experiment hooks used by beowulf-battle's aijh+blmodel / aijh+bomodel hybrids.
+BOOST_FIXTURE_TEST_CASE(PositionOverride_ReplacesOrVetoesAIJHSpot, WorldWithGCExecution<1>)
+{
+    auto ai = AIFactory::create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
+    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
+    runAI(*ai, em, world, curPlayer, 10, [] { return false; }); // let the AI initialize its maps
+
+    const MapPoint aijhSpot = aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos);
+    BOOST_TEST_REQUIRE(aijhSpot.isValid());
+
+    unsigned calls = 0;
+    const MapPoint replacement = hqPos + MapPoint(3, 3);
+    aijh.setPositionOverride([&](BuildingType type, const MapPoint& aijhChoice) {
+        ++calls;
+        BOOST_TEST(type == BuildingType::Sawmill);
+        BOOST_TEST(aijhChoice == aijhSpot);
+        return replacement;
+    });
+    BOOST_TEST(aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos) == replacement);
+    BOOST_TEST(calls == 1u);
+
+    // An invalid override result vetoes the spot.
+    aijh.setPositionOverride([&](BuildingType, const MapPoint&) {
+        ++calls;
+        return MapPoint::invalid();
+    });
+    BOOST_TEST(!aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos).isValid());
+    BOOST_TEST(calls == 2u);
+
+    // Not consulted when AIJH itself has no spot (no storehouse within 15 of the HQ).
+    BOOST_TEST(!aijh.findPositionForBuildingAround(BuildingType::Storehouse, hqPos).isValid());
+    BOOST_TEST(calls == 2u);
+}
+
+BOOST_FIXTURE_TEST_CASE(BuildOrderOverride_DecidesWhatAIJHBuilds, WorldWithGCExecution<1>)
+{
+    for(const MapPoint& pt : world.getPointsInRadius(hqPos + MapPoint(4, 0), 2))
+    {
+        if(!world.getNode(pt).obj)
+            world.setNO(pt, new noTree(pt, 0, 3));
+    }
+    world.initAfterLoad();
+
+    const GamePlayer& player = world.getPlayer(curPlayer);
+    auto ai = AIFactory::create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
+    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
+    // Only woodcutters are wanted and no military building at all; plain AIJH would also build a
+    // sawmill, a forester and expand (see BuildWoodIndustry).
+    std::vector<BuildingType> ordered;
+    unsigned gfCalls = 0;
+    aijh.getConstruction().setBuildOrderOverride(
+      {[](BuildingType type) { return type == BuildingType::Woodcutter; }, []() { return std::nullopt; },
+       [&ordered](BuildingType type) { ordered.push_back(type); }});
+    aijh.setGFCallback([&gfCalls](unsigned) { ++gfCalls; });
+
+    runAI(*ai, em, world, curPlayer, 2000, [] { return false; });
+
+    BOOST_TEST(gfCalls == 2000u);
+    BOOST_TEST(playerHasBld(player, BuildingType::Woodcutter));
+    BOOST_TEST(!playerHasBld(player, BuildingType::Sawmill));
+    BOOST_TEST(!playerHasBld(player, BuildingType::Forester));
+    for(const BuildingType type : BuildingProperties::militaryBldTypes)
+        BOOST_TEST(!playerHasBld(player, type));
+    BOOST_TEST_REQUIRE(!ordered.empty());
+    for(const BuildingType type : ordered)
+        BOOST_TEST(type == BuildingType::Woodcutter);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -218,7 +218,7 @@ bool Replay::loadHeader(const boost::filesystem::path& filepath)
         {
             lastErrorMsg =
               helpers::format(_("Cannot play replay created with a more recent version (Current: %1%, Replay: %2%)"),
-                              currentReplayDataVersion, subVersion_);
+                              unsigned(currentReplayDataVersion), unsigned(subVersion_));
             return false;
         }
 
@@ -230,7 +230,7 @@ bool Replay::loadHeader(const boost::filesystem::path& filepath)
         {
             lastErrorMsg =
               helpers::format(_("Cannot play replay created with a more recent GC version (Current: %1%, Replay: %2%)"),
-                              gc::Deserializer::getCurrentVersion(), gcVersion_);
+                              gc::Deserializer::getCurrentVersion(), unsigned(gcVersion_));
             return false;
         }
 
