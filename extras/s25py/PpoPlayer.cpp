@@ -118,7 +118,7 @@ void PpoPlayer::raiseBuildOrderDecision(unsigned gf)
     pending_ = PendingDecision{};
     pending_.type = PendingDecisionType::BuildOrder;
     pending_.gf = gf;
-    pending_.observation = observer.BuildOrder();
+    pending_.observation = observer.observeBuildOrder();
 
     // Compute the action mask: one entry per BuildingType + a trailing noOp class.
     const unsigned numTypes = helpers::NumEnumValues_v<BuildingType>;
@@ -189,7 +189,7 @@ void PpoPlayer::resolveBuildOrder(int choice)
 
     const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
     std::vector<MapPoint> candidatePoints;
-    beowulf::Observation obs = observer.BuildLocations(type, &candidatePoints);
+    beowulf::Observation obs = observer.observeBuildLocations(type, &candidatePoints);
     // Like beowulf::Beowulf::selectBuildLocation: drop candidates conflicting with a site queued
     // earlier (not executed yet), otherwise multi-builds within one interval pick overlapping
     // spots that silently fail once executed.
@@ -344,7 +344,7 @@ void PpoPlayer::onNotification(const RoadNote& note)
 beowulf::Observation PpoPlayer::observeGlobal(unsigned gf) const
 {
     const beowulf::GameObserver observer(static_cast<const GameWorld&>(gwb), playerId, gf);
-    return observer.BuildOrder();
+    return observer.observeBuildOrder();
 }
 
 } // namespace s25py

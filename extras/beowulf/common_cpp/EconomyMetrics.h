@@ -63,7 +63,7 @@ float computeWeightedPotential(const std::vector<float>& metrics,
 /// @brief Collects EconomyMetric values for all players.
 ///
 /// The game only keeps per-step production counts (reset every statistic step, i.e. every 30 s of
-/// game time), so the tracker accumulates them into running totals. Update() must therefore be
+/// game time), so the tracker accumulates them into running totals. update() must therefore be
 /// called at least once per statistic step, e.g. every decision interval.
 class EconomyMetricsTracker
 {
@@ -71,10 +71,10 @@ public:
     explicit EconomyMetricsTracker(unsigned numPlayers);
 
     /// Accumulate the production of all statistic steps finished since the last call.
-    void Update(const GameWorldBase& world);
+    void update(const GameWorldBase& world);
 
-    /// Current metric values of 'playerId' in EconomyMetric order. Call Update() first.
-    std::vector<float> Get(const GameWorldBase& world, unsigned playerId) const;
+    /// Current metric values of 'playerId' in EconomyMetric order. Call update() first.
+    std::vector<float> get(const GameWorldBase& world, unsigned playerId) const;
 
 private:
     struct PlayerState

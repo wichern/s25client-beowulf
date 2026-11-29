@@ -23,7 +23,7 @@ void DeconstructionPlanner::onNoMoreResources(const MapPoint& pt, BuildingType t
         return;
     if(type == BuildingType::Woodcutter && isWoodcutterSupportedByForester(pt))
         return;
-    Demolish(pt);
+    demolish(pt);
 }
 
 bool DeconstructionPlanner::isWoodcutterSupportedByForester(const MapPoint& pt) const
@@ -49,7 +49,7 @@ bool DeconstructionPlanner::isWoodcutterSupportedByForester(const MapPoint& pt) 
     return false;
 }
 
-void DeconstructionPlanner::Demolish(const MapPoint& pt)
+void DeconstructionPlanner::demolish(const MapPoint& pt)
 {
     const auto* building = aii_.gwb.getSpecObj<noBuilding>(pt);
     if(!building)

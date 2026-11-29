@@ -90,7 +90,7 @@ BOOST_AUTO_TEST_CASE(LoadAndForward)
     const boost::filesystem::path file = writeTinyModel();
 
     beowulf::BuildOrderModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
     BOOST_TEST(model.isLoaded());
     BOOST_TEST(model.getGlobalDim() == 2u);
     BOOST_TEST(model.getNumBuildingTypes() == 3u);
@@ -119,7 +119,7 @@ BOOST_AUTO_TEST_CASE(RejectsMismatchedObservation)
 {
     const boost::filesystem::path file = writeTinyModel();
     beowulf::BuildOrderModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
 
     beowulf::Observation obs;
     obs.global = {1.f}; // wrong global dim
@@ -134,7 +134,7 @@ BOOST_AUTO_TEST_CASE(NoOpDeterminesBuildProbability)
 {
     const boost::filesystem::path file = writeNoOpModel();
     beowulf::BuildOrderModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
     BOOST_TEST(model.hasNoOp());
 
     beowulf::Observation obs;
@@ -166,7 +166,7 @@ BOOST_AUTO_TEST_CASE(BuildProbabilityWithoutNoOp)
 {
     const boost::filesystem::path file = writeTinyModel();
     beowulf::BuildOrderModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
     BOOST_TEST(!model.hasNoOp());
     BOOST_TEST(model.buildProbability({1.f, 2.f, 3.f}) == 1.f);
     BOOST_TEST(model.buildProbability({}) == 0.f);
@@ -176,7 +176,7 @@ BOOST_AUTO_TEST_CASE(BuildProbabilityWithoutNoOp)
 BOOST_AUTO_TEST_CASE(FailsOnMissingFile)
 {
     beowulf::BuildOrderModel model;
-    BOOST_TEST(!model.Load(boost::filesystem::temp_directory_path() / "does-not-exist-bwbo.bin"));
+    BOOST_TEST(!model.load(boost::filesystem::temp_directory_path() / "does-not-exist-bwbo.bin"));
     BOOST_TEST(!model.isLoaded());
 }
 

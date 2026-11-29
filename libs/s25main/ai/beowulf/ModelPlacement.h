@@ -25,15 +25,15 @@ namespace beowulf {
 class ModelPlacement
 {
 public:
-    bool Load(const boost::filesystem::path& file) { return model_.Load(file); }
+    bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
 
     /// Best-scored candidate for `type`, skipping points within distance 2 of a spot this object
     /// returned in the last PendingGf GFs (an ordered building site only appears in the world a few
     /// GFs later, so it isn't excluded from the candidates yet). Invalid if there is no candidate.
-    MapPoint Select(const GameWorld& world, unsigned char playerId, BuildingType type);
+    MapPoint select(const GameWorld& world, unsigned char playerId, BuildingType type);
 
-    /// How often Select() found a spot / had none (then the caller builds nothing there).
+    /// How often select() found a spot / had none (then the caller builds nothing there).
     unsigned numSelected() const { return numSelected_; }
     unsigned numFallbacks() const { return numFallbacks_; }
     /// Per building type: (selected, no candidate at all, model couldn't score, all candidates pending).
@@ -47,7 +47,7 @@ private:
     static constexpr unsigned PendingGf = 200;
 
     BuildLocationModel model_;
-    std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by Select()
+    std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by select()
     unsigned numSelected_ = 0;
     unsigned numFallbacks_ = 0;
     helpers::EnumArray<TypeCounts, BuildingType> perType_{};

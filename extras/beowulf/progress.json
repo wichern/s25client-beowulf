@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "up_awr_v3_noguards",
+  "best_variant": "bjh_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -125,8 +125,27 @@
         {
           "id": "1.5",
           "title": "Decide where the effort goes next",
-          "status": "todo",
-          "note": "user decision: Beowulf on AIJH's infrastructure, or fix Beowulf's own"
+          "status": "done",
+          "note": "reuse AIJH's infrastructure (user decision)"
+        },
+        {
+          "id": "1.6",
+          "title": "Beowulf built on AIJH: decision points in AIJH, Beowulf overrides them",
+          "status": "done",
+          "variant": "bjh_beowulf",
+          "note": "train 0.27, held-out 0.40, land 0.70/0.79 (old Beowulf 0.14/0.31, 0.55/0.56)"
+        },
+        {
+          "id": "1.7",
+          "title": "Beowulf selectable in the lobby (after AIJH Hard), named 'Beowulf N'",
+          "status": "done",
+          "note": "not clicked through in the GUI (no game data here); Lua SetAI and network compatibility open"
+        },
+        {
+          "id": "1.8",
+          "title": "AIJH bit-identical to upstream (analysis/check_aijh_identity.py)",
+          "status": "done",
+          "note": "12 games x 100k GF: commands and final state identical"
         }
       ]
     },
@@ -160,6 +179,12 @@
       "id": "3",
       "title": "PPO that actually improves",
       "steps": [
+        {
+          "id": "3.0",
+          "title": "Port s25py PpoPlayer onto the AIJH-based Beowulf",
+          "status": "todo",
+          "note": "still uses Beowulf's old infrastructure"
+        },
         {
           "id": "3.1",
           "title": "Unconnectable placements < 5 % (mask unreachable candidates)",

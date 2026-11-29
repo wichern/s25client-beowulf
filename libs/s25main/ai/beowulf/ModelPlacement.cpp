@@ -11,7 +11,7 @@
 
 namespace beowulf {
 
-MapPoint ModelPlacement::Select(const GameWorld& world, unsigned char playerId, BuildingType type)
+MapPoint ModelPlacement::select(const GameWorld& world, unsigned char playerId, BuildingType type)
 {
     const unsigned gf = world.getEvMgr().getCurrentGF();
     recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
@@ -20,7 +20,7 @@ MapPoint ModelPlacement::Select(const GameWorld& world, unsigned char playerId, 
 
     const GameObserver observer(world, playerId, gf);
     std::vector<MapPoint> candidatePoints;
-    const Observation obs = observer.BuildLocations(type, &candidatePoints);
+    const Observation obs = observer.observeBuildLocations(type, &candidatePoints);
     if(candidatePoints.empty())
     {
         ++numFallbacks_;

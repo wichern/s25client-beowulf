@@ -43,7 +43,7 @@ nlohmann::json settingsToJson(const GlobalGameSettings& settings)
 }
 } // namespace
 
-void DatasetWriter::Begin()
+void DatasetWriter::begin()
 {
     samples_.clear();
     buildOrderSamples_.clear();

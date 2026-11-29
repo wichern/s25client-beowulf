@@ -230,8 +230,7 @@ void AIPlayerJH::runGF(const unsigned gf, bool gfisnwf)
     if(testDefeat())
         return;
 
-    if(gfCallback_)
-        gfCallback_(gf);
+    onRunGF(gf);
     if(!isInitGfCompleted)
     {
         initStoreAndMilitarylists();
@@ -431,9 +430,19 @@ nobBaseWarehouse* AIPlayerJH::getUpgradeBuildingWarehouse()
 
 void AIPlayerJH::addMilitaryBuildJob(MapPoint pt)
 {
-    const auto milBld = construction->chooseMilitaryBuilding(pt);
+    const auto milBld = chooseMilitaryBuildingType(pt);
     if(milBld)
         addBuildJob(*milBld, pt);
+}
+
+bool AIPlayerJH::isBuildingWanted(BuildingType type) const
+{
+    return construction->wantedByRules(type);
+}
+
+helpers::OptionalEnum<BuildingType> AIPlayerJH::chooseMilitaryBuildingType(MapPoint pt)
+{
+    return construction->chooseMilitaryBuilding(pt);
 }
 
 void AIPlayerJH::addBuildJob(BuildingType type, const MapPoint pt, bool front, bool searchPosition)
@@ -1016,8 +1025,8 @@ MapPoint AIPlayerJH::findPositionForBuildingAround(BuildingType type, const MapP
             break;
         default: foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius); break;
     }
-    if(positionOverride_ && foundPos.isValid())
-        foundPos = positionOverride_(type, foundPos);
+    if(foundPos.isValid())
+        foundPos = chooseBuildingPosition(type, foundPos);
     return foundPos;
 }
 

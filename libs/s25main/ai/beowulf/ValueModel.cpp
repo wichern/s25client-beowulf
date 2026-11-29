@@ -19,7 +19,7 @@ namespace {
     constexpr uint32_t ModelVersion = 1;
 } // namespace
 
-bool ValueModel::Load(const boost::filesystem::path& file)
+bool ValueModel::load(const boost::filesystem::path& file)
 {
     loaded_ = false;
     layers_.clear();
@@ -81,7 +81,7 @@ bool ValueModel::Load(const boost::filesystem::path& file)
     return true;
 }
 
-float ValueModel::Evaluate(const std::vector<float>& global, int committedBuildingTypeOrNegative) const
+float ValueModel::evaluate(const std::vector<float>& global, int committedBuildingTypeOrNegative) const
 {
     if(!loaded_ || global.size() != globalDim_)
         return 0.f;

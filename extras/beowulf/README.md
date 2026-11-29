@@ -12,6 +12,27 @@ sweep, sensitivity analysis).
 Scope for now: **one map (Bergruft, 1v1), objective conquer.** Scale up only once the pipeline
 is reliable and measurable.
 
+## Architecture (since 2026-11-29)
+
+Beowulf is its own computer player (`AI::Type::Beowulf`, selectable in the lobby after AIJH Hard).
+It is **built on AIJH** (`beowulf::Beowulf : AIJH::AIPlayerJH`) and only overrides AIJH's decision
+points; everything else (job queue, roads and connecting sites, economy settings, attacks,
+demolition) is AIJH's code:
+
+| AIJH decision point (virtual, default = AIJH's rules) | Beowulf |
+| --- | --- |
+| `isBuildingWanted(type)`, `chooseMilitaryBuildingType(pt)` | BuildOrder model, via build tokens (`ModelBuildOrder`) |
+| `chooseBuildingPosition(type, aijhChoice)` | BuildLocation model (`ModelPlacement`) |
+| `onRunGF(gf)`, `onConstructionOrdered(type, pt)` | make decisions, queue jobs, spend tokens |
+
+Plain AIJH is unchanged: `analysis/check_aijh_identity.py` plays the same AIJH games with an
+upstream build and this one and compares commands and final state bit for bit. Ablations:
+`beowulf-battle --beowulf-buildorder aijh` (AIJH decides what) and `--beowulf-buildlocation aijh`
+(AIJH decides where). The rule guards are off by default (`--beowulf-expansion-guard/--beowulf-supply-guard on`).
+The notes on Beowulf's own RoadBuilder/EconomyManager/attack code in [`AGENTS.md`](AGENTS.md)
+describe the architecture before this change. That code is now only used by `extras/s25py`'s
+`PpoPlayer`, which still has to be ported. Progress and measurements: [`PROGRESS.md`](PROGRESS.md).
+
 ## Workflow
 
 Three chapters, each building on the model exported by the previous one:

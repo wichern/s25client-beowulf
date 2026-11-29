@@ -71,12 +71,12 @@ public:
 
     // Create an observation we can use to determine the best build location for a given building type.
     // If buildLocationPoints is not null, it will be filled with the points of the candidate locations.
-    Observation BuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
+    Observation observeBuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints = nullptr) const;
 
     // Create an observation we can use to determine which building type to build next (the "build
     // order" decision). Unlike BuildLocations this is a plain global state (no per-candidate data):
     // numCandidates/candidateFeatureDim are left at 0.
-    Observation BuildOrder() const;
+    Observation observeBuildOrder() const;
 
     // Create an observation we can use to determine the best attack location for a given enemy.
     Observation attackLocations(unsigned enemyPlayerId) const;
@@ -94,7 +94,7 @@ private:
     void getBuildLocationObservation(Observation& result, BuildingType type, const MapPoint& pt,
                                      unsigned distance_to_hq) const;
 
-    float Normalize(unsigned value, unsigned min, unsigned max) const;
+    float normalize(unsigned value, unsigned min, unsigned max) const;
     /// log(1 + value) / log(1 + max), clamped to [0, 1]: keeps small counts (0, 1, 2, ...) distinguishable
     /// while still covering heavy-tailed values up to 'max'.
     static float normalizeLog(unsigned value, unsigned max);

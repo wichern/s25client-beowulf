@@ -86,16 +86,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--beowulf-decision-interval", type=int, default=None,
                         help="Passed to beowulf-battle: GFs between Beowulf's BuildOrder decisions "
                              "(must match the interval a PPO policy was trained with)")
-    parser.add_argument("--beowulf-buildlocation", choices=["model", "rule"], default=None,
-                        help="Passed to beowulf-battle: Beowulf build location selection (ablation)")
-    parser.add_argument("--beowulf-economy", choices=["on", "off"], default=None,
-                        help="Passed to beowulf-battle: Beowulf's rule-based economy settings (ablation)")
+    parser.add_argument("--beowulf-buildorder", choices=["model", "aijh"], default=None,
+                        help="Passed to beowulf-battle: what Beowulf builds, by its model or AIJH's rules (ablation)")
+    parser.add_argument("--beowulf-buildlocation", choices=["model", "aijh"], default=None,
+                        help="Passed to beowulf-battle: where Beowulf builds, by its model or AIJH's spot (ablation)")
     parser.add_argument("--beowulf-expansion-guard", choices=["on", "off"], default=None,
                         help="Beowulf: rule-based ExpansionGuard (cheap military building first), beowulf-battle "
-                             "default: on")
+                             "default: off")
     parser.add_argument("--beowulf-supply-guard", choices=["on", "off"], default=None,
                         help="Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain), "
-                             "beowulf-battle default: on")
+                             "beowulf-battle default: off")
     parser.add_argument("--beowulf-buildorder-model", type=Path, default=None,
                         help="Passed to beowulf-battle: build order model (.bin) instead of the bundled one")
     parser.add_argument("--beowulf-buildlocation-model", type=Path, default=None,
@@ -165,8 +165,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-decision-interval", str(args.beowulf_decision_interval)]
         if args.beowulf_buildlocation:
             cmd += ["--beowulf-buildlocation", args.beowulf_buildlocation]
-        if args.beowulf_economy:
-            cmd += ["--beowulf-economy", args.beowulf_economy]
+        if args.beowulf_buildorder:
+            cmd += ["--beowulf-buildorder", args.beowulf_buildorder]
         if args.beowulf_expansion_guard:
             cmd += ["--beowulf-expansion-guard", args.beowulf_expansion_guard]
         if args.beowulf_supply_guard:

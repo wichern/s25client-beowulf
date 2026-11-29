@@ -65,7 +65,7 @@ BOOST_AUTO_TEST_CASE(LoadAndForward)
     const boost::filesystem::path file = writeTinyModel();
 
     beowulf::BuildLocationModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
     BOOST_TEST(model.isLoaded());
     BOOST_TEST(model.getGlobalDim() == 1u);
     BOOST_TEST(model.getCandidateDim() == 1u);
@@ -94,7 +94,7 @@ BOOST_AUTO_TEST_CASE(RejectsMismatchedObservation)
 {
     const boost::filesystem::path file = writeTinyModel();
     beowulf::BuildLocationModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
 
     beowulf::Observation obs;
     obs.global = {1.f, 2.f}; // wrong global dim
@@ -111,7 +111,7 @@ BOOST_AUTO_TEST_CASE(RejectsMismatchedObservation)
 BOOST_AUTO_TEST_CASE(FailsOnMissingFile)
 {
     beowulf::BuildLocationModel model;
-    BOOST_TEST(!model.Load(boost::filesystem::temp_directory_path() / "does-not-exist-bwlf.bin"));
+    BOOST_TEST(!model.load(boost::filesystem::temp_directory_path() / "does-not-exist-bwlf.bin"));
     BOOST_TEST(!model.isLoaded());
 }
 

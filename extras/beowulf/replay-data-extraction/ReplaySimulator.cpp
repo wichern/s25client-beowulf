@@ -160,7 +160,7 @@ void ReplaySimulator::loadGameFromReplay()
         world.getPlayer(i).makeStartPacts();
 }
 
-void ReplaySimulator::Run()
+void ReplaySimulator::run()
 {
     std::optional<unsigned> nextReplayGF;
     try

@@ -19,7 +19,7 @@ namespace {
     constexpr uint32_t ModelVersion = 1;
 } // namespace
 
-bool BuildLocationModel::Load(const boost::filesystem::path& file)
+bool BuildLocationModel::load(const boost::filesystem::path& file)
 {
     loaded_ = false;
     layers_.clear();

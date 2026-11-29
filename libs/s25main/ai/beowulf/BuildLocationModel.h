@@ -28,7 +28,7 @@ public:
 
     /// Load the binary model (<prefix>.bin). Returns false if the file is missing or malformed;
     /// on failure the model stays unloaded.
-    bool Load(const boost::filesystem::path& file);
+    bool load(const boost::filesystem::path& file);
 
     bool isLoaded() const { return loaded_; }
 

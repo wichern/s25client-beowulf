@@ -29,6 +29,7 @@
 #include "gameData/WorldDescription.h"
 #include "rttr/test/random.hpp"
 #include <boost/test/unit_test.hpp>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -461,32 +462,62 @@ void runAI(AIPlayer& ai, TestEventManager& em, GameWorld& world, unsigned player
 }
 } // namespace
 
-// Experiment hooks used by beowulf-battle's aijh+blmodel / aijh+bomodel hybrids.
-BOOST_FIXTURE_TEST_CASE(PositionOverride_ReplacesOrVetoesAIJHSpot, WorldWithGCExecution<1>)
+namespace {
+/// An AIJH whose decision points are replaced by test callbacks (unset ones keep AIJH's rules).
+class DecidingAIJH : public AIJH::AIPlayerJH
 {
-    auto ai = AIFactory::create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
-    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
-    runAI(*ai, em, world, curPlayer, 10, [] { return false; }); // let the AI initialize its maps
+public:
+    using AIPlayerJH::AIPlayerJH;
+    std::function<bool(BuildingType)> wanted;
+    std::function<helpers::OptionalEnum<BuildingType>()> militaryType;
+    std::function<MapPoint(BuildingType, MapPoint)> position;
+    std::vector<BuildingType> ordered;
+    unsigned numRunGF = 0;
+
+protected:
+    void onRunGF(unsigned) override { ++numRunGF; }
+    bool isBuildingWanted(BuildingType type) const override
+    {
+        return wanted ? wanted(type) : AIPlayerJH::isBuildingWanted(type);
+    }
+    helpers::OptionalEnum<BuildingType> chooseMilitaryBuildingType(MapPoint pt) override
+    {
+        return militaryType ? militaryType() : AIPlayerJH::chooseMilitaryBuildingType(pt);
+    }
+    MapPoint chooseBuildingPosition(BuildingType type, MapPoint aijhChoice) override
+    {
+        return position ? position(type, aijhChoice) : aijhChoice;
+    }
+    void onConstructionOrdered(BuildingType type, MapPoint) override { ordered.push_back(type); }
+};
+} // namespace
+
+// The decision points AIs built on AIJH (beowulf::Beowulf) override: chooseBuildingPosition replaces or
+// vetoes the spot AIJH found, and is only consulted when AIJH found one.
+BOOST_FIXTURE_TEST_CASE(DecisionPoint_ChooseBuildingPosition, WorldWithGCExecution<1>)
+{
+    DecidingAIJH aijh(curPlayer, world, AI::Level::Hard);
+    runAI(aijh, em, world, curPlayer, 10, [] { return false; }); // let the AI initialize its maps
 
     const MapPoint aijhSpot = aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos);
     BOOST_TEST_REQUIRE(aijhSpot.isValid());
 
     unsigned calls = 0;
     const MapPoint replacement = hqPos + MapPoint(3, 3);
-    aijh.setPositionOverride([&](BuildingType type, const MapPoint& aijhChoice) {
+    aijh.position = [&](BuildingType type, MapPoint aijhChoice) {
         ++calls;
         BOOST_TEST(type == BuildingType::Sawmill);
         BOOST_TEST(aijhChoice == aijhSpot);
         return replacement;
-    });
+    };
     BOOST_TEST(aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos) == replacement);
     BOOST_TEST(calls == 1u);
 
-    // An invalid override result vetoes the spot.
-    aijh.setPositionOverride([&](BuildingType, const MapPoint&) {
+    // An invalid result vetoes the spot.
+    aijh.position = [&](BuildingType, MapPoint) {
         ++calls;
         return MapPoint::invalid();
-    });
+    };
     BOOST_TEST(!aijh.findPositionForBuildingAround(BuildingType::Sawmill, hqPos).isValid());
     BOOST_TEST(calls == 2u);
 
@@ -495,7 +526,9 @@ BOOST_FIXTURE_TEST_CASE(PositionOverride_ReplacesOrVetoesAIJHSpot, WorldWithGCEx
     BOOST_TEST(calls == 2u);
 }
 
-BOOST_FIXTURE_TEST_CASE(BuildOrderOverride_DecidesWhatAIJHBuilds, WorldWithGCExecution<1>)
+// isBuildingWanted and chooseMilitaryBuildingType decide what AIJH builds; onConstructionOrdered and
+// onRunGF are called.
+BOOST_FIXTURE_TEST_CASE(DecisionPoint_WhatToBuild, WorldWithGCExecution<1>)
 {
     for(const MapPoint& pt : world.getPointsInRadius(hqPos + MapPoint(4, 0), 2))
     {
@@ -505,27 +538,22 @@ BOOST_FIXTURE_TEST_CASE(BuildOrderOverride_DecidesWhatAIJHBuilds, WorldWithGCExe
     world.initAfterLoad();
 
     const GamePlayer& player = world.getPlayer(curPlayer);
-    auto ai = AIFactory::create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
-    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
-    // Only woodcutters are wanted and no military building at all; plain AIJH would also build a
-    // sawmill, a forester and expand (see BuildWoodIndustry).
-    std::vector<BuildingType> ordered;
-    unsigned gfCalls = 0;
-    aijh.getConstruction().setBuildOrderOverride(
-      {[](BuildingType type) { return type == BuildingType::Woodcutter; }, []() { return std::nullopt; },
-       [&ordered](BuildingType type) { ordered.push_back(type); }});
-    aijh.setGFCallback([&gfCalls](unsigned) { ++gfCalls; });
+    DecidingAIJH aijh(curPlayer, world, AI::Level::Hard);
+    // Only woodcutters and no military building at all; plain AIJH would also build a sawmill, a forester
+    // and expand (see BuildWoodIndustry).
+    aijh.wanted = [](BuildingType type) { return type == BuildingType::Woodcutter; };
+    aijh.militaryType = [] { return std::nullopt; };
 
-    runAI(*ai, em, world, curPlayer, 2000, [] { return false; });
+    runAI(aijh, em, world, curPlayer, 2000, [] { return false; });
 
-    BOOST_TEST(gfCalls == 2000u);
+    BOOST_TEST(aijh.numRunGF == 2000u);
     BOOST_TEST(playerHasBld(player, BuildingType::Woodcutter));
     BOOST_TEST(!playerHasBld(player, BuildingType::Sawmill));
     BOOST_TEST(!playerHasBld(player, BuildingType::Forester));
     for(const BuildingType type : BuildingProperties::militaryBldTypes)
         BOOST_TEST(!playerHasBld(player, type));
-    BOOST_TEST_REQUIRE(!ordered.empty());
-    for(const BuildingType type : ordered)
+    BOOST_TEST_REQUIRE(!aijh.ordered.empty());
+    for(const BuildingType type : aijh.ordered)
         BOOST_TEST(type == BuildingType::Woodcutter);
 }
 

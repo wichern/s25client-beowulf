@@ -25,7 +25,7 @@ public:
 
     /// Load the binary model (<prefix>.bin). Returns false if the file is missing or malformed;
     /// on failure the model stays unloaded.
-    bool Load(const boost::filesystem::path& file);
+    bool load(const boost::filesystem::path& file);
 
     bool isLoaded() const { return loaded_; }
 
@@ -41,7 +41,7 @@ public:
     /// Evaluate value estimate for the given global features and committed building type (or
     /// negative for none). Returns 0.f if model isn't loaded, global.size() mismatches, or the
     /// committedBuildingTypeOrNegative is out of range.
-    float Evaluate(const std::vector<float>& global, int committedBuildingTypeOrNegative) const;
+    float evaluate(const std::vector<float>& global, int committedBuildingTypeOrNegative) const;
 
 private:
     struct Layer

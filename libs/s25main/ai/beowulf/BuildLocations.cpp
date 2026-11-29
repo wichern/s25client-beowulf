@@ -121,7 +121,7 @@ void BuildLocations::tryAdd(const MapPoint& pt, BuildingQuality bq, const MapPoi
     }
 }
 
-void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance)
+void BuildLocations::calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance)
 {
     RTTR_Assert(start.isValid());
 
@@ -163,7 +163,7 @@ void BuildLocations::Calculate(const MapPoint& start, BuildingQuality minBq, uns
       });
 }
 
-std::vector<MapPoint> BuildLocations::Get(BuildingQuality minBq) const
+std::vector<MapPoint> BuildLocations::get(BuildingQuality minBq) const
 {
     std::vector<MapPoint> ret;
 
@@ -176,7 +176,7 @@ std::vector<MapPoint> BuildLocations::Get(BuildingQuality minBq) const
 
 unsigned BuildLocations::getSum() const
 {
-    // @todo: precompute this value in Calculate() and store it in a member variable to avoid recalculating it every
+    // @todo: precompute this value in calculate() and store it in a member variable to avoid recalculating it every
     // time
     unsigned sum = 0u;
 

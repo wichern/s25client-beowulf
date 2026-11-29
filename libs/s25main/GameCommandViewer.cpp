@@ -14,7 +14,7 @@ GameCommandViewer::GameCommandViewer(const GameCommandPtr& cmd) : cmd_(*cmd)
         throw std::invalid_argument("GameCommandViewer received null command pointer");
 }
 
-GCType GameCommandViewer::GetType() const
+GCType GameCommandViewer::getType() const
 {
     return cmd_.gcType;
 }

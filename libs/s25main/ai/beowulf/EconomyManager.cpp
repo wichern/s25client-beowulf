@@ -120,7 +120,7 @@ void EconomyManager::initDistribution()
 void EconomyManager::adjustToolSettings()
 {
     // AIPlayerJH::adjustSettings (tool part)
-    if(GetNumBuildings(BuildingType::Metalworks) == 0u)
+    if(getNumBuildings(BuildingType::Metalworks) == 0u)
         return;
 
     const Inventory& inventory = aii_.getInventory();
@@ -358,7 +358,7 @@ void EconomyManager::checkGraniteMine()
     }
 }
 
-unsigned EconomyManager::GetNumBuildings(BuildingType type) const
+unsigned EconomyManager::getNumBuildings(BuildingType type) const
 {
     const BuildingCount counts = aii_.gwb.getPlayer(aii_.getPlayerId()).getBuildingRegister().getBuildingNums();
     return counts.buildings[type] + counts.buildingSites[type];

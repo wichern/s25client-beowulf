@@ -98,7 +98,7 @@ float computeWeightedPotential(const std::vector<float>& metrics, const std::arr
 
 EconomyMetricsTracker::EconomyMetricsTracker(unsigned numPlayers) : players_(numPlayers) {}
 
-void EconomyMetricsTracker::Update(const GameWorldBase& world)
+void EconomyMetricsTracker::update(const GameWorldBase& world)
 {
     for(unsigned playerId = 0; playerId < players_.size(); ++playerId)
     {
@@ -122,7 +122,7 @@ void EconomyMetricsTracker::Update(const GameWorldBase& world)
     }
 }
 
-std::vector<float> EconomyMetricsTracker::Get(const GameWorldBase& world, unsigned playerId) const
+std::vector<float> EconomyMetricsTracker::get(const GameWorldBase& world, unsigned playerId) const
 {
     const GamePlayer& player = world.getPlayer(playerId);
     const PlayerState& state = players_.at(playerId);

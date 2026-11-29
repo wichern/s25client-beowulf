@@ -4,170 +4,81 @@
 
 #pragma once
 
-#include "ai/AIPlayer.h"
-#include "ai/beowulf/BuildLocationModel.h"
-#include "ai/beowulf/BuildOrderModel.h"
-#include "ai/beowulf/DeconstructionPlanner.h"
-#include "ai/beowulf/EconomyManager.h"
+#include "ai/aijh/AIPlayerJH.h"
 #include "ai/beowulf/ExpansionGuard.h"
-#include "ai/beowulf/Helper.h"
+#include "ai/beowulf/ModelBuildOrder.h"
+#include "ai/beowulf/ModelPlacement.h"
 #include "ai/beowulf/SupplyGuard.h"
-#include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
-
 #include <boost/filesystem/path.hpp>
-
-#include <map>
-#include <vector>
-
-struct BuildingNote;
-struct ExpeditionNote;
-struct NodeNote;
-struct PlayerNodeNote;
-struct ResourceNote;
-struct RoadNote;
-struct ShipNote;
-struct ToolNote;
 
 namespace beowulf {
 
-class Beowulf : public AIPlayer
+/// Beowulf: a computer player whose building decisions are learned.
+///
+/// It is built on AIJH and reuses its infrastructure (job queue, road building and connecting building
+/// sites, economy settings, attacks, demolition). Only the decision points AIPlayerJH exposes are made
+/// differently:
+/// - what to build (and which military building): the BuildOrderModel, via build tokens
+///   (ModelBuildOrder) that AIJH's planner and jobs may spend,
+/// - where to build: the BuildLocationModel (ModelPlacement), choosing among the candidates of
+///   GameObserver::observeBuildLocations once AIJH's own feasibility checks for that type passed.
+/// Plain AIJH (AIJH::AIPlayerJH) is not affected by any of this.
+///
+/// Each decision falls back to AIJH's rules when its model is missing or disabled
+/// (setUseBuildOrderModel/setUseBuildLocationModel), which is also how the components are ablated.
+class Beowulf : public AIJH::AIPlayerJH
 {
 public:
-    Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level);
+    Beowulf(unsigned char playerId, const GameWorldBase& gwb, AI::Level level);
     ~Beowulf() override;
 
-    void runGF(const unsigned gf, bool gfisnwf) override;
-    void onChatMessage(unsigned /*sendPlayerId*/, ChatDestination, const std::string& /*msg*/) override {}
-
-    /// Load a BuildLocationModel trained by the extras/beowulf pipeline. Once loaded, it is used
-    /// to score/select build-location candidates instead of the rule-based fallback. Returns false (and
-    /// leaves the fallback in place) if the file is missing or malformed.
-    /// The bundled model (getDefaultBuildLocationModelPath()) is already loaded by the constructor;
-    /// this is only needed to replace it with another one (ai-battle --beowulf-buildlocation-model,
-    /// tests, experiments).
+    /// Replace the bundled models (loaded by the constructor from the default paths). False if the file
+    /// is missing or malformed; the decision then falls back to AIJH's rules.
+    bool loadBuildOrderModel(const boost::filesystem::path& file);
     bool loadBuildLocationModel(const boost::filesystem::path& file);
-
-    /// Path of the model that is automatically loaded on construction (relative to the repository source
-    /// directory), so no manual model file selection is required to try out a trained model.
+    static boost::filesystem::path getDefaultBuildOrderModelPath();
     static boost::filesystem::path getDefaultBuildLocationModelPath();
 
-    /// Load a BuildOrderModel trained by the extras/beowulf pipeline. Once loaded, it is used to
-    /// rank building types ("what to build next") instead of the fixed rule-based EconomyBuildOrder.
-    /// Returns false (and leaves the fallback in place) if the file is missing or malformed.
-    /// Like loadBuildLocationModel(), the bundled model is already loaded by the constructor; this
-    /// is only needed to replace it (ai-battle --beowulf-buildorder-model, tests, experiments).
-    bool loadBuildOrderModel(const boost::filesystem::path& file);
-
-    /// Path of the build-order model that is automatically loaded on construction (relative to the
-    /// repository source directory), so no manual model file selection is required to try out a
-    /// trained model.
-    static boost::filesystem::path getDefaultBuildOrderModelPath();
-
-    /// Temperature for sampling the building type from softmax(scores / T) instead of taking the
-    /// best-ranked one. 0 (default) = no exploration. Used to generate more diverse training data.
-    void setExplorationTemperature(float temperature) { explorationTemperature_ = temperature; }
-
-    /// Use the BuildLocationModel (default) or the rule-based fallback even if a model is loaded
-    /// (ablation, to isolate the contribution of the BuildOrder model).
+    /// Use the models (default) or AIJH's rules for "what" / "where" (ablations).
+    void setUseBuildOrderModel(bool use) { useBuildOrderModel_ = use; }
     void setUseBuildLocationModel(bool use) { useBuildLocationModel_ = use; }
-
-    /// GFs between two BuildOrder decisions (default: BuildOrderDecisionIntervalGf, the interval the
-    /// bundled models were trained with). Must match the interval a PPO policy was trained with.
-    void setBuildOrderDecisionInterval(unsigned gf) { decisionIntervalGf_ = gf ? gf : BuildOrderDecisionIntervalGf; }
-
-    /// Enable (default) or disable the rule-based EconomyManager (tools, military settings, ...).
-    void setEconomyManagementEnabled(bool enabled) { economyManagementEnabled_ = enabled; }
-
-    /// Enable (default) or disable the rule-based ExpansionGuard (cheap military building first).
+    /// Sample the first building type of a decision from softmax(scores / T); 0 (default) = best-ranked.
+    void setExplorationTemperature(float temperature) { buildOrder_.setTemperature(temperature); }
+    /// GFs between two BuildOrder decisions (0 = the interval the bundled models were trained with).
+    void setBuildOrderDecisionInterval(unsigned gf) { buildOrder_.setDecisionInterval(gf); }
+    /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
+    /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
+    /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.
     void setExpansionGuardEnabled(bool enabled) { expansionGuardEnabled_ = enabled; }
-
-    /// Enable (default) or disable the rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain).
     void setSupplyGuardEnabled(bool enabled) { supplyGuardEnabled_ = enabled; }
 
+    bool usesBuildOrderModel() const { return useBuildOrderModel_ && buildOrder_.isLoaded(); }
+    bool usesBuildLocationModel() const { return useBuildLocationModel_ && placement_.isLoaded(); }
+    /// Diagnostics: build tokens and placements so far.
+    const ModelBuildOrder& getBuildOrder() const { return buildOrder_; }
+    const ModelPlacement& getPlacement() const { return placement_; }
+
+protected:
+    void onRunGF(unsigned gf) override;
+    bool isBuildingWanted(BuildingType type) const override;
+    helpers::OptionalEnum<BuildingType> chooseMilitaryBuildingType(MapPoint pt) override;
+    MapPoint chooseBuildingPosition(BuildingType type, MapPoint aijhChoice) override;
+    void onConstructionOrdered(BuildingType type, MapPoint pt) override;
+
 private:
-    void onNotification(const BuildingNote& note);
-    void onNotification(const ExpeditionNote& note);
-    void onNotification(const NodeNote& note);
-    void onNotification(const PlayerNodeNote& note);
-    void onNotification(const RoadNote& note);
-    void onNotification(const ShipNote& note);
-    void onNotification(const ResourceNote& note);
-    void onNotification(const ToolNote& note);
-    std::vector<Subscription> notificationSubscriptions_;
+    /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
+    void queueJobsFor(BuildingType type);
 
-    /// Pick and queue the next building to build, ranked by the BuildOrderModel. Does nothing (beyond
-    /// a one-time chat warning) if no (usable) model is loaded.
-    void tryBuildNext(unsigned gf);
-
-    /// Attempt to build 'type' (checks buildability, picks a location, queues the building site).
-    /// Returns true if a building decision was committed. The road is connected later, once
-    /// onNotification(const BuildingNote&) confirms the site was actually placed.
-    bool tryBuildType(BuildingType type, unsigned gf);
-
-    /// Rule-based attack logic (simplified port of AIPlayerJH::TryToAttack): look for attackable
-    /// enemy military/HQ/harbor buildings near our own border military buildings, and commit one
-    /// attack per call if the attacking strength clears a simple threshold vs. the defenders. This
-    /// only exists so Beowulf has a win condition at all; a learned attack agent is future work.
-    void tryAttack(unsigned gf);
-
-    /// Called when a BuildingNote::BuildingSiteAdded notification confirms that 'pos' now holds a
-    /// building site of 'type'. Connects it to the road system; if no road can be built, the site is
-    /// demolished again instead of being left stranded.
-    void connectBuildingSite(const MapPoint& pos, BuildingType type);
-
-    /// Run RoadBuilder::fixRoadNetwork, skipping flags with recently queued (road) commands.
-    void fixRoadNetwork(unsigned gf);
-
-    /// Remember that a command for the flag at 'flagPt' was queued, so fixRoadNetwork doesn't
-    /// handle it again before it was executed.
-    void setPendingFlag(const MapPoint& flagPt);
-
-    /// Send a one-time chat message informing that no usable build-order model is available.
-    void warnNoBuildOrderModel();
-
-    /// Pick where to build 'type' among BuildLocations::calculateForPlayer's candidates. Uses the loaded
-    /// model if available, otherwise falls back to the first candidate.
-    MapPoint selectBuildLocation(BuildingType type, unsigned gf) const;
-
-    BuildLocationModel buildLocationModel_;
-    BuildOrderModel buildOrderModel_;
-
-    /// Whether warnNoBuildOrderModel() already sent its chat message (avoid spamming the chat every
-    /// decision interval).
-    bool buildOrderModelWarningSent_ = false;
-
-    DeconstructionPlanner deconstructionPlanner_;
-    EconomyManager economyManager_;
-
-    /// Flags with queued but possibly not yet executed commands -> GF the command was queued.
-    std::map<MapPoint, unsigned, MapPointComp> pendingFlags_;
-    /// Building sites queued (via SetBuildingSite) but possibly not yet executed -> GF queued.
-    /// SetBuildingSite only queues a command, so world state (and thus BuildLocations candidates)
-    /// doesn't reflect it until executed; excluded from candidate search so tryBuildNext doesn't
-    /// pick the same point twice when placing several buildings within one decision interval.
-    std::map<MapPoint, unsigned, MapPointComp> pendingBuildSites_;
-    /// Points used by a road just queued (via connectBuildingSite) but possibly not yet
-    /// executed -> GF queued. Like pendingBuildSites_, this is needed because world state doesn't
-    /// reflect queued-but-not-executed BuildRoad commands yet: without it, two buildings placed in
-    /// the same decision interval could independently compute routes that reuse the same tile, and
-    /// only the first one to actually execute would succeed, leaving the other disconnected.
-    std::map<MapPoint, unsigned, MapPointComp> pendingRoadTiles_;
-    /// Set by notifications that may leave unused roads or disconnected buildings behind; triggers
-    /// fixRoadNetwork on the next decision tick.
-    bool roadNetworkDirty_ = false;
-
-    /// See setExplorationTemperature().
-    float explorationTemperature_ = 0.f;
-    /// See setBuildOrderDecisionInterval().
-    unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
+    ModelBuildOrder buildOrder_;
+    ModelPlacement placement_;
+    bool useBuildOrderModel_ = true;
     bool useBuildLocationModel_ = true;
-    bool economyManagementEnabled_ = true;
     ExpansionGuard expansionGuard_;
-    bool expansionGuardEnabled_ = true;
+    bool expansionGuardEnabled_ = false;
     SupplyGuard supplyGuard_;
-    bool supplyGuardEnabled_ = true;
+    bool supplyGuardEnabled_ = false;
 };
 
 } // namespace beowulf

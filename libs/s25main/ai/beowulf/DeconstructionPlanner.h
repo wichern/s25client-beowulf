@@ -31,7 +31,7 @@ private:
 
     /// Queue the demolition of the building at 'pt'. If its flag is a dead end (no road besides the
     /// one back to the network), the flag is removed instead, which also removes building and road.
-    void Demolish(const MapPoint& pt);
+    void demolish(const MapPoint& pt);
 
     AIInterface& aii_;
 };

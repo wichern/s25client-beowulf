@@ -21,7 +21,7 @@ namespace {
     constexpr uint32_t ModelVersion = 1;
 } // namespace
 
-bool BuildOrderModel::Load(const boost::filesystem::path& file)
+bool BuildOrderModel::load(const boost::filesystem::path& file)
 {
     loaded_ = false;
     layers_.clear();

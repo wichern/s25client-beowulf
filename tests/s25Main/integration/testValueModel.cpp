@@ -85,20 +85,20 @@ BOOST_AUTO_TEST_CASE(LoadAndForward)
     const boost::filesystem::path file = writeTinyModel();
 
     beowulf::ValueModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
     BOOST_TEST(model.isLoaded());
     BOOST_TEST(model.getGlobalDim() == 2u);
 
     std::vector<float> global = {2.f, 5.f};
 
     // no committed building: should output g0 (2)
-    float v0 = model.Evaluate(global, -1);
+    float v0 = model.evaluate(global, -1);
     BOOST_TEST(v0 == 2.f);
 
     // committed building: choose ordinal used by the tiny model (same logic as writeTinyModel)
     const unsigned ctx = beowulf::ValueModel::getContextDim();
     const unsigned testTypeOrdinal = std::min<unsigned>(3u, ctx > 1 ? ctx - 2u : 0u);
-    float v1 = model.Evaluate(global, static_cast<int>(testTypeOrdinal));
+    float v1 = model.evaluate(global, static_cast<int>(testTypeOrdinal));
     BOOST_TEST(v1 == 3.f); // g0 + 1 from the context one-hot
 
     boost::filesystem::remove(file);
@@ -108,10 +108,10 @@ BOOST_AUTO_TEST_CASE(RejectsMismatchedGlobalDim)
 {
     const boost::filesystem::path file = writeTinyModel();
     beowulf::ValueModel model;
-    BOOST_TEST_REQUIRE(model.Load(file));
+    BOOST_TEST_REQUIRE(model.load(file));
 
     std::vector<float> badGlobal = {1.f};
-    BOOST_TEST(model.Evaluate(badGlobal, -1) == 0.f);
+    BOOST_TEST(model.evaluate(badGlobal, -1) == 0.f);
 
     boost::filesystem::remove(file);
 }
@@ -135,7 +135,7 @@ BOOST_AUTO_TEST_CASE(RejectsWrongContextDim)
     writeFloats(os, std::vector<float>(1, 0.f));
 
     beowulf::ValueModel model;
-    BOOST_TEST(!model.Load(file));
+    BOOST_TEST(!model.load(file));
     boost::filesystem::remove(file);
 }
 
@@ -157,14 +157,14 @@ BOOST_AUTO_TEST_CASE(RejectsNonScalarOutput)
     writeFloats(os, std::vector<float>(2, 0.f));
 
     beowulf::ValueModel model;
-    BOOST_TEST(!model.Load(file));
+    BOOST_TEST(!model.load(file));
     boost::filesystem::remove(file);
 }
 
 BOOST_AUTO_TEST_CASE(FailsOnMissingFile)
 {
     beowulf::ValueModel model;
-    BOOST_TEST(!model.Load(boost::filesystem::temp_directory_path() / "does-not-exist-bwvl.bin"));
+    BOOST_TEST(!model.load(boost::filesystem::temp_directory_path() / "does-not-exist-bwvl.bin"));
     BOOST_TEST(!model.isLoaded());
 }
 

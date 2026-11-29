@@ -34,7 +34,7 @@ public:
     explicit ReplaySimulator(const boost::filesystem::path& replay);
     ~ReplaySimulator() = default;
 
-    void Run();
+    void run();
 
 protected:
     /// Called once per GF, before that GF's replay commands are executed.

@@ -69,7 +69,7 @@ struct StepResult
     bool truncated;  ///< True if the episode was truncated (e.g., time limit reached)
 
     /// Raw economy metrics (see extras/beowulf/common_cpp/EconomyMetrics.h). Always present;
-    /// call metricsTracker.Update(world) before Get() on the C++ side (GameEnvironment does).
+    /// call metricsTracker.update(world) before get() on the C++ side (GameEnvironment does).
     std::vector<float> metrics;
     /// Same metrics for the first non-PPO player; only filled when the episode ended
     /// (terminated or truncated), empty otherwise.

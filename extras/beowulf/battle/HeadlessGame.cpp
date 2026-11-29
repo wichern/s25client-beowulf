@@ -85,10 +85,10 @@ HeadlessGame::HeadlessGame(const GlobalGameSettings& ggs, const bfs::path& map, 
 
 HeadlessGame::~HeadlessGame()
 {
-    Close();
+    close();
 }
 
-void HeadlessGame::Run(unsigned maxGF)
+void HeadlessGame::run(unsigned maxGF)
 {
     AsyncChecksum checksum;
     gameStartTime_ = std::chrono::steady_clock::now();
@@ -154,16 +154,16 @@ void HeadlessGame::updateStats(unsigned gf)
         return;
     if(!metricsTracker_)
         metricsTracker_.emplace(world_.getNumPlayers());
-    metricsTracker_->Update(world_);
+    metricsTracker_->update(world_);
     if(!record)
         return;
     statsGf_.push_back(gf);
     auto& step = statsSeries_.emplace_back();
     for(unsigned playerId = 0; playerId < world_.getNumPlayers(); ++playerId)
-        step.push_back(metricsTracker_->Get(world_, playerId));
+        step.push_back(metricsTracker_->get(world_, playerId));
 }
 
-void HeadlessGame::Close()
+void HeadlessGame::close()
 {
     bnw::cout << '\n';
 
@@ -210,7 +210,7 @@ void HeadlessGame::printAsciiMap() const
 }
 
 namespace {
-const char* aITypeName(AI::Type type)
+const char* aiTypeName(AI::Type type)
 {
     switch(type)
     {
@@ -339,9 +339,8 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
     for(unsigned i = 0; i < world_.getNumPlayers(); ++i)
     {
         const GamePlayer& player = world_.getPlayer(i);
-        const auto aiName = resultAINames_.find(i);
         out << "    {\"id\": " << i << ", \"name\": \"" << jsonEscape(player.name) << "\", \"ai\": \""
-            << (aiName != resultAINames_.end() ? jsonEscape(aiName->second) : aITypeName(player.aiInfo.type))
+            << aiTypeName(player.aiInfo.type)
             << "\", \"defeated\": " << (player.isDefeated() ? "true" : "false")
             << ", \"stats\": {";
         bool first = true;
@@ -457,7 +456,7 @@ void HeadlessGame::printEconomyMetrics()
     // metric and one column per player.
     if(!metricsTracker_)
         metricsTracker_.emplace(world_.getNumPlayers());
-    metricsTracker_->Update(world_);
+    metricsTracker_->update(world_);
 
     constexpr int metricWidth = 21;
     constexpr int playerWidth = 11;
@@ -478,7 +477,7 @@ void HeadlessGame::printEconomyMetrics()
 
     std::vector<std::vector<float>> values;
     for(unsigned playerId = 0; playerId < world_.getNumPlayers(); ++playerId)
-        values.push_back(metricsTracker_->Get(world_, playerId));
+        values.push_back(metricsTracker_->get(world_, playerId));
 
     printConsole("\n");
     line("┌", "┬", "┐");

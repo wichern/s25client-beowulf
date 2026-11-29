@@ -40,7 +40,7 @@ public:
     static constexpr unsigned BorderMilitarySearchRadius = 20;
     /// Calculate all possible build locations starting from a flag of the road network we want to build for.
     /// Can be called several times with different starts: locations found before are not added again.
-    void Calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 30);
+    void calculate(const MapPoint& start, BuildingQuality minBq, unsigned maxDistance = 30);
     /// Calculate the build locations of the whole player: around the flags of all warehouses and of all
     /// military buildings at the territory border (see getSearchCenters). The centers contribute
     /// their nearest locations in turns (round robin), so each gets an equal share of the location cap. Used by
@@ -56,7 +56,7 @@ public:
     static std::vector<std::pair<MapPoint, unsigned>> getSearchCenters(const GameWorldBase& gwb,
                                                                        unsigned char playerId);
 
-    std::vector<MapPoint> Get(BuildingQuality minBq = BuildingQuality::Hut) const;
+    std::vector<MapPoint> get(BuildingQuality minBq = BuildingQuality::Hut) const;
     const std::vector<std::pair<MapPoint, BuildingQuality>>& getAll() const { return locations_; }
 
     /// Get total amount of building quality available.

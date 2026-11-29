@@ -54,7 +54,7 @@ public:
     DatasetWriter() = default;
     ~DatasetWriter() = default;
 
-    void Begin();
+    void begin();
     void addBuildLocationSample(BuildingType type, const beowulf::Observation& obs, unsigned chosenCandidateIndex,
                                 unsigned gf, unsigned playerId);
     /// Record one step of the metrics time series: 'metrics' holds numPlayers * NumEconomyMetrics

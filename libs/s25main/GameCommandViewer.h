@@ -20,7 +20,7 @@ class GameCommandViewer
 public:
     explicit GameCommandViewer(const GameCommandPtr& cmd);
 
-    GCType GetType() const;
+    GCType getType() const;
 
     bool hasPoint() const;
     MapPoint getPoint() const;

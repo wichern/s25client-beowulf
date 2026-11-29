@@ -10,7 +10,6 @@
 #include "gameTypes/Direction.h"
 #include "gameTypes/MapCoordinates.h"
 #include <deque>
-#include <functional>
 #include <memory>
 #include <vector>
 
@@ -64,8 +63,10 @@ public:
     helpers::OptionalEnum<BuildingType> getBiggestAllowedMilBuilding() const;
     /// Randomly chooses a military building, preferring bigger buildings if enemy nearby
     helpers::OptionalEnum<BuildingType> chooseMilitaryBuilding(MapPoint pt);
-    /// Checks whether a building type is wanted atm
+    /// Checks whether a building type is wanted atm (buildable at all and AIJH::isBuildingWanted)
     bool wanted(BuildingType type) const;
+    /// AIJH's own rules for wanted() (the default of AIPlayerJH::isBuildingWanted)
+    bool wantedByRules(BuildingType type) const;
     /// Tries to build a second road to a flag, which is in any way better than the first one
     bool buildAlternativeRoad(const noFlag* flag, std::vector<Direction>& route);
 
@@ -85,23 +86,6 @@ public:
     /// To be called when the current pending construction orders were processed (usually on NWF)
     void constructionsExecuted();
 
-    /// Experiment hook (beowulf-battle --ai aijh+bomodel): "what to build" decided elsewhere (the
-    /// Beowulf BuildOrder model), while AIJH still decides where, connects roads, manages the economy
-    /// and attacks. Unset (default) = plain AIJH.
-    struct BuildOrderOverride
-    {
-        /// Replaces the planner's "do we want (more of) this type now" (Wanted()).
-        std::function<bool(BuildingType)> wanted;
-        /// Replaces chooseMilitaryBuilding(): the military type to build now, if any.
-        std::function<helpers::OptionalEnum<BuildingType>()> militaryType;
-        /// Called whenever a building site of this type was ordered.
-        std::function<void(BuildingType)> ordered;
-    };
-    void setBuildOrderOverride(BuildOrderOverride buildOrderOverride)
-    {
-        buildOrderOverride_ = std::move(buildOrderOverride);
-    }
-
 private:
     AIPlayerJH& aijh;
     AIInterface& aii;
@@ -115,7 +99,6 @@ private:
     std::deque<MapPoint> constructionlocations;
     // contains the amount of buildings ordered since the last nwf
     helpers::EnumArray<uint8_t, BuildingType> constructionorders;
-    BuildOrderOverride buildOrderOverride_;
 };
 
 } // namespace AIJH

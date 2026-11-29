@@ -9,31 +9,40 @@
 #include "helpers/EnumArray.h"
 #include "helpers/OptionalEnum.h"
 #include <boost/filesystem/path.hpp>
+#include <functional>
 #include <vector>
 
 class GameWorld;
 
 namespace beowulf {
 
-/// "What to build" by the BuildOrder model alone, for AIs other than Beowulf.
+/// "What to build" by the BuildOrder model, as build tokens for an AI built on AIJH (beowulf::Beowulf).
 ///
-/// Used for the phase-1 hybrid experiment "what = model, where = AIJH" (see extras/beowulf/PROGRESS.md).
-/// Every BuildOrderDecisionIntervalGf GF it makes the same decision as Beowulf::tryBuildNext with the
-/// guards off: build iff U < P(build), then the top-ranked types, one each, re-drawing the build
-/// decision before every further one, up to MaxBuildsPerDecision. Each decided type becomes a
-/// "token" that the host AI may spend on one building site of that type within TokenLifetimeGf.
+/// Every decision interval it decides like the imitated player: build iff U < P(build), then the
+/// top-ranked types (optionally the first one sampled from softmax(scores / T)), one each, re-drawing
+/// the build decision before every further one, up to MaxBuildsPerDecision. Each decided type becomes a
+/// token the host may spend on one building site of that type within TokenLifetimeGf.
 class ModelBuildOrder
 {
 public:
     static constexpr unsigned MaxBuildsPerDecision = 5;
     static constexpr unsigned TokenLifetimeGf = 500;
 
-    bool Load(const boost::filesystem::path& file) { return model_.Load(file); }
+    bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
 
-    /// Make a new decision if a decision interval started at `gf`; drops expired tokens. Returns the
-    /// newly granted types (empty most of the time).
-    std::vector<BuildingType> Update(const GameWorld& world, unsigned char playerId, unsigned gf);
+    /// Temperature for sampling the first type from softmax(scores / T); 0 (default) = best-ranked.
+    void setTemperature(float temperature) { temperature_ = temperature; }
+    /// GFs between two decisions (0 = BuildOrderDecisionIntervalGf, what the bundled models were trained with).
+    void setDecisionInterval(unsigned gf) { decisionIntervalGf_ = gf ? gf : BuildOrderDecisionIntervalGf; }
+
+    /// Make a new decision if a decision interval starts at `gf` and drop expired tokens. `isAllowed`
+    /// masks types that must not be chosen now (they are skipped in the ranking). Returns the newly
+    /// granted types (empty most of the time).
+    std::vector<BuildingType> update(const GameWorld& world, unsigned char playerId, unsigned gf,
+                                     const std::function<bool(BuildingType)>& isAllowed);
+    /// Grant a token outside the model's decision (rule-based guards).
+    void grant(BuildingType type, unsigned gf);
 
     /// Is there an unspent token for this type?
     bool hasToken(BuildingType type) const;
@@ -55,6 +64,8 @@ private:
     };
 
     BuildOrderModel model_;
+    float temperature_ = 0.f;
+    unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     std::vector<Token> tokens_;
     helpers::EnumArray<unsigned, BuildingType> granted_{};
     helpers::EnumArray<unsigned, BuildingType> spent_{};

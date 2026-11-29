@@ -145,3 +145,46 @@ the comparison clean: each hybrid differs from plain AIJH only in the swapped pa
 - Long-term, more decisions should be learned: attacks, coin distribution and economy settings
   (phase 5). Ant colony optimization for roads is to be explored much later. The decision points
   should therefore be built as pluggable interfaces (rules or model) from the start.
+
+## 2026-11-29 · Beowulf built on AIJH
+
+- **Design.** AIJH (`AIJH::AIPlayerJH`, no longer `final`) has virtual decision points:
+  - `isBuildingWanted`, `chooseMilitaryBuildingType` and `chooseBuildingPosition`: by default
+    AIJH's own rules.
+  - `onRunGF` and `onConstructionOrdered`: empty by default.
+
+  `beowulf::Beowulf` is a subclass that answers what and where with its models (build tokens via
+  `ModelBuildOrder`, placement via `ModelPlacement`). Everything else is AIJH's code.
+- **Removed:** the experiment hooks (`std::function`), the `aijh+…` battle names and
+  `--beowulf-economy`. Beowulf's own road, site-connection, attack and economy code is no longer
+  used by Beowulf.
+  - `EconomyManager`, `DeconstructionPlanner` and `RoadBuilder` stay for now: `PpoPlayer` uses
+    them, and `BuildLocations` uses `RoadBuilder`. Porting `PpoPlayer` is step 3.0.
+  - Ablations are now `--beowulf-buildorder aijh` and `--beowulf-buildlocation aijh`.
+  - The guards are off by default.
+- **AIJH is unchanged.** `analysis/check_aijh_identity.py` played 12 AIJH-vs-AIJH games (4 maps ×
+  3 seeds, 100k GF) with an upstream build and this one. The AI commands and the final game state
+  are identical. The only differences are the build revision, the save timestamp and the map's path
+  inside the replay.
+- **Selectable in the game.** The lobby slot now cycles AIJH Easy → Medium → Hard → Beowulf →
+  Dummy → Locked, and the player is named "Beowulf N (AI)" (test `ParseAIOptionsTests/AINames`).
+  Open:
+  - Not clicked through in the GUI here (no game data on this machine).
+  - Lua's `SetAI(level)` can't select Beowulf yet: that would extend the scripting API.
+  - Older clients can't decode the new AI type in network messages, so this needs an
+    upstream decision.
+- Lower-camel-case cleanup of the remaining methods. `GameObserver::observeBuildOrder` and
+  `observeBuildLocations` no longer share the name of the `BuildLocations` class.
+- Tests: all 20 ctest targets pass. The `BeowulfAgent` suite was rewritten for the new
+  architecture, and the AIJH decision points are tested with a test subclass.
+- Benchmarks (192 games each). They reproduce the phase-1 hybrids game for game, as expected:
+
+  | variant | train score | held-out score | land train / held-out |
+  | --- | --- | --- | --- |
+  | Beowulf (both models) | 0.27 | 0.40 | 0.70 / 0.79 |
+  | Beowulf, what = AIJH | 0.29 | 0.42 | 0.76 / 0.86 |
+  | Beowulf, where = AIJH | 0.38 | 0.54 | 0.85 / 1.17 |
+  | old Beowulf (own infrastructure, guards off) | 0.14 | 0.31 | 0.55 / 0.56 |
+
+  Next ML work: the BuildLocation model (largest remaining loss), then the military-type bias of
+  the BuildOrder model.

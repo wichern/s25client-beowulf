@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "JoinPlayerInfo.h"
 #include "QuickStartGame.h"
 #include "enum_cast.hpp"
 #include <boost/test/unit_test.hpp>
@@ -70,6 +71,16 @@ BOOST_AUTO_TEST_CASE(ParsingFailed)
 {
     std::vector<std::string> options = {"invalid"};
     BOOST_CHECK_THROW(parseAIOptions(options), std::invalid_argument);
+}
+
+// Beowulf is a separate computer player, named as such in the lobby.
+BOOST_AUTO_TEST_CASE(AINames)
+{
+    const std::string beowulf = JoinPlayerInfo::makeAIName(AI::Info(AI::Type::Beowulf, AI::Level::Hard), 2);
+    BOOST_TEST(beowulf.find("Beowulf 2") != std::string::npos);
+    const std::string aijh = JoinPlayerInfo::makeAIName(AI::Info(AI::Type::Default, AI::Level::Hard), 1);
+    BOOST_TEST(aijh.find("Computer 1") != std::string::npos);
+    BOOST_TEST(aijh.find("Beowulf") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

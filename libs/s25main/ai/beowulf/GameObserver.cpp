@@ -54,7 +54,7 @@ GameObserver::GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf
     : world_(world), playerId_(playerId), gf_(gf)
 {}
 
-Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints) const
+Observation GameObserver::observeBuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints) const
 {
     Observation result;
     fillGenericGlobalState(result);
@@ -66,8 +66,8 @@ Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint
     buildLocations.calculateForPlayer(BUILDING_SIZE[type], BuildingProperties::isMilitary(type));
 
     // @todo: what are reasonable max values?
-    result.global.push_back(Normalize(buildLocations.getSum(), 0, 500));
-    result.global.push_back(Normalize(buildLocations.getSize(), 0, MaxBuildLocationCandidates));
+    result.global.push_back(normalize(buildLocations.getSum(), 0, 500));
+    result.global.push_back(normalize(buildLocations.getSize(), 0, MaxBuildLocationCandidates));
 
     // Military buildings can't be placed close to another military building (see
     // GameWorld::SetBuildingSite); such candidates would always fail. Filtered only here, after the
@@ -100,7 +100,7 @@ Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint
     return result;
 }
 
-Observation GameObserver::BuildOrder() const
+Observation GameObserver::observeBuildOrder() const
 {
     Observation result;
     fillGenericGlobalState(result);
@@ -120,10 +120,10 @@ void GameObserver::fillGenericGlobalState(Observation& result) const
 {
     const auto& world = world_;
 
-    result.global.push_back(Normalize(gf_, 0, MaxEarlyGameDurationGf));
-    result.global.push_back(Normalize(world.getWidth(), 0, MAX_MAP_SIZE));
-    result.global.push_back(Normalize(world.getHeight(), 0, MAX_MAP_SIZE));
-    result.global.push_back(Normalize(world.getNumPlayers(), 0, world.getNumPlayers()));
+    result.global.push_back(normalize(gf_, 0, MaxEarlyGameDurationGf));
+    result.global.push_back(normalize(world.getWidth(), 0, MAX_MAP_SIZE));
+    result.global.push_back(normalize(world.getHeight(), 0, MAX_MAP_SIZE));
+    result.global.push_back(normalize(world.getNumPlayers(), 0, world.getNumPlayers()));
 }
 
 void GameObserver::fillPlayerInventory(Observation& result) const
@@ -257,7 +257,7 @@ void GameObserver::fillPlayerEconomy(Observation& result) const
     result.global.push_back(normalizeLog(unoccupied, MaxUnoccupiedBuildings));
     result.global.push_back(normalizeLog(missingTool, MaxUnoccupiedBuildings));
     result.global.push_back(normalizeLog(unoccupiedMilitary, MaxUnoccupiedBuildings));
-    result.global.push_back(numOccupied == 0 ? 0.f : Normalize(productivitySum / numOccupied, 0, 100));
+    result.global.push_back(numOccupied == 0 ? 0.f : normalize(productivitySum / numOccupied, 0, 100));
 }
 
 void GameObserver::fillPlayerTerritory(Observation& result) const
@@ -326,23 +326,23 @@ void GameObserver::fillPlayerTerritory(Observation& result) const
             distanceToNearestEnemy = std::min(distanceToNearestEnemy, world.calcDistance(hqPos, pt));
     }
 
-    result.global.push_back(Normalize(trees, 0, MaxTerritoryObjectCount));
-    result.global.push_back(Normalize(animals, 0, MaxTerritoryObjectCount));
-    result.global.push_back(Normalize(iron, 0, MaxTerritoryResourceAmount));
-    result.global.push_back(Normalize(gold, 0, MaxTerritoryResourceAmount));
-    result.global.push_back(Normalize(coal, 0, MaxTerritoryResourceAmount));
-    result.global.push_back(Normalize(granite, 0, MaxTerritoryResourceAmount));
-    result.global.push_back(Normalize(water, 0, MaxTerritoryResourceAmount));
-    result.global.push_back(Normalize(fish, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(trees, 0, MaxTerritoryObjectCount));
+    result.global.push_back(normalize(animals, 0, MaxTerritoryObjectCount));
+    result.global.push_back(normalize(iron, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(gold, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(coal, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(granite, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(water, 0, MaxTerritoryResourceAmount));
+    result.global.push_back(normalize(fish, 0, MaxTerritoryResourceAmount));
 
-    result.global.push_back(Normalize(bqFlag, 0, MaxBuildLocationsPerQuality));
-    result.global.push_back(Normalize(bqMine, 0, MaxBuildLocationsPerQuality));
-    result.global.push_back(Normalize(bqHut, 0, MaxBuildLocationsPerQuality));
-    result.global.push_back(Normalize(bqHouse, 0, MaxBuildLocationsPerQuality));
-    result.global.push_back(Normalize(bqCastle, 0, MaxBuildLocationsPerQuality));
-    result.global.push_back(Normalize(bqHarbor, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqFlag, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqMine, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqHut, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqHouse, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqCastle, 0, MaxBuildLocationsPerQuality));
+    result.global.push_back(normalize(bqHarbor, 0, MaxBuildLocationsPerQuality));
 
-    result.global.push_back(Normalize(distanceToNearestEnemy, 0, MAX_MAP_SIZE));
+    result.global.push_back(normalize(distanceToNearestEnemy, 0, MAX_MAP_SIZE));
 }
 
 void GameObserver::fillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const
@@ -353,11 +353,11 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
 
     // Distance to HQ
     unsigned distance = world.calcDistance(pt, player.getHQPos());
-    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToHQ));
+    result.candidates.push_back(normalize(distance, 0, MaxDistanceToHQ));
 
     // Distance to nearest building of the same type
     distance = distanceToNearest(pt, playerId_, {type});
-    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+    result.candidates.push_back(normalize(distance, 0, MaxDistanceToNearestBuilding));
 
     // Distance to nearest building that consumes the goods produced by this building type
     if(holds_alternative<GoodType>(BLD_WORK_DESC[type].producedWare))
@@ -365,7 +365,7 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
         const GoodType producedGood = get<GoodType>(BLD_WORK_DESC[type].producedWare);
         const auto consumingBuildingTypes = getBuildingsExpectingGood(producedGood);
         distance = distanceToNearest(pt, playerId_, consumingBuildingTypes);
-        result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+        result.candidates.push_back(normalize(distance, 0, MaxDistanceToNearestBuilding));
     } else
         result.candidates.push_back(-1.0f); // no producing building
 
@@ -373,15 +373,15 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
     static const std::vector<BuildingType> warehouseTypes = {BuildingType::Headquarters, BuildingType::HarborBuilding,
                                                              BuildingType::Storehouse};
     distance = distanceToNearest(pt, playerId_, warehouseTypes);
-    result.candidates.push_back(Normalize(distance, 0, MaxDistanceToNearestBuilding));
+    result.candidates.push_back(normalize(distance, 0, MaxDistanceToNearestBuilding));
 
     // Distance to nearest farm
     distance = distanceToNearest(pt, playerId_, {BuildingType::Farm});
-    result.candidates.push_back(Normalize(distance, 0, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Farmer) + 2));
+    result.candidates.push_back(normalize(distance, 0, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Farmer) + 2));
 
     // In case the building needs raw materials, get the available materials in the surrounding area
     unsigned numResources = availableResources(pt, type);
-    result.candidates.push_back(Normalize(numResources, 0, MaxResources));
+    result.candidates.push_back(normalize(numResources, 0, MaxResources));
 
     // collect stats about sourrounding (BuildingQualities, Visible vs Fogged, enemy buildings, etc.)
     unsigned foggedCount = 0;
@@ -422,14 +422,14 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
             }
         }
     }
-    result.candidates.push_back(Normalize(foggedCount, 0, pointsInRadius.size()));
-    result.candidates.push_back(Normalize(ownedTerritory, 0, pointsInRadius.size()));
-    result.candidates.push_back(Normalize(enemyTerritory, 0, pointsInRadius.size()));
-    result.candidates.push_back(Normalize(distanceToEnemy, 0, MaxDistanceToNearestEnemyBorder));
-    result.candidates.push_back(Normalize(distanceToBorder, 0, MaxDistanceToBorder));
-    result.candidates.push_back(Normalize(distanceToNearestEnemyMilitary, 0, MaxDistanceToNearestEnemyMilitary));
-    result.candidates.push_back(Normalize(distanceToNearestEnemyCatapult, 0, MaxDistanceToNearestEnemyCatapult));
-    result.candidates.push_back(Normalize(distanceToNearestMilitary, 0, MaxDistanceToNearestMilitary));
+    result.candidates.push_back(normalize(foggedCount, 0, pointsInRadius.size()));
+    result.candidates.push_back(normalize(ownedTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(normalize(enemyTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(normalize(distanceToEnemy, 0, MaxDistanceToNearestEnemyBorder));
+    result.candidates.push_back(normalize(distanceToBorder, 0, MaxDistanceToBorder));
+    result.candidates.push_back(normalize(distanceToNearestEnemyMilitary, 0, MaxDistanceToNearestEnemyMilitary));
+    result.candidates.push_back(normalize(distanceToNearestEnemyCatapult, 0, MaxDistanceToNearestEnemyCatapult));
+    result.candidates.push_back(normalize(distanceToNearestMilitary, 0, MaxDistanceToNearestMilitary));
 }
 
 float GameObserver::normalizeLog(unsigned value, unsigned max)
@@ -437,7 +437,7 @@ float GameObserver::normalizeLog(unsigned value, unsigned max)
     return std::min(1.f, static_cast<float>(std::log1p(value) / std::log1p(max)));
 }
 
-float GameObserver::Normalize(unsigned value, unsigned min, unsigned max) const
+float GameObserver::normalize(unsigned value, unsigned min, unsigned max) const
 {
     if(value < min)
         return 0.0f;

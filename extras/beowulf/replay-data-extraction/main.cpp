@@ -46,7 +46,7 @@ namespace bfs = boost::filesystem;
 namespace po = boost::program_options;
 
 namespace {
-const char* aITypeName(AI::Type type)
+const char* aiTypeName(AI::Type type)
 {
     switch(type)
     {
@@ -89,7 +89,7 @@ public:
             if(!player.isUsed() || player.isDefeated())
                 continue;
             beowulf::GameObserver observer(world, playerId, curGF);
-            pending.obs = observer.BuildOrder();
+            pending.obs = observer.observeBuildOrder();
             pending.gf = curGF;
         }
 
@@ -100,7 +100,7 @@ public:
     {
         gc::GameCommandViewer viewer(cmd);
 
-        if(viewer.GetType() == gc::GCType::SetBuildingsite)
+        if(viewer.getType() == gc::GCType::SetBuildingsite)
         {
             // Build-order sample: what building type did the player choose to build next, given the
             // current game/economy state?
@@ -116,14 +116,14 @@ public:
             } else
             {
                 beowulf::GameObserver observer(game_->world_, playerId, curGF);
-                datasetWriter_.addBuildOrderSample(viewer.getBuildingType(), observer.BuildOrder(), curGF, playerId);
+                datasetWriter_.addBuildOrderSample(viewer.getBuildingType(), observer.observeBuildOrder(), curGF, playerId);
             }
 
             // Same candidate search as Beowulf (around all warehouses and border military buildings),
             // independent of the chosen point.
             beowulf::GameObserver observer(game_->world_, playerId, curGF);
             std::vector<MapPoint> buildLocationPoints;
-            beowulf::Observation obs = observer.BuildLocations(viewer.getBuildingType(), &buildLocationPoints);
+            beowulf::Observation obs = observer.observeBuildLocations(viewer.getBuildingType(), &buildLocationPoints);
 
             // It may happen, that the command position is not in the candidate list, e.g. if the player has
             // set an invalid position (too far away from all search centers, not connectable, candidate cap).
@@ -183,7 +183,7 @@ public:
 
     const GlobalGameSettings& getGameSettings() const { return game_->ggs_; }
 
-    /// Players of the replay as needed for DatasetWriter::setPlayers, valid after Run().
+    /// Players of the replay as needed for DatasetWriter::setPlayers, valid after run().
     std::vector<DatasetWriter::PlayerDesc> getPlayerDescs() const
     {
         const auto& world = game_->world_;
@@ -192,7 +192,7 @@ public:
         for(unsigned i = 0; i < world.getNumPlayers(); ++i)
         {
             const GamePlayer& player = world.getPlayer(i);
-            players.push_back({player.name, aITypeName(player.aiInfo.type)});
+            players.push_back({player.name, aiTypeName(player.aiInfo.type)});
         }
         return players;
     }
@@ -213,13 +213,13 @@ private:
         const auto& world = game_->world_;
         if(!metricsTracker_)
             metricsTracker_.emplace(world.getNumPlayers());
-        metricsTracker_->Update(world);
+        metricsTracker_->update(world);
 
         std::vector<float> metrics;
         metrics.reserve(world.getNumPlayers() * beowulf::NumEconomyMetrics);
         for(unsigned playerId = 0; playerId < world.getNumPlayers(); ++playerId)
         {
-            const std::vector<float> playerMetrics = metricsTracker_->Get(world, playerId);
+            const std::vector<float> playerMetrics = metricsTracker_->get(world, playerId);
             metrics.insert(metrics.end(), playerMetrics.begin(), playerMetrics.end());
         }
         datasetWriter_.addMetricsStep(curGF, std::move(metrics));
@@ -296,7 +296,7 @@ int main(int argc, char** argv)
 
     try
     {
-        // Capture the invocation directory before RTTRCONFIG.Init() chdir's to its prefix path, so a
+        // Capture the invocation directory before RTTRCONFIG.init() chdir's to its prefix path, so a
         // relative --out-dir is resolved against the caller's cwd rather than RTTR's install prefix.
         bfs::path invocationCwd = bfs::current_path();
 
@@ -305,8 +305,8 @@ int main(int argc, char** argv)
         DatasetWriter datasetWriter;
         ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.expandPath(replayPath), datasetWriter);
 
-        datasetWriter.Begin();
-        simulator.Run();
+        datasetWriter.begin();
+        simulator.run();
         datasetWriter.setPlayers(simulator.getPlayerDescs());
         bnw::cout << "Build location samples: " << datasetWriter.getNumBuildLocationSamples()
                   << ", dropped (chosen point not among the candidates): "

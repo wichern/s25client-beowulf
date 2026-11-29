@@ -82,8 +82,8 @@ struct GameEnvironmentImpl
     PpoPlayer* ppoPlayer = nullptr;
     Replay replay;
 
-    /// Tracks the chapter-2/3 economy metrics (phi) for convenience; Update() must be called
-    /// every statistic step and is invoked by Advance() each run.
+    /// Tracks the chapter-2/3 economy metrics (phi) for convenience; update() must be called
+    /// every statistic step and is invoked by advance() each run.
     beowulf::EconomyMetricsTracker metricsTracker;
 
     GameEnvironmentImpl(const GameSettings& settings, const GlobalGameSettings& ggs,
@@ -184,7 +184,7 @@ struct GameEnvironmentImpl
     /// Advance GFs until PpoPlayer's next decision point or the episode ends. Commands (including
     /// the ones PpoPlayer queued for the decision just resolved) are executed on the next network
     /// frame, same as in beowulf-battle (see AGENTS.md's AIInterface note).
-    StepResult Advance()
+    StepResult advance()
     {
         StepResult result;
         result.reward = 0.f;
@@ -227,8 +227,8 @@ struct GameEnvironmentImpl
             replay.updateLastGF(em.getCurrentGF());
 
         // Collect raw economy metrics (caller/Python may compute shaping from these).
-        metricsTracker.Update(world);
-        result.metrics = metricsTracker.Get(world, ppoPlayer->getPlayerId());
+        metricsTracker.update(world);
+        result.metrics = metricsTracker.get(world, ppoPlayer->getPlayerId());
 
         // Terminal-only reward: +1 for win, -1 for loss, 0 otherwise. Python is expected to
         // compute any denser shaping from result.metrics if desired.
@@ -244,7 +244,7 @@ struct GameEnvironmentImpl
             {
                 if(id != ppoPlayer->getPlayerId())
                 {
-                    result.opponentMetrics = metricsTracker.Get(world, id);
+                    result.opponentMetrics = metricsTracker.get(world, id);
                     break;
                 }
             }
@@ -295,7 +295,7 @@ StepResult GameEnvironment::reset(const GameSettings& settings)
     // No previous decision to reward yet (no potential to diff against); reset()'s StepResult
     // conveys the first observation and, in the unlikely case the episode ends immediately, a
     // real terminated/truncated flag, but never a meaningful reward.
-    StepResult result = impl_->Advance();
+    StepResult result = impl_->advance();
     result.reward = 0.f;
     return result;
 }
@@ -314,7 +314,7 @@ StepResult GameEnvironment::step(const Action& action)
         throw std::runtime_error("Action::type does not match the currently pending decision type");
 
     impl_->ppoPlayer->applyAction(action.choice);
-    return impl_->Advance();
+    return impl_->advance();
 }
 
 std::vector<PlayerInfo> generatePlayerInfo(const std::vector<AI::Info>& ais, unsigned ppoPlayerId)

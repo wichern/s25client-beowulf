@@ -47,7 +47,7 @@ private:
     void checkGraniteMine();
 
     /// Number of buildings incl. building sites of 'type' (AIJH: BuildingPlanner::GetNumBuildings).
-    unsigned GetNumBuildings(BuildingType type) const;
+    unsigned getNumBuildings(BuildingType type) const;
     unsigned amountInStorage(GoodType good) const;
     bool hasFrontierBuildings() const;
     BuildingType getBiggestAllowedMilitaryBuilding() const;

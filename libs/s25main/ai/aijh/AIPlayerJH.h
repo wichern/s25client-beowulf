@@ -11,7 +11,6 @@
 #include "helpers/OptionalEnum.h"
 #include "gameTypes/MapCoordinates.h"
 #include <boost/container/static_vector.hpp>
-#include <functional>
 #include <list>
 #include <memory>
 #include <queue>
@@ -33,7 +32,7 @@ class AIJob;
 Subscription recordBQsToUpdate(const GameWorldBase& gw, std::vector<MapPoint>& bqsToUpdate);
 
 /// Klasse für die besser JH-KI
-class AIPlayerJH final : public AIPlayer
+class AIPlayerJH : public AIPlayer
 {
 public:
     AIPlayerJH(unsigned char playerId, const GameWorldBase& gwb, AI::Level level);
@@ -51,15 +50,24 @@ public:
     void runGF(unsigned gf, bool gfisnwf) override;
     void onChatMessage(unsigned sendPlayerId, ChatDestination, const std::string& msg) override;
 
-    /// Experiment hook (beowulf-battle --ai aijh+blmodel): once findPositionForBuildingAround
-    /// found a valid spot for `type` (so AIJH's own feasibility checks passed), the override replaces
-    /// it; an invalid point means "no spot" (the job fails like when AIJH finds none). Unset (default)
-    /// = plain AIJH.
-    using PositionOverride = std::function<MapPoint(BuildingType type, const MapPoint& aijhChoice)>;
-    void setPositionOverride(PositionOverride positionOverride) { positionOverride_ = std::move(positionOverride); }
-    /// Experiment hook (beowulf-battle --ai aijh+bomodel): called at the start of every runGF of an
-    /// undefeated AIJH, before its own logic. Unset (default) = plain AIJH.
-    void setGFCallback(std::function<void(unsigned gf)> gfCallback) { gfCallback_ = std::move(gfCallback); }
+    // --- Decision points ------------------------------------------------------------------------------
+    // AIs built on AIJH (e.g. beowulf::Beowulf) override these to make some decisions differently while
+    // reusing everything else (job queue, roads, economy settings, attacks). The defaults are AIJH's own
+    // rules, so a plain AIPlayerJH behaves exactly as before.
+
+    /// Called at the start of every runGF of an undefeated player, before AIJH's own logic.
+    virtual void onRunGF(unsigned /*gf*/) {}
+    /// Whether (more) buildings of this buildable type are wanted now. Default: AIJH's BuildingPlanner rules.
+    virtual bool isBuildingWanted(BuildingType type) const;
+    /// The military building type to build around `pt`, if any. Default: AIJH's choice by stones, soldiers,
+    /// enemies and harbors nearby.
+    virtual helpers::OptionalEnum<BuildingType> chooseMilitaryBuildingType(MapPoint pt);
+    /// Final spot for a building of `type`, after AIJH's position search found the valid spot `aijhChoice`
+    /// (its feasibility checks passed). Invalid = don't build (the job fails as if no spot was found).
+    /// Default: AIJH's spot.
+    virtual MapPoint chooseBuildingPosition(BuildingType /*type*/, MapPoint aijhChoice) { return aijhChoice; }
+    /// A building site of `type` at `pt` was ordered.
+    virtual void onConstructionOrdered(BuildingType /*type*/, MapPoint /*pt*/) {}
 
     /// Test whether the player should resign or not
     bool testDefeat();
@@ -249,8 +257,6 @@ private:
 
     Subscription subBuilding, subExpedition, subResource, subRoad, subShip, subBQ;
     std::vector<MapPoint> nodesWithOutdatedBQ;
-    PositionOverride positionOverride_;
-    std::function<void(unsigned gf)> gfCallback_;
 };
 
 } // namespace AIJH

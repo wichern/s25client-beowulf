@@ -8,41 +8,67 @@
 #include "gameData/BuildingProperties.h"
 #include "world/GameWorld.h"
 #include <algorithm>
+#include <cmath>
 #include <random>
 
 namespace beowulf {
 
-std::vector<BuildingType> ModelBuildOrder::Update(const GameWorld& world, unsigned char playerId, unsigned gf)
+std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsigned char playerId, unsigned gf,
+                                                  const std::function<bool(BuildingType)>& isAllowed)
 {
     tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [gf](const Token& t) { return t.expiresGf <= gf; }),
                   tokens_.end());
     std::vector<BuildingType> newTypes;
-    if(gf % BuildOrderDecisionIntervalGf != 0 || !model_.isLoaded())
+    if(gf % decisionIntervalGf_ != 0 || !model_.isLoaded())
         return newTypes;
 
     const GameObserver observer(world, playerId, gf);
-    const std::vector<float> scores = model_.score(observer.BuildOrder());
+    const std::vector<float> scores = model_.score(observer.observeBuildOrder());
     if(scores.empty())
         return newTypes;
 
-    // Same decoding as Beowulf::tryBuildNext (guards off, temperature 0).
-    const float buildProbability = model_.buildProbability(scores);
     auto& rng = AI::getRandomGenerator();
+    const float buildProbability = model_.buildProbability(scores);
     if(std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)
         return newTypes;
+
+    std::vector<BuildingType> ranked;
     for(const BuildingType type : model_.rankBuildingTypes(scores))
+    {
+        if(BuildingProperties::isValid(type) && isAllowed(type))
+            ranked.push_back(type);
+    }
+    if(temperature_ > 0.f && !ranked.empty())
+    {
+        // Exploration (e.g. for AWR training data): sample the first type from softmax(scores / T);
+        // the rest keeps its order.
+        std::vector<double> weights;
+        weights.reserve(ranked.size());
+        const float best = scores[static_cast<unsigned>(ranked.front())];
+        for(const BuildingType type : ranked)
+            weights.push_back(std::exp((scores[static_cast<unsigned>(type)] - best) / temperature_));
+        const auto idx = std::discrete_distribution<size_t>(weights.begin(), weights.end())(rng);
+        std::rotate(ranked.begin(), ranked.begin() + idx, ranked.begin() + idx + 1);
+    }
+
+    for(const BuildingType type : ranked)
     {
         if(newTypes.size() >= MaxBuildsPerDecision)
             break;
-        if(!BuildingProperties::isValid(type))
-            continue;
+        // Every type beyond the first re-draws the build decision, so a burst's length follows the
+        // model's calibrated build probability.
         if(!newTypes.empty() && std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)
             break;
         newTypes.push_back(type);
-        tokens_.push_back({type, gf + TokenLifetimeGf});
-        ++granted_[type];
+        grant(type, gf);
     }
     return newTypes;
+}
+
+void ModelBuildOrder::grant(BuildingType type, unsigned gf)
+{
+    tokens_.push_back({type, gf + TokenLifetimeGf});
+    ++granted_[type];
 }
 
 bool ModelBuildOrder::hasToken(BuildingType type) const
