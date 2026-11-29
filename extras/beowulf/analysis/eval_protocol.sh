@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Copyright (C) 2005 - 2025 Settlers Freaks <sf-team at siedler25.org>
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The frozen evaluation protocol: every model/rule change is judged with exactly this benchmark, so
+# results are comparable over time and on the progress dashboard.
+#
+#   ./analysis/eval_protocol.sh <variant> [--quick] [-- <extra benchmark.py args>]
+#
+# e.g.
+#   ./analysis/eval_protocol.sh awr_v3_bundled
+#   ./analysis/eval_protocol.sh awr_v3_noguards -- --beowulf-supply-guard off --beowulf-expansion-guard off
+#   ./analysis/eval_protocol.sh aijh_mirror -- --ai-a aijh
+#
+# Protocol (from full_training/config.sh, overridable via env like there): TRAIN_MAPS + HOLDOUT_MAPS,
+# OBJECTIVE (domination), BENCH_COUNT games per map (seats alternate), BENCH_GF (100k), seeds
+# BENCH_SEED + game index. Results: .tmp/eval/<variant>/<map>/ (summary.json + per-game JSONs), plus
+# .tmp/eval/<variant>/variant.json (what was run). --quick: BENCH_COUNT=4, first train map only
+# (smoke test; not comparable).
+#
+# Resumable (benchmark.py --skip-existing per map), so it's safe to run under jobs/jobs.py and to
+# stop/resume at any point. Concurrency: JOBS parallel games (default: all cores).
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BEOWULF_DIR="$(cd "$HERE/.." && pwd)"
+REPO_DIR="$(cd "$BEOWULF_DIR/../.." && pwd)"
+
+variant="${1:?usage: eval_protocol.sh <variant> [--quick] [-- benchmark args]}"
+shift
+quick=0
+if [[ "${1:-}" == "--quick" ]]; then quick=1; shift; fi
+if [[ "${1:-}" == "--" ]]; then shift; fi
+extra=("$@")
+
+# shellcheck source=../full_training/config.sh
+source "$BEOWULF_DIR/full_training/config.sh"
+if [[ $quick == 1 ]]; then
+    BENCH_COUNT=4
+    TRAIN_MAPS=("${TRAIN_MAPS[0]}")
+    HOLDOUT_MAPS=()
+fi
+
+out="$BEOWULF_DIR/.tmp/eval/$variant"
+mkdir -p "$out"
+python3 - "$out/variant.json" "$variant" "$quick" "$OBJECTIVE" "$BENCH_COUNT" "$BENCH_GF" "$BENCH_SEED" \
+    "$(git -C "$REPO_DIR" rev-parse --short HEAD)" "${#TRAIN_MAPS[@]}" "${TRAIN_MAPS[@]}" \
+    "${HOLDOUT_MAPS[@]}" -- "${extra[@]}" <<'EOF'
+import json, os, sys
+from datetime import datetime, timezone
+a = sys.argv[1:]
+path, variant, quick, objective, count, gf, seed, commit, n_train = a[:9]
+rest = a[9:]
+split = rest.index("--")
+maps, extra = rest[:split], rest[split + 1:]
+n_train = int(n_train)
+data = {"variant": variant, "quick": quick == "1", "objective": objective, "count": int(count),
+        "max_gf": int(gf), "seed_start": int(seed), "commit": commit,
+        "train_maps": maps[:n_train], "holdout_maps": maps[n_train:], "benchmark_args": extra,
+        "started": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+old = {}
+if os.path.exists(path):
+    with open(path) as f:
+        old = json.load(f)
+    data["started"] = old.get("started", data["started"])
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, indent=2)
+os.replace(tmp, path)
+EOF
+
+cd "$BEOWULF_DIR"
+for map in "${TRAIN_MAPS[@]}" "${HOLDOUT_MAPS[@]}"; do
+    name="$(basename "$map")"
+    name="${name%.*}"
+    echo "=== [$(date +%T)] $variant: $name"
+    ./analysis/benchmark.py --beowulf-battle "$BUILD_DIR/bin/beowulf-battle" --map "$map" \
+        --objective "$OBJECTIVE" --count "$BENCH_COUNT" --max-gf "$BENCH_GF" --seed-start "$BENCH_SEED" \
+        --jobs "$JOBS" --skip-existing --out-dir "$out/$name" "${extra[@]}"
+done
+echo "=== [$(date +%T)] $variant: done"

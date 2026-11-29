@@ -42,7 +42,7 @@ def load_bench(run: Path):
             s = json.load(f)
         s["_games"] = []
         for game in sorted(summary.parent.glob("*.json")):
-            if game.name == "summary.json":
+            if game.name in ("summary.json", "benchmark_args.json"):
                 continue
             try:
                 with open(game) as f:

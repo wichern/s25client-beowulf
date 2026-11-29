@@ -62,6 +62,9 @@ def parse_args() -> argparse.Namespace:
                          help="Path to the replay-data-extraction binary (auto-detected under "
                               "build_Release/build/build_Debug if omitted)")
     parser.add_argument("--pattern", default="*.replay", help="Glob pattern for replay files (default: *.replay)")
+    parser.add_argument("--skip-existing", action="store_true",
+                         help="Resume: skip replays that were already extracted successfully into --out-dir "
+                              "(marker files in <out-dir>/.extracted/)")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 1,
                          help="Number of replays to process in parallel (default: number of CPU cores). "
                               "replay-data-extraction itself is single-threaded per replay, so running several "
@@ -98,7 +101,17 @@ def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, extractor_bin: Pat
     if returncode != 0:
         print(f"error: replay-data-extraction exited with code {returncode} for {replay.name} (see {log_path})",
               file=sys.stderr)
+    else:
+        # Completion marker for --skip-existing: the .npz files are written incrementally, so their
+        # mere existence doesn't prove the extraction finished (e.g. after a power cut).
+        marker = done_marker(out_dir, replay)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
     return returncode
+
+
+def done_marker(out_dir: Path, replay: Path) -> Path:
+    return out_dir / ".extracted" / (replay.stem + ".done")
 
 
 def main() -> int:
@@ -120,6 +133,15 @@ def main() -> int:
         return 1
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.skip_existing:
+        todo = [r for r in replays if not done_marker(args.out_dir, r).exists()]
+        if len(todo) < len(replays):
+            print(f"Skipping {len(replays) - len(todo)} already extracted replay(s)")
+        replays = todo
+        if not replays:
+            print("Nothing to do")
+            return 0
 
     num_workers = max(1, min(args.jobs, len(replays)))
     print(f"Processing {len(replays)} replay(s) using up to {num_workers} parallel worker(s) "

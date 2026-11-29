@@ -36,6 +36,7 @@ from common.dataset import BuildOrderDataset, discover_npz, read_buildorder_clas
 from common.export import export_buildorder_model, load_buildorder_model
 from common.model import BuildOrderClassifier
 from common.returns import add_awr_cli_args, awr_config_from_args, fit_normalization
+from common import train_checkpoint
 
 try:
     import plotext as tplt
@@ -279,6 +280,8 @@ def main():
                     help="Load an existing <prefix>.npz's weights before training (e.g. to "
                          "fine-tune a chapter-1 IL model with --weight-by awr). Architecture "
                          "(--hidden, --num-building-types) must match the saved model.")
+    ap.add_argument("--resume", action="store_true",
+                    help="Continue from <out>.ckpt.pt (written after every epoch) if it exists")
     add_awr_cli_args(ap)
     args = ap.parse_args()
 
@@ -306,10 +309,18 @@ def main():
     best = float("inf")  # best (lowest) val loss
     best_epoch = 0
     epoch = 0
+    start_epoch = 1
+    if args.resume:
+        restored = train_checkpoint.load(args.out, model, opt)
+        if restored:
+            epoch, best, best_epoch = restored
+            start_epoch = epoch + 1
+            print(f"resumed from {train_checkpoint.checkpoint_path(args.out)} after epoch {epoch} "
+                  f"(best: epoch {best_epoch}, val loss {best:.4f})")
     plot = LivePlot(enabled=not args.no_plot)
     interrupted = False
     try:
-        for epoch in range(1, args.epochs + 1):
+        for epoch in range(start_epoch, args.epochs + 1):
             tr = run_epoch(model, train_loader, device, opt, noop_label)
             va = run_epoch(model, val_loader, device, None, noop_label)
             plot.erase()
@@ -323,6 +334,7 @@ def main():
                     "val_loss": va[0], "val_top1": va[1], "val_top3": va[2], "val_bld_top1": va[3],
                     "noop_label": noop_label, "epoch": epoch, "weight_by": args.weight_by})
                 print(f"  saved best -> {args.out}.npz/.json/.bin (val loss {va[0]:.4f}, bld1 {va[3]:.3f})")
+            train_checkpoint.save(args.out, model, opt, epoch, best, best_epoch, vars(args))
             plot.update(epoch, tr, va)
     except KeyboardInterrupt:
         interrupted = True
@@ -333,6 +345,8 @@ def main():
 
     status = "interrupted" if interrupted else "done"
     print(f"{status}. best val loss = {best:.4f} (epoch {best_epoch}) -> {args.out}.npz/.json/.bin")
+    if interrupted:
+        sys.exit(130)  # not done: jobs.py must not record an interrupted run as finished
 
 
 if __name__ == "__main__":

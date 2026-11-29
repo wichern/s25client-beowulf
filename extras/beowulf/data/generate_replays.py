@@ -131,6 +131,27 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def replay_done_marker(replay_path: Path) -> Path:
+    return replay_path.parent / ".done" / (replay_path.stem + ".done")
+
+
+def replay_is_complete(replay_path: Path) -> bool:
+    """A replay is written while the game runs, so after a stop/power-off a partial one exists.
+    Finished games get a marker in <out-dir>/.done/ (see adopt_legacy_replays())."""
+    return replay_path.exists() and replay_done_marker(replay_path).exists()
+
+
+def adopt_legacy_replays(out_dir: Path) -> None:
+    """Replay directories from before the .done/ markers existed: treat their replays as finished
+    once, then create .done/ so later interrupted games are detected."""
+    marker_dir = out_dir / ".done"
+    if marker_dir.is_dir():
+        return
+    marker_dir.mkdir(parents=True)
+    for replay in out_dir.glob("*.replay"):
+        replay_done_marker(replay).touch()
+
+
 def run_game(slot_pool: "queue.Queue[int]", ui: ProgressUI, beowulf_battle: Path, cmd: list, replay_path: Path,
              max_gf: int) -> int:
     """Run a single beowulf-battle game in a free worker slot, streaming its output line-by-line to
@@ -178,8 +199,9 @@ def main() -> int:
 
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    adopt_legacy_replays(out_dir)
 
-    combos = list(itertools.product(maps, players_counts, objectives, max_gfs))
+    combos =list(itertools.product(maps, players_counts, objectives, max_gfs))
     if len(combos) > 1:
         print(f"Generating {args.count} replay(s) each for {len(combos)} combination(s) of "
               f"map/players/objective/max-gf ({len(combos) * args.count} replay(s) total)")
@@ -198,7 +220,7 @@ def main() -> int:
             replay_path = out_dir / (
                 f"{map_name}_p{num_players}_gf{max_gf}_{objective}_{i:04d}.replay"
             )
-            if args.skip_existing and replay_path.exists():
+            if args.skip_existing and replay_is_complete(replay_path):
                 print(f"[{game_index + 1}/{len(combos) * args.count}] Skipping existing {replay_path}")
                 game_index += 1
                 continue
@@ -236,7 +258,15 @@ def main() -> int:
     def work() -> None:
         nonlocal failed
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
-            futures = [executor.submit(run_game, slot_pool, ui, beowulf_battle, cmd, replay_path, job_max_gf)
+            def play_and_mark(cmd: list, replay_path: Path, job_max_gf: int) -> int:
+                rc = run_game(slot_pool, ui, beowulf_battle, cmd, replay_path, job_max_gf)
+                if rc == 0:
+                    marker = replay_done_marker(replay_path)
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                return rc
+
+            futures = [executor.submit(play_and_mark, cmd, replay_path, job_max_gf)
                        for cmd, replay_path, job_max_gf in jobs]
             for future in as_completed(futures):
                 if future.result() != 0:

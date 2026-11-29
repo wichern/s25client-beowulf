@@ -168,6 +168,10 @@ def _worker_init(build_dir: str) -> None:
     reused for every episode this worker process runs. See train_ppo.py's module docstring for
     why GameEnvironment must never be constructed in the main (learner) process."""
     global _WORKER_ENV
+    import signal as _signal
+    # A graceful stop (Ctrl+C or jobs.py stop -> SIGINT to the whole process group) is handled by
+    # the learner, which finishes the current iteration; workers must keep running until then.
+    _signal.signal(_signal.SIGINT, _signal.SIG_IGN)
     import torch as _torch
     _torch.set_num_threads(1)
     # Native crashes in the engine would otherwise kill the worker without any trace.

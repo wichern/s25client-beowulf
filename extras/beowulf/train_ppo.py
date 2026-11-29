@@ -27,6 +27,7 @@ import csv
 import json
 import os
 import random
+import signal
 import sys
 import time
 from datetime import datetime
@@ -171,7 +172,9 @@ def parse_args():
                          "rare cosmetic engine assert, see AGENTS.md). Used for "
                          "PYTHONPATH/RTTR_PREFIX_DIR in worker processes.")
     ap.add_argument("--resume", default=None, help="Resume from a <out-dir>/checkpoint.pt written "
-                    "by a previous run")
+                    "by a previous run. 'auto' = <out-dir>/checkpoint.pt if it exists, else start "
+                    "fresh (use this for jobs.py jobs, so the same command works for the first run "
+                    "and every resume)")
     ap.add_argument("--export-every", type=int, default=1,
                     help="Export models/checkpoint every N iterations (default: 1)")
     ap.add_argument("--eval-every", type=int, default=0,
@@ -206,7 +209,10 @@ def parse_args():
         args.norm_stats = _resolve(args.norm_stats)
     args.out_dir = _resolve(args.out_dir)
     args.build_dir = _resolve(args.build_dir)
-    if args.resume:
+    if args.resume == "auto":
+        ckpt = os.path.join(args.out_dir, "checkpoint.pt")
+        args.resume = ckpt if os.path.exists(ckpt) else None
+    elif args.resume:
         args.resume = _resolve(args.resume)
     if args.eval_only:
         args.eval_only = [_resolve(d) for d in args.eval_only]
@@ -490,12 +496,15 @@ def main():
             # Mean chosen BuildOrder actions per episode, by class index (= BuildingType, last = NoOp).
             tc_writer.writerow(["iteration"] + [str(i) for i in range(NUM_BUILDORDER_CLASSES)])
 
+        stop = GracefulStop()
         if args.eval_every > 0 and start_iteration == 1:
             run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
                                   "value": cpu_state_dict(value_net)},
                      norm_stats, weight_vec, 0, "init", eval_csv_path)
 
         for iteration in range(start_iteration, args.iterations + 1):
+            if stop.requested:  # e.g. during the initial evaluation
+                break
             phase = "warmup" if iteration <= args.value_warmup_iters else "ppo"
 
             policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
@@ -588,19 +597,30 @@ def main():
                     value_net, os.path.join(export_dir, "value_model"), BUILDORDER_GLOBAL_DIM,
                     VALUE_CONTEXT_DIM, extra_meta={"trained_by": "ppo", "iteration": iteration})
 
-                torch.save({
-                    "iteration": iteration,
-                    "bo_state": bo_net.state_dict(),
-                    "bl_state": bl_net.state_dict(),
-                    "value_state": value_net.state_dict(),
-                    "ref_bo_state": ref_bo_net.state_dict(),
-                    "ref_bl_state": ref_bl_net.state_dict(),
-                    "policy_opt_state": policy_opt.state_dict(),
-                    "value_opt_state": value_opt.state_dict(),
-                    "args": vars(args),
-                }, os.path.join(args.out_dir, "checkpoint.pt"))
-                print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model) "
-                      f"and {args.out_dir}/checkpoint.pt")
+                print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model)")
+
+            # Checkpoint after *every* iteration (not only on export), atomically: the PC may be
+            # shut down at any time and --resume must lose at most the iteration in progress.
+            ckpt_path = os.path.join(args.out_dir, "checkpoint.pt")
+            torch.save({
+                "iteration": iteration,
+                "bo_state": bo_net.state_dict(),
+                "bl_state": bl_net.state_dict(),
+                "value_state": value_net.state_dict(),
+                "ref_bo_state": ref_bo_net.state_dict(),
+                "ref_bl_state": ref_bl_net.state_dict(),
+                "policy_opt_state": policy_opt.state_dict(),
+                "value_opt_state": value_opt.state_dict(),
+                "args": vars(args),
+            }, ckpt_path + ".tmp")
+            os.replace(ckpt_path + ".tmp", ckpt_path)
+
+            if stop.requested:
+                print(f"stop requested: stopping after iteration {iteration} (checkpoint saved; "
+                      f"resume with --resume {ckpt_path})" +
+                      ("; this iteration's evaluation was skipped" if args.eval_every > 0
+                       and iteration % args.eval_every == 0 else ""))
+                break
 
             if args.eval_every > 0 and iteration % args.eval_every == 0:
                 run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
@@ -608,7 +628,25 @@ def main():
                          norm_stats, weight_vec, iteration, f"iter_{iteration:04d}", eval_csv_path)
 
     pool.close()
+    if stop.requested:
+        sys.exit(130)  # not done: jobs.py must not record a stopped run as finished
     print("done.")
+
+
+class GracefulStop:
+    """First SIGINT (Ctrl+C, or jobs.py stop) only sets `requested`: the loop finishes the current
+    iteration, writes the checkpoint and exits. A second SIGINT aborts immediately."""
+
+    def __init__(self):
+        self.requested = False
+        signal.signal(signal.SIGINT, self._handle)
+
+    def _handle(self, signum, frame):
+        if self.requested:
+            raise KeyboardInterrupt
+        self.requested = True
+        print("\nSIGINT: finishing the current iteration, then saving and stopping "
+              "(send again to abort immediately)", flush=True)
 
 
 if __name__ == "__main__":

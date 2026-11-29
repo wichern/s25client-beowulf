@@ -1,0 +1,177 @@
+{
+  "updated": "2026-11-29",
+  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
+  "targets": {
+    "score": 0.5,
+    "land_ratio": 1.0,
+    "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
+  },
+  "best_variant": null,
+  "upstream_base": "82cd54026",
+  "phases": [
+    {
+      "id": "0",
+      "title": "Housekeeping, job infrastructure, dashboard, baseline",
+      "steps": [
+        {
+          "id": "0.1",
+          "title": "Commit pending run3 changes",
+          "status": "done"
+        },
+        {
+          "id": "0.2",
+          "title": "Shutdown-safe job runner (jobs/jobs.py)",
+          "status": "done"
+        },
+        {
+          "id": "0.3",
+          "title": "Resumable benchmark, replays, dataset, IL/AWR and PPO training",
+          "status": "done"
+        },
+        {
+          "id": "0.4",
+          "title": "progress.json, PROGRESS.md and the progress dashboard",
+          "status": "done"
+        },
+        {
+          "id": "0.5",
+          "title": "Release build, Beowulf tests, CUDA check",
+          "status": "done"
+        },
+        {
+          "id": "0.6",
+          "title": "Raise WSL memory cap (.wslconfig, needs a WSL restart)",
+          "status": "todo",
+          "note": "user action"
+        },
+        {
+          "id": "0.7",
+          "title": "Baseline: AIJH mirror (sanity, expect 0.5)",
+          "status": "running",
+          "variant": "aijh_mirror"
+        },
+        {
+          "id": "0.8",
+          "title": "Baseline: bundled awr_v3, all guards on",
+          "status": "running",
+          "variant": "awr_v3"
+        },
+        {
+          "id": "0.9",
+          "title": "Baseline: bundled awr_v3, guards off (how much do the rules carry?)",
+          "status": "running",
+          "variant": "awr_v3_noguards"
+        }
+      ]
+    },
+    {
+      "id": "1",
+      "title": "Find the weak component (what vs. where)",
+      "steps": [
+        {
+          "id": "1.1",
+          "title": "Hybrid mode: what = AIJH BuildingPlanner, where = BuildLocation model",
+          "status": "todo"
+        },
+        {
+          "id": "1.2",
+          "title": "Hybrid mode: what = BuildOrder model, where = rule (verify it matches AIJH)",
+          "status": "todo"
+        },
+        {
+          "id": "1.3",
+          "title": "Benchmark both hybrids, decide where ML effort pays off",
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "title": "BuildOrder builds the economy itself (rules become masks)",
+      "steps": [
+        {
+          "id": "2.1",
+          "title": "Logit adjustment / class-balanced decoding, sweep tau",
+          "status": "todo"
+        },
+        {
+          "id": "2.2",
+          "title": "Deficit features (have vs. need per building type)",
+          "status": "todo"
+        },
+        {
+          "id": "2.3",
+          "title": "SupplyGuard/ExpansionGuard: forcing -> masking",
+          "status": "todo"
+        },
+        {
+          "id": "2.4",
+          "title": "Guards off reaches AIJH-like breweries/wells/armories, score >= awr_v3",
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "title": "PPO that actually improves",
+      "steps": [
+        {
+          "id": "3.1",
+          "title": "Unconnectable placements < 5 % (mask unreachable candidates)",
+          "status": "todo"
+        },
+        {
+          "id": "3.2",
+          "title": "Single-map PPO (Bergruft, 100k GF) beats its init",
+          "status": "todo"
+        },
+        {
+          "id": "3.3",
+          "title": "Self-play league (older checkpoints + AIJH)",
+          "status": "todo"
+        },
+        {
+          "id": "3.4",
+          "title": "Multi-map PPO (6 + 2 maps), select by held-out land ratio",
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "title": "Mergeable upstream",
+      "steps": [
+        {
+          "id": "4.1",
+          "title": "Remove 30 MB tarball + scratch files from history, clean commit series",
+          "status": "todo"
+        },
+        {
+          "id": "4.2",
+          "title": "s25py/pybind11 optional (RTTR_BUILD_BEOWULF_TOOLS=OFF by default)",
+          "status": "todo"
+        },
+        {
+          "id": "4.3",
+          "title": "Split shared-engine fixes into small upstream PRs with tests",
+          "status": "todo"
+        },
+        {
+          "id": "4.4",
+          "title": "Versioned model files with fallback, provenance documented",
+          "status": "todo"
+        },
+        {
+          "id": "4.5",
+          "title": "Map sweep over all non-sea maps (no crash, builds), clang-format, CI",
+          "status": "todo"
+        },
+        {
+          "id": "4.6",
+          "title": "Draft upstream PR / discussion issue",
+          "status": "todo"
+        }
+      ]
+    }
+  ]
+}

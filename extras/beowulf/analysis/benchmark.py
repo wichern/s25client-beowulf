@@ -70,6 +70,10 @@ def parse_args() -> argparse.Namespace:
                         help="Also record a replay per game (e.g. as future AWR training data)")
     parser.add_argument("--summarize-only", action="store_true",
                         help="Don't play, only (re-)summarize existing result JSONs in --out-dir")
+    parser.add_argument("--skip-existing", action="store_true",
+                        help="Resume an interrupted benchmark: play only the games of --out-dir that have "
+                             "no valid result JSON yet (requires --seed-start, so resumed games keep "
+                             "their seeds)")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 1,
                         help="Games to run in parallel (default: number of CPU cores)")
     parser.add_argument("--stats-interval", type=int, default=1000,
@@ -106,6 +110,23 @@ def wilson_interval(successes: float, n: int, z: float = 1.96) -> tuple:
     center = (p + z * z / (2 * n)) / denom
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
     return (max(0.0, center - half), min(1.0, center + half))
+
+
+def is_valid_result(path: Path) -> bool:
+    """A game counts as played once beowulf-battle wrote a complete result JSON (it's written at the
+    end of the game, so an interrupted game leaves none or a truncated one)."""
+    try:
+        with open(path) as f:
+            return "gf" in json.load(f)
+    except (OSError, ValueError):
+        return False
+
+
+def write_json_atomic(path: Path, data: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
 
 
 def play(args: argparse.Namespace, out_dir: Path) -> int:
@@ -148,6 +169,14 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-buildlocation-model", str(args.beowulf_buildlocation_model.resolve())]
         jobs.append((cmd, result_path))
 
+    if args.skip_existing:
+        todo = [(cmd, path) for cmd, path in jobs if not is_valid_result(path)]
+        if len(todo) < len(jobs):
+            print(f"Skipping {len(jobs) - len(todo)} game(s) with an existing result")
+        jobs = todo
+        if not jobs:
+            return 0
+
     num_workers = max(1, min(args.jobs, len(jobs)))
     print(f"Running {len(jobs)} game(s) {args.ai_a} vs. {args.ai_b} with {num_workers} worker(s) ...")
     slot_pool: "queue.Queue[int]" = queue.Queue()
@@ -174,7 +203,7 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
 def summarize(args: argparse.Namespace, out_dir: Path) -> dict:
     results = []
     for path in sorted(out_dir.glob("*.json")):
-        if path.name == "summary.json":
+        if path.name in ("summary.json", "benchmark_args.json") or not is_valid_result(path):
             continue
         with open(path) as f:
             results.append(json.load(f))
@@ -287,16 +316,23 @@ def main() -> int:
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     if not args.summarize_only:
-        if any(p.name != "summary.json" for p in out_dir.glob("*.json")):
-            print(f"error: {out_dir} already contains results; use a new --out-dir or --summarize-only",
+        if args.skip_existing and args.seed_start is None:
+            print("error: --skip-existing needs --seed-start (resumed games must keep their seeds)",
                   file=sys.stderr)
             return 1
+        if not args.skip_existing and any(p.name not in ("summary.json", "benchmark_args.json")
+                                          for p in out_dir.glob("*.json")):
+            print(f"error: {out_dir} already contains results; use a new --out-dir, --skip-existing "
+                  f"(resume) or --summarize-only", file=sys.stderr)
+            return 1
+        # What was benchmarked, for the progress dashboard and later comparisons.
+        write_json_atomic(out_dir / "benchmark_args.json",
+                          {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()})
         ret = play(args, out_dir)
         if ret:
             return ret
     summary = summarize(args, out_dir)
-    with open(out_dir / "summary.json", "w") as f:
-        json.dump(summary, f, indent=2)
+    write_json_atomic(out_dir / "summary.json", summary)
     print_summary(summary)
     print(f"\nSummary written to {out_dir / 'summary.json'}")
     return 0
