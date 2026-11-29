@@ -81,7 +81,7 @@ public:
         for(unsigned playerId = 0; playerId < world.getNumPlayers(); ++playerId)
         {
             PendingBuildOrderSample& pending = pendingBuildOrder_[playerId];
-            if(pending.obs && !pending.labelled)
+            if(pending.obs && !pending.labelled && !pending.attempted)
                 datasetWriter_.addBuildOrderNoOpSample(*pending.obs, pending.gf, playerId);
             pending = PendingBuildOrderSample();
 
@@ -96,53 +96,89 @@ public:
         recordMetricsStep(curGF);
     }
 
+    // A SetBuildingSite command only becomes a sample once it succeeded: AIJH often orders military
+    // buildings right next to another military building, which the game rejects. Counting those as
+    // decisions taught the BuildOrder model to "build" far more barracks than AIJH actually gets, and
+    // gave the BuildLocation model invalid spots as labels. So the observations are taken before the
+    // command executes (the state the player decided in) and the samples are written afterwards, only
+    // if the BuildingSiteAdded notification for that spot arrived.
     void onGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId) override
     {
         gc::GameCommandViewer viewer(cmd);
+        pendingCommand_.reset();
+        if(viewer.getType() != gc::GCType::SetBuildingsite)
+            return;
 
-        if(viewer.getType() == gc::GCType::SetBuildingsite)
+        PendingCommand pc;
+        pc.type = viewer.getBuildingType();
+        pc.point = viewer.getPoint();
+        pc.player = playerId;
+        pc.gf = curGF;
+
+        PendingBuildOrderSample* pending =
+          playerId < pendingBuildOrder_.size() ? &pendingBuildOrder_[playerId] : nullptr;
+        if(pending && pending->obs)
         {
-            // Build-order sample: what building type did the player choose to build next, given the
-            // current game/economy state?
-            PendingBuildOrderSample* pending =
-              playerId < pendingBuildOrder_.size() ? &pendingBuildOrder_[playerId] : nullptr;
-            if(pending && pending->obs)
-            {
-                // Further sites of the same interval reuse the interval-start observation: a
-                // command-time observation would already contain the sites placed moments before
-                // (AIJH places them in bursts), teaching the model "open sites > 0 => build more".
-                datasetWriter_.addBuildOrderSample(viewer.getBuildingType(), *pending->obs, pending->gf, playerId);
-                pending->labelled = true;
-            } else
-            {
-                beowulf::GameObserver observer(game_->world_, playerId, curGF);
-                datasetWriter_.addBuildOrderSample(viewer.getBuildingType(), observer.observeBuildOrder(), curGF, playerId);
-            }
-
-            // Same candidate search as Beowulf (around all warehouses and border military buildings),
-            // independent of the chosen point.
+            // Further sites of the same interval reuse the interval-start observation: a command-time
+            // observation would already contain the sites placed moments before (AIJH places them in
+            // bursts), teaching the model "open sites > 0 => build more".
+            pc.buildOrderObs = *pending->obs;
+            pc.buildOrderGf = pending->gf;
+            pc.inInterval = true;
+        } else
+        {
             beowulf::GameObserver observer(game_->world_, playerId, curGF);
-            std::vector<MapPoint> buildLocationPoints;
-            beowulf::Observation obs = observer.observeBuildLocations(viewer.getBuildingType(), &buildLocationPoints);
-
-            // It may happen, that the command position is not in the candidate list, e.g. if the player has
-            // set an invalid position (too far away from all search centers, not connectable, candidate cap).
-            const MapPoint cmdPt = viewer.getPoint();
-            const auto it = std::find(buildLocationPoints.begin(), buildLocationPoints.end(), cmdPt);
-            if(it == buildLocationPoints.end())
-                datasetWriter_.addDroppedBuildLocationSample(viewer.getBuildingType());
-            else
-            {
-                const auto idx = static_cast<unsigned>(std::distance(buildLocationPoints.begin(), it));
-                datasetWriter_.addBuildLocationSample(viewer.getBuildingType(), obs, idx, curGF, playerId);
-            }
+            pc.buildOrderObs = observer.observeBuildOrder();
+            pc.buildOrderGf = curGF;
         }
+
+        // Same candidate search as Beowulf (around all warehouses and border military buildings),
+        // independent of the chosen point.
+        beowulf::GameObserver observer(game_->world_, playerId, curGF);
+        std::vector<MapPoint> buildLocationPoints;
+        pc.locationObs = observer.observeBuildLocations(pc.type, &buildLocationPoints);
+        const auto it = std::find(buildLocationPoints.begin(), buildLocationPoints.end(), pc.point);
+        if(it != buildLocationPoints.end())
+            pc.locationIdx = static_cast<unsigned>(std::distance(buildLocationPoints.begin(), it));
+        pendingCommand_ = std::move(pc);
     }
+
+    void onGameCommandExecuted(const gc::GameCommandPtr& /*cmd*/, unsigned /*curGF*/, uint8_t /*playerId*/) override
+    {
+        if(!pendingCommand_)
+            return;
+        PendingCommand& pc = *pendingCommand_;
+        PendingBuildOrderSample* pending =
+          pc.player < pendingBuildOrder_.size() ? &pendingBuildOrder_[pc.player] : nullptr;
+        if(!pc.succeeded)
+        {
+            ++numFailedBuildOrders_;
+            // AIJH wanted to build in this interval: don't label it "build nothing" either.
+            if(pending && pc.inInterval)
+                pending->attempted = true;
+            pendingCommand_.reset();
+            return;
+        }
+        ++numSucceededBuildOrders_;
+        datasetWriter_.addBuildOrderSample(pc.type, pc.buildOrderObs, pc.buildOrderGf, pc.player);
+        if(pending && pc.inInterval)
+            pending->labelled = true;
+        if(pc.locationIdx)
+            datasetWriter_.addBuildLocationSample(pc.type, pc.locationObs, *pc.locationIdx, pc.gf, pc.player);
+        else
+            datasetWriter_.addDroppedBuildLocationSample(pc.type);
+        pendingCommand_.reset();
+    }
+
+    unsigned getNumSucceededBuildOrders() const { return numSucceededBuildOrders_; }
+    unsigned getNumFailedBuildOrders() const { return numFailedBuildOrders_; }
 
     void onBuildingNote(const BuildingNote& note, unsigned curGF) override
     {
-        RTTR_UNUSED(note);
         RTTR_UNUSED(curGF);
+        if(pendingCommand_ && note.type == BuildingNote::BuildingSiteAdded && note.player == pendingCommand_->player
+           && note.pos == pendingCommand_->point)
+            pendingCommand_->succeeded = true;
     }
 
     void onExpeditionNote(const ExpeditionNote& note, unsigned curGF) override
@@ -203,7 +239,27 @@ private:
         std::optional<beowulf::Observation> obs;
         unsigned gf = 0;
         bool labelled = false;
+        /// A build order of this interval failed (then it's no "build nothing" sample either).
+        bool attempted = false;
     };
+
+    /// The SetBuildingSite command being executed, see onGameCommand.
+    struct PendingCommand
+    {
+        BuildingType type = BuildingType::Headquarters;
+        MapPoint point;
+        uint8_t player = 0;
+        unsigned gf = 0;
+        beowulf::Observation buildOrderObs;
+        unsigned buildOrderGf = 0;
+        bool inInterval = false;
+        beowulf::Observation locationObs;
+        std::optional<unsigned> locationIdx;
+        bool succeeded = false;
+    };
+    std::optional<PendingCommand> pendingCommand_;
+    unsigned numSucceededBuildOrders_ = 0;
+    unsigned numFailedBuildOrders_ = 0;
 
     std::vector<PendingBuildOrderSample> pendingBuildOrder_;
 
@@ -308,6 +364,8 @@ int main(int argc, char** argv)
         datasetWriter.begin();
         simulator.run();
         datasetWriter.setPlayers(simulator.getPlayerDescs());
+        bnw::cout << "Build orders: " << simulator.getNumSucceededBuildOrders() << " succeeded, "
+                  << simulator.getNumFailedBuildOrders() << " failed (rejected by the game; not used as samples)\n";
         bnw::cout << "Build location samples: " << datasetWriter.getNumBuildLocationSamples()
                   << ", dropped (chosen point not among the candidates): "
                   << datasetWriter.getNumDroppedBuildLocationSamples() << '\n';

@@ -188,6 +188,20 @@ def load_jobs():
     return jobs
 
 
+def load_noteworthy():
+    """Noteworthy games prepared by analysis/make_replay.py (newest first)."""
+    entries = []
+    for d in sorted((TMP / "noteworthy").glob("*"), reverse=True):
+        notes = d / "NOTES.md"
+        if not (d / "game.replay").exists() or not notes.exists():
+            continue
+        lines = [ln.strip() for ln in notes.read_text().splitlines() if ln.strip()]
+        summary = next((ln for ln in lines[1:] if not ln.startswith("#")), "")
+        entries.append({"name": d.name, "summary": summary,
+                        "cmd": f"{BEOWULF_DIR / 'tools' / 'view_replay.sh'} {d.name}"})
+    return entries
+
+
 def load_ppo_runs():
     runs = []
     for csv_path in sorted(list(TMP.glob("ppo/*/metrics.csv")) + list(TMP.glob("full/*/ppo/metrics.csv"))):
@@ -349,7 +363,7 @@ def sparkline(values, width=210, height=54):
             "</svg>")
 
 
-def render(progress, variants, jobs, ppo_runs, big_files):
+def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
     now = datetime.now()
     steps_html, current = render_steps(progress)
     targets = progress.get("targets", {})
@@ -466,6 +480,9 @@ def render(progress, variants, jobs, ppo_runs, big_files):
         for size, p, in_head in big_files) or '<tr><td colspan="2" class="empty">–</td></tr>'
 
     best_label = esc(best["name"]) if best else "–"
+    noteworthy_html = "".join(
+        f'<div class="nw"><b>{esc(e["name"])}</b><div class="sub">{esc(e["summary"])}</div>'
+        f'<code class="cmd">{esc(e["cmd"])}</code></div>' for e in noteworthy) or '<p class="empty">None yet.</p>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -525,6 +542,7 @@ svg .ci {{ stroke:var(--text); stroke-width:1.2; opacity:.7; }}
 svg .target {{ stroke:var(--ok); stroke-dasharray:4 3; stroke-width:1.5; }} svg .target-label {{ fill:var(--ok); font-size:10.5px; }}
 .legend {{ font-size:12px; color:var(--muted); margin-bottom:6px; }} .sw {{ display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 5px 0 12px; vertical-align:-1px; }}
 .legend .sw:first-child {{ margin-left:0; }}
+.nw {{ margin-bottom:10px; }} code.cmd {{ display:block; font-size:11.5px; background:var(--grid); padding:4px 6px; border-radius:4px; margin-top:3px; word-break:break-all; }}
 .ppo-run {{ margin-bottom:14px; }} .ppo-name {{ font-weight:600; margin-bottom:6px; }}
 .spark-grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; }}
 .spark-cell {{ border:1px solid var(--border); border-radius:8px; padding:6px 8px; }} .spark-t {{ font-size:12px; color:var(--muted); }}
@@ -550,6 +568,8 @@ best variant: {best_label} · protocol: 6 train + 2 held-out maps, domination, 1
 <table><tr><th>buildings (+ sites)</th><th class="num">Beowulf train</th><th class="num">AIJH train</th><th class="num">Beowulf held-out</th><th class="num">AIJH held-out</th></tr>{econ_rows or '<tr><td colspan="5" class="empty">–</td></tr>'}</table>
 <p class="sub">Highlighted: Beowulf has less than half of AIJH's count.</p></section>
 </div>
+<section><h2>Noteworthy games (replays)</h2>{noteworthy_html}
+<p class="sub">Watch in the game client: run the command in a WSL terminal (or the Run button in Claude Code).</p></section>
 <section><h2>PPO training</h2>{ppo_html}</section>
 <section><h2>Mergeability: largest files added by this branch</h2><table><tr><th>file</th><th class="num">size</th></tr>{big_rows}</table>
 <p class="sub">Compared with upstream {esc(progress.get("upstream_base", "?"))}, all commits included. Highlighted: &gt; 1 MB, to be removed from history before an upstream PR (phase 4).</p></section>
@@ -564,7 +584,7 @@ def main() -> int:
     progress = read_json(BEOWULF_DIR / "progress.json") or {}
     variants = [load_variant(d) for d in sorted((TMP / "eval").glob("*")) if d.is_dir()]
     page = render(progress, variants, load_jobs(), load_ppo_runs(),
-                  largest_branch_files(progress.get("upstream_base", "HEAD")))
+                  largest_branch_files(progress.get("upstream_base", "HEAD")), load_noteworthy())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.out.with_name(args.out.name + ".tmp")
     tmp.write_text(page, encoding="utf-8")

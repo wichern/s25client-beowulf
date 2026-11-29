@@ -40,6 +40,8 @@ protected:
     /// Called once per GF, before that GF's replay commands are executed.
     virtual void onGFStart(unsigned curGF);
     virtual void onGameCommand(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId);
+    /// Called right after a game command was executed (its notifications have been delivered by then).
+    virtual void onGameCommandExecuted(const gc::GameCommandPtr& cmd, unsigned curGF, uint8_t playerId);
     virtual void onBuildingNote(const BuildingNote& note, unsigned curGF);
     virtual void onExpeditionNote(const ExpeditionNote& note, unsigned curGF);
     virtual void onNodeNote(const NodeNote& note, unsigned curGF);

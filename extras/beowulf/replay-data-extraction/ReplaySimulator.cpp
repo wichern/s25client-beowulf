@@ -230,6 +230,7 @@ void ReplaySimulator::handleReplayCommand(const Replay::GameCommand& cmd, const 
     {
         onGameCommand(gc, curGF, cmd.player);
         gc->execute(game_->world_, cmd.player);
+        onGameCommandExecuted(gc, curGF, cmd.player);
     }
 
     const AsyncChecksum& replayChecksum = cmd.cmds.checksum;
@@ -267,6 +268,8 @@ void ReplaySimulator::registerNotificationHooks()
 void ReplaySimulator::onGFStart(unsigned) {}
 
 void ReplaySimulator::onGameCommand(const gc::GameCommandPtr&, unsigned, uint8_t) {}
+
+void ReplaySimulator::onGameCommandExecuted(const gc::GameCommandPtr&, unsigned, uint8_t) {}
 
 void ReplaySimulator::onBuildingNote(const BuildingNote&, unsigned) {}
 
