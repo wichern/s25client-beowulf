@@ -328,8 +328,11 @@ def main():
             awr_info = f" | val w_loss {va[6]:.4f} w_top1 {va[7]:.3f}" if args.weight_by == "awr" else ""
             print(f"epoch {epoch:3d} | train loss {tr[0]:.4f} top1 {tr[1]:.3f} bld1 {tr[3]:.3f} "
                   f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f} bld1 {va[3]:.3f}{noop_info}{awr_info}")
-            if va[0] < best:
-                best, best_epoch = va[0], epoch
+            # With AWR the model deliberately moves away from plain imitation: select by the
+            # AWR-weighted validation loss then, not the plain one (which would pick epoch 1).
+            selection = va[6] if args.weight_by == "awr" else va[0]
+            if selection < best:
+                best, best_epoch = selection, epoch
                 export_buildorder_model(model, args.out, g_dim, args.num_building_types, extra_meta={
                     "val_loss": va[0], "val_top1": va[1], "val_top3": va[2], "val_bld_top1": va[3],
                     "noop_label": noop_label, "epoch": epoch, "weight_by": args.weight_by})

@@ -298,14 +298,19 @@
   ],
   "backlog": [
     {
-      "title": "Cooldown length and variants (e.g. mask by actual feasibility instead of expiry)",
-      "why": "cooldown 1000 GF was a first guess; a direct feasibility mask could save the wasted tokens entirely",
+      "title": "Mask building types by actual feasibility instead of token expiry",
+      "why": "cooldown length tested (500/1000/2000 GF: held-out land 0.75/0.80/0.62, 1000 kept); a direct feasibility check could avoid the wasted tokens entirely",
       "effort": "S"
     },
     {
-      "title": "AWR fine-tune of the installed BuildOrder model (bo_v5), land-weighted",
-      "why": "bo_v5 is imitation only; the previous installed model gained from AWR",
+      "title": "AWR for bo_v5 with Beowulf's own (exploration) games as data",
+      "why": "AWR on pure AIJH data barely moves the model (weighted val loss flat 0.477-0.485 over 15 epochs): all decisions are AIJH's. Needs Beowulf games at temperature 0.5/1.0 for varied decisions. Trainer now selects AWR models by the weighted metric.",
       "effort": "S"
+    },
+    {
+      "title": "Per-map weakness: Bergruft and Yy lost 22 of 24 at the time limit (DUELL, EISBERGE, Vulkan2, Suempfe ~even)",
+      "why": "Bergruft: ahead at 20k GF (land 1030/904), even at 50k, far behind at 100k (2967/4075): late expansion stalls (guardhouses 1.8/8.8, watchtowers 5.1/8.2, barracks 8.8/13.5) and more than twice the catapults (3.2/1.3). Yy: behind from the start (832/992 at 20k).",
+      "effort": "M"
     },
     {
       "title": "BuildLocation model: give it the building type (type embedding)",

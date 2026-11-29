@@ -276,8 +276,10 @@ def main():
             awr_info = f" | val w_loss {va[3]:.4f} w_top1 {va[4]:.3f}" if args.weight_by == "awr" else ""
             print(f"epoch {epoch:3d} | train loss {tr[0]:.4f} top1 {tr[1]:.3f} top3 {tr[2]:.3f} "
                   f"| val loss {va[0]:.4f} top1 {va[1]:.3f} top3 {va[2]:.3f}{awr_info}")
-            if va[1] > best:
-                best, best_epoch = va[1], epoch
+            # With AWR select by the AWR-weighted validation top-1 (see train_buildorder.py).
+            selection = va[4] if args.weight_by == "awr" else va[1]
+            if selection > best:
+                best, best_epoch = selection, epoch
                 export_model(model, args.out, g_dim, c_dim, extra_meta={
                     "num_building_types": args.num_building_types,
                     "val_top1": va[1], "val_top3": va[2], "epoch": epoch, "weight_by": args.weight_by})
