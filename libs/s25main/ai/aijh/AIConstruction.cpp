@@ -169,6 +169,8 @@ void AIConstruction::ConstructionOrdered(const BuildJob& job)
     // add new construction area to the list of active orders in the current nwf
     constructionlocations.push_back(job.GetTarget());
     constructionorders[job.GetType()]++;
+    if(buildOrderOverride_.ordered)
+        buildOrderOverride_.ordered(job.GetType());
 }
 
 void AIConstruction::ConstructionsExecuted()
@@ -458,6 +460,8 @@ helpers::OptionalEnum<BuildingType> AIConstruction::ChooseMilitaryBuilding(const
     // to do: important location or an area with a very low amount of buildspace? -> try large buildings
     // buildings with requirement > small have a chance to be replaced with small buildings to avoid getting stuck if
     // there are no places for medium/large buildings
+    if(buildOrderOverride_.militaryType)
+        return buildOrderOverride_.militaryType();
     auto bld = GetSmallestAllowedMilBuilding();
     // If we are not allowed to build a military building, return early
     if(!bld)
@@ -557,6 +561,8 @@ bool AIConstruction::Wanted(BuildingType type) const
         return false;
     if(type == BuildingType::Catapult && !aii.CanBuildCatapult())
         return false;
+    if(buildOrderOverride_.wanted)
+        return buildOrderOverride_.wanted(type);
     if(BuildingProperties::IsMilitary(type) || type == BuildingType::Storehouse)
         return bldPlanner.WantMoreMilitaryBlds(aijh);
     if(type == BuildingType::Sawmill && bldPlanner.GetNumBuildings(BuildingType::Sawmill) > 1)

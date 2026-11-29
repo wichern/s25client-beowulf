@@ -1,0 +1,56 @@
+// Copyright (C) 2005 - 2025 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include "ai/beowulf/BuildLocationModel.h"
+#include "gameTypes/BuildingType.h"
+#include "gameTypes/MapCoordinates.h"
+#include "helpers/EnumArray.h"
+#include <boost/filesystem/path.hpp>
+#include <utility>
+#include <vector>
+
+class GameWorld;
+
+namespace beowulf {
+
+/// "Where to build" by the BuildLocation model alone, for AIs other than Beowulf.
+///
+/// Used for the phase-1 hybrid experiment "what = AIJH, where = model" (see extras/beowulf/PROGRESS.md):
+/// AIJH keeps deciding which building to build and when (including its own feasibility checks), and
+/// only the spot is chosen here, exactly like Beowulf::SelectBuildLocation does with the model: the
+/// best-scored candidate of GameObserver::BuildLocations for that type.
+class ModelPlacement
+{
+public:
+    bool Load(const boost::filesystem::path& file) { return model_.Load(file); }
+    bool IsLoaded() const { return model_.IsLoaded(); }
+
+    /// Best-scored candidate for `type`, skipping points within distance 2 of a spot this object
+    /// returned in the last PendingGf GFs (an ordered building site only appears in the world a few
+    /// GFs later, so it isn't excluded from the candidates yet). Invalid if there is no candidate.
+    MapPoint Select(const GameWorld& world, unsigned char playerId, BuildingType type);
+
+    /// How often Select() found a spot / had none (then the caller builds nothing there).
+    unsigned NumSelected() const { return numSelected_; }
+    unsigned NumFallbacks() const { return numFallbacks_; }
+    /// Per building type: (selected, no candidate at all, model couldn't score, all candidates pending).
+    struct TypeCounts
+    {
+        unsigned selected = 0, noCandidates = 0, notScored = 0, allPending = 0;
+    };
+    const helpers::EnumArray<TypeCounts, BuildingType>& PerType() const { return perType_; }
+
+private:
+    static constexpr unsigned PendingGf = 200;
+
+    BuildLocationModel model_;
+    std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by Select()
+    unsigned numSelected_ = 0;
+    unsigned numFallbacks_ = 0;
+    helpers::EnumArray<TypeCounts, BuildingType> perType_{};
+};
+
+} // namespace beowulf

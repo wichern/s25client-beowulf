@@ -91,18 +91,36 @@
       "steps": [
         {
           "id": "1.1",
-          "title": "Hybrid mode: what = AIJH BuildingPlanner, where = BuildLocation model",
-          "status": "todo"
+          "title": "Hybrid A: AIJH decides what, BuildLocation model where (--ai aijh+blmodel)",
+          "status": "done",
+          "variant": "hybrid_aijh_blmodel",
+          "note": "train 0.31, held-out 0.40, land 0.76/0.75"
         },
         {
           "id": "1.2",
-          "title": "Hybrid mode: what = BuildOrder model, where = rule (verify it matches AIJH)",
-          "status": "todo"
+          "title": "Hybrid B: BuildOrder model decides what, AIJH where (--ai aijh+bomodel)",
+          "status": "done",
+          "variant": "hybrid_aijh_bomodel",
+          "note": "train 0.41, held-out 0.51, land 0.89/1.16"
         },
         {
           "id": "1.3",
-          "title": "Benchmark both hybrids, decide where ML effort pays off",
-          "status": "todo"
+          "title": "Hybrid C: both models inside AIJH (--ai aijh+bomodel+blmodel)",
+          "status": "done",
+          "variant": "hybrid_aijh_bomodel_blmodel",
+          "note": "train 0.23, held-out 0.35, land 0.69/0.78"
+        },
+        {
+          "id": "1.4",
+          "title": "Fix military candidate generation (filter before the cap), re-measure",
+          "status": "done",
+          "note": "correct now and tested, but no measurable effect: Beowulf land 0.53/0.52, hybrid A 0.76/0.80, hybrid C 0.71/0.67"
+        },
+        {
+          "id": "1.5",
+          "title": "Decide where the effort goes next",
+          "status": "todo",
+          "note": "user decision: Beowulf on AIJH's infrastructure, or fix Beowulf's own"
         }
       ]
     },
@@ -185,7 +203,8 @@
         {
           "id": "4.5",
           "title": "Map sweep over all non-sea maps (no crash, builds), clang-format, CI",
-          "status": "todo"
+          "status": "todo",
+          "note": "known engine crash: GameObject destroyed while in kill list (Suempfe seed 5005, aijh vs aijh+bomodel, ~71k GF)"
         },
         {
           "id": "4.6",

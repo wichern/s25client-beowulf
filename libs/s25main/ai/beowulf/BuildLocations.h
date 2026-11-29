@@ -46,7 +46,11 @@ public:
     /// their nearest locations in turns (round robin), so each gets an equal share of the location cap. Used by
     /// Beowulf and by replay-data-extraction's dataset generation alike, so the chosen location never influences
     /// the candidate set.
-    void CalculateForPlayer(BuildingQuality minBq);
+    /// forMilitary: skip points where no military building may be placed (another military building nearby,
+    /// see GameWorldBase::IsMilitaryBuildingNearNode) *before* the location cap. Filtering only afterwards
+    /// left no candidate at all for barracks/guardhouses whenever the cap was filled with the points nearest
+    /// to the centers -- which are the border military buildings themselves.
+    void CalculateForPlayer(BuildingQuality minBq, bool forMilitary = false);
     /// Search centers of CalculateForPlayer: flag positions and search radius, in a deterministic order
     /// (warehouses first, then military buildings, each in building register order).
     static std::vector<std::pair<MapPoint, unsigned>> GetSearchCenters(const GameWorldBase& gwb,

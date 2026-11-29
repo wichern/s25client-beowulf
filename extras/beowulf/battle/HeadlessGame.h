@@ -13,7 +13,9 @@
 #include <boost/filesystem.hpp>
 #include <chrono>
 #include <limits>
+#include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 class GameWorld;
@@ -48,6 +50,10 @@ public:
     /// Access to the AI players, e.g. to configure them before Run().
     AIPlayer& GetAIPlayer(unsigned playerId) { return *players_.at(playerId); }
 
+    /// Name written as the player's "ai" in the result JSON instead of the AI type's (e.g. for
+    /// experiment variants like "aijh+blmodel" that are an AIJH with a modification).
+    void SetResultAIName(unsigned playerId, std::string name) { resultAINames_[playerId] = std::move(name); }
+
 private:
     void PrintState();
     /// Print the beowulf::EconomyMetric values of all players as a table (part of PrintState()).
@@ -74,6 +80,7 @@ private:
     boost::filesystem::path luaPath_;
 
     unsigned statsInterval_ = 0;
+    std::map<unsigned, std::string> resultAINames_;
     std::optional<beowulf::EconomyMetricsTracker> metricsTracker_;
     std::vector<unsigned> statsGf_;
     /// [step][player][metric]

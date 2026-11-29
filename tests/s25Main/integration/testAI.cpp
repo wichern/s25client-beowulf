@@ -5,6 +5,7 @@
 #include "PointOutput.h"
 #include "RttrForeachPt.h"
 #include "ai/AIPlayer.h"
+#include "ai/aijh/AIConstruction.h"
 #include "ai/aijh/AIPlayerJH.h"
 #include "buildings/noBuilding.h"
 #include "buildings/noBuildingSite.h"
@@ -399,6 +400,95 @@ BOOST_FIXTURE_TEST_CASE(DoBuildMilitaryBuildingsOutsideComputerBarrier, BiggerWo
               return (type == BuildingType::Barracks || type == BuildingType::Guardhouse) && pt == bldSite->GetPos();
           },
           true));
+}
+
+namespace {
+/// Run the AI like the game does (commands of one NWF executed after it), for at most maxGf GFs or until done().
+template<class T_Done>
+void runAI(AIPlayer& ai, TestEventManager& em, GameWorld& world, unsigned playerId, unsigned maxGf, T_Done done)
+{
+    for(unsigned gf = 0; gf < maxGf;)
+    {
+        std::vector<gc::GameCommandPtr> aiGcs = ai.FetchGameCommands();
+        for(unsigned i = 0; i < 5; i++, gf++)
+        {
+            em.ExecuteNextGF();
+            ai.RunGF(em.GetCurrentGF(), i == 0);
+        }
+        for(gc::GameCommandPtr& gc : aiGcs)
+            gc->Execute(world, playerId);
+        if(done())
+            break;
+    }
+}
+} // namespace
+
+// Experiment hooks used by beowulf-battle's aijh+blmodel / aijh+bomodel hybrids.
+BOOST_FIXTURE_TEST_CASE(PositionOverride_ReplacesOrVetoesAIJHSpot, WorldWithGCExecution<1>)
+{
+    auto ai = AIFactory::Create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
+    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
+    runAI(*ai, em, world, curPlayer, 10, [] { return false; }); // let the AI initialize its maps
+
+    const MapPoint aijhSpot = aijh.FindPositionForBuildingAround(BuildingType::Sawmill, hqPos);
+    BOOST_TEST_REQUIRE(aijhSpot.isValid());
+
+    unsigned calls = 0;
+    const MapPoint replacement = hqPos + MapPoint(3, 3);
+    aijh.SetPositionOverride([&](BuildingType type, const MapPoint& aijhChoice) {
+        ++calls;
+        BOOST_TEST(type == BuildingType::Sawmill);
+        BOOST_TEST(aijhChoice == aijhSpot);
+        return replacement;
+    });
+    BOOST_TEST(aijh.FindPositionForBuildingAround(BuildingType::Sawmill, hqPos) == replacement);
+    BOOST_TEST(calls == 1u);
+
+    // An invalid override result vetoes the spot.
+    aijh.SetPositionOverride([&](BuildingType, const MapPoint&) {
+        ++calls;
+        return MapPoint::Invalid();
+    });
+    BOOST_TEST(!aijh.FindPositionForBuildingAround(BuildingType::Sawmill, hqPos).isValid());
+    BOOST_TEST(calls == 2u);
+
+    // Not consulted when AIJH itself has no spot (no storehouse within 15 of the HQ).
+    BOOST_TEST(!aijh.FindPositionForBuildingAround(BuildingType::Storehouse, hqPos).isValid());
+    BOOST_TEST(calls == 2u);
+}
+
+BOOST_FIXTURE_TEST_CASE(BuildOrderOverride_DecidesWhatAIJHBuilds, WorldWithGCExecution<1>)
+{
+    for(const MapPoint& pt : world.GetPointsInRadius(hqPos + MapPoint(4, 0), 2))
+    {
+        if(!world.GetNode(pt).obj)
+            world.SetNO(pt, new noTree(pt, 0, 3));
+    }
+    world.InitAfterLoad();
+
+    const GamePlayer& player = world.GetPlayer(curPlayer);
+    auto ai = AIFactory::Create(AI::Info(AI::Type::Default, AI::Level::Hard), curPlayer, world);
+    auto& aijh = static_cast<AIJH::AIPlayerJH&>(*ai);
+    // Only woodcutters are wanted and no military building at all; plain AIJH would also build a
+    // sawmill, a forester and expand (see BuildWoodIndustry).
+    std::vector<BuildingType> ordered;
+    unsigned gfCalls = 0;
+    aijh.GetConstruction().SetBuildOrderOverride(
+      {[](BuildingType type) { return type == BuildingType::Woodcutter; }, []() { return std::nullopt; },
+       [&ordered](BuildingType type) { ordered.push_back(type); }});
+    aijh.SetGFCallback([&gfCalls](unsigned) { ++gfCalls; });
+
+    runAI(*ai, em, world, curPlayer, 2000, [] { return false; });
+
+    BOOST_TEST(gfCalls == 2000u);
+    BOOST_TEST(playerHasBld(player, BuildingType::Woodcutter));
+    BOOST_TEST(!playerHasBld(player, BuildingType::Sawmill));
+    BOOST_TEST(!playerHasBld(player, BuildingType::Forester));
+    for(const BuildingType type : BuildingProperties::militaryBldTypes)
+        BOOST_TEST(!playerHasBld(player, type));
+    BOOST_TEST_REQUIRE(!ordered.empty());
+    for(const BuildingType type : ordered)
+        BOOST_TEST(type == BuildingType::Woodcutter);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

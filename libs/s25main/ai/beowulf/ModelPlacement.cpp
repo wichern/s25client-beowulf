@@ -1,0 +1,60 @@
+// Copyright (C) 2005 - 2025 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "ai/beowulf/ModelPlacement.h"
+#include "ai/beowulf/GameObserver.h"
+#include "EventManager.h"
+#include "world/GameWorld.h"
+#include <algorithm>
+#include <numeric>
+
+namespace beowulf {
+
+MapPoint ModelPlacement::Select(const GameWorld& world, unsigned char playerId, BuildingType type)
+{
+    const unsigned gf = world.GetEvMgr().GetCurrentGF();
+    recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
+                                 [gf](const auto& entry) { return entry.second + PendingGf < gf; }),
+                  recent_.end());
+
+    const GameObserver observer(world, playerId, gf);
+    std::vector<MapPoint> candidatePoints;
+    const Observation obs = observer.BuildLocations(type, &candidatePoints);
+    if(candidatePoints.empty())
+    {
+        ++numFallbacks_;
+        ++perType_[type].noCandidates;
+        return MapPoint::Invalid();
+    }
+    const std::vector<float> scores = model_.Score(obs, type);
+    if(scores.size() != candidatePoints.size())
+    {
+        ++numFallbacks_;
+        ++perType_[type].notScored;
+        return MapPoint::Invalid();
+    }
+
+    std::vector<unsigned> order(candidatePoints.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&scores](unsigned a, unsigned b) { return scores[a] > scores[b]; });
+    for(const unsigned idx : order)
+    {
+        const MapPoint pt = candidatePoints[idx];
+        const bool pending = std::any_of(recent_.begin(), recent_.end(), [&](const auto& entry) {
+            return world.CalcDistance(pt, entry.first) <= 2;
+        });
+        if(!pending)
+        {
+            recent_.emplace_back(pt, gf);
+            ++numSelected_;
+            ++perType_[type].selected;
+            return pt;
+        }
+    }
+    ++numFallbacks_;
+    ++perType_[type].allPending;
+    return MapPoint::Invalid();
+}
+
+} // namespace beowulf

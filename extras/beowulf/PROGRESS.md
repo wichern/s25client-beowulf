@@ -63,3 +63,46 @@ shutting down, if possible: `./jobs/jobs.py stop`. Every job continues where it 
 - **0.10** The training outputs (`.npz`/`.json`) of the installed models were lost with `.tmp/`.
   `analysis/import_bin.py` recovers them from the engine `.bin` with a byte-identical round trip,
   so `awr_v3` can be fine-tuned again (`.tmp/models/awr_v3/`).
+
+## 2026-11-29 · Phase 1: which component is weak?
+
+Three hybrids, each AIJH with Beowulf's ML parts swapped in (`beowulf-battle --ai ...`). This keeps
+the comparison clean: each hybrid differs from plain AIJH only in the swapped parts.
+- `aijh+blmodel`: AIJH decides what and when. Each spot it found is replaced by the BuildLocation
+  model's best candidate, or nothing is built if the model has none.
+- `aijh+bomodel`: the BuildOrder model's decisions become build tokens. AIJH only wants what it
+  holds a token for (including the military type), and places it with its own search.
+- `aijh+bomodel+blmodel`: both models inside AIJH, so only the non-ML parts differ from Beowulf
+  (roads, site connection, economy, attacks).
+
+| variant (192 games each) | train score | held-out score | land train / held-out |
+| --- | --- | --- | --- |
+| AIJH (mirror) | 0.49 | 0.52 | 0.97 / 1.01 |
+| B: what = model, where = AIJH | 0.41 | 0.51 | 0.89 / 1.16 |
+| A: what = AIJH, where = model (after 1.4) | 0.32 | 0.46 | 0.76 / 0.80 |
+| C: both models, AIJH infrastructure (after 1.4) | 0.27 | 0.35 | 0.71 / 0.67 |
+| Beowulf, guards off (after 1.4) | 0.10 | 0.27 | 0.53 / 0.52 |
+
+- **The BuildOrder model ("what") is nearly good enough.** On AIJH's infrastructure it is within
+  noise of AIJH, and even ahead on held-out land. It still overbuilds barracks (12 vs. 7) and
+  underbuilds guardhouses (2.8 vs. 6.7).
+- **The BuildLocation model ("where") is the weaker ML part.** It costs about 0.2 of the land ratio.
+- **Beowulf's own non-ML infrastructure costs about as much again** (C 0.71 → Beowulf 0.53). That
+  covers RoadBuilder, site connection (20–30 % unconnectable sites in run2), EconomyManager and
+  attacks. Neither model is the main reason Beowulf loses.
+- **1.4:** Military candidates near another military building were only filtered *after* the
+  1024-location cap. For barracks and guardhouses the cap filled with exactly those points, leaving
+  no candidate: 145–507 vetoed placements per game. They are now skipped before the cap
+  (`BuildLocations::CalculateForPlayer(minBq, forMilitary)`, regression test
+  `CalculateForPlayerForMilitarySkipsPointsNearMilitaryBeforeCap`). Correct now, but the scores
+  didn't move beyond noise. The vetoed spots mostly would have failed anyway.
+- Tests: `AI/PositionOverride_ReplacesOrVetoesAIJHSpot` and `AI/BuildOrderOverride_DecidesWhatAIJHBuilds`
+  cover the AIJH hooks. All 44 Beowulf/AI test cases pass.
+- **Engine crash found:** `GameObject` destroyed while still in the event manager's kill list.
+  Reproduce with `beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Suempfe.swd" --objective domination
+  --maxGF 100000 --random_init 5005 --random_ai_init 5005 --ai aijh --ai aijh+bomodel`: Release
+  segfaults at about 71k GF, Debug asserts in `GameObject.cpp#44`. Only that hybrid triggers it,
+  in 1 of 192 games. Valid game commands must never crash the game, so it's on the robustness
+  list (4.5).
+- **Open decision (1.5):** build Beowulf on AIJH's infrastructure (roads, site connection, economy,
+  attacks) and keep only the decisions learned, or debug Beowulf's own infrastructure.

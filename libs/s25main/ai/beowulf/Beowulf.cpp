@@ -467,7 +467,7 @@ MapPoint Beowulf::SelectBuildLocation(BuildingType type, unsigned gf) const
     }
 
     BuildLocations locations(gwb, playerId);
-    locations.CalculateForPlayer(BUILDING_SIZE[type]);
+    locations.CalculateForPlayer(BUILDING_SIZE[type], BuildingProperties::IsMilitary(type));
     const std::vector<MapPoint> candidates = locations.Get(BUILDING_SIZE[type]);
     const auto it =
       std::find_if(candidates.begin(), candidates.end(), [&isPending](const MapPoint& pt) { return !isPending(pt); });

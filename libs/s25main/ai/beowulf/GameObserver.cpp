@@ -63,7 +63,7 @@ Observation GameObserver::BuildLocations(BuildingType type, std::vector<MapPoint
     beowulf::BuildLocations buildLocations(world_, playerId_, true, MaxBuildLocationCandidates);
     // Candidates around all warehouses and border military buildings (same for Beowulf and dataset
     // generation, so the chosen location doesn't influence the candidate set).
-    buildLocations.CalculateForPlayer(BUILDING_SIZE[type]);
+    buildLocations.CalculateForPlayer(BUILDING_SIZE[type], BuildingProperties::IsMilitary(type));
 
     // @todo: what are reasonable max values?
     result.global.push_back(Normalize(buildLocations.GetSum(), 0, 500));

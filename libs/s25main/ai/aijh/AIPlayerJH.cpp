@@ -228,6 +228,9 @@ void AIPlayerJH::RunGF(const unsigned gf, bool gfisnwf)
 
     if(TestDefeat())
         return;
+
+    if(gfCallback_)
+        gfCallback_(gf);
     if(!isInitGfCompleted)
     {
         InitStoreAndMilitarylists();
@@ -1012,6 +1015,8 @@ MapPoint AIPlayerJH::FindPositionForBuildingAround(BuildingType type, const MapP
             break;
         default: foundPos = SimpleFindPosition(around, BUILDING_SIZE[type], searchRadius); break;
     }
+    if(positionOverride_ && foundPos.isValid())
+        foundPos = positionOverride_(type, foundPos);
     return foundPos;
 }
 

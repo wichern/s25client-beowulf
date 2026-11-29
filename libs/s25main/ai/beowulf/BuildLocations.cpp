@@ -52,7 +52,7 @@ std::vector<std::pair<MapPoint, unsigned>> BuildLocations::GetSearchCenters(cons
     return centers;
 }
 
-void BuildLocations::CalculateForPlayer(BuildingQuality minBq)
+void BuildLocations::CalculateForPlayer(BuildingQuality minBq, bool forMilitary)
 {
     const auto centers = GetSearchCenters(gwb_, playerId_);
 
@@ -70,7 +70,8 @@ void BuildLocations::CalculateForPlayer(BuildingQuality minBq)
                      && (roads.HasRoad(pt, dir) || roads.IsRoadPossible(pt, dir));
           },
           [&](const MapPoint& pt) {
-              if(!gwb_.IsInsideComputerBarrier(pt) && canUseBq(gwb_.GetBQ(pt, playerId_), minBq))
+              if(!gwb_.IsInsideComputerBarrier(pt) && canUseBq(gwb_.GetBQ(pt, playerId_), minBq)
+                 && !(forMilitary && gwb_.IsMilitaryBuildingNearNode(pt, playerId_)))
                   points.push_back(pt);
           });
     }

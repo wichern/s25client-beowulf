@@ -171,6 +171,31 @@ BOOST_FIXTURE_TEST_CASE(CalculateForPlayerUsesAllSearchCenters, BiggerWorldWithG
         BOOST_TEST(set.insert(world.GetIdx(pt)).second);
 }
 
+// For military buildings, points next to another military building (where SetBuildingSite always fails)
+// are skipped before the location cap. Filtering them only afterwards left no candidate when the cap was
+// filled with the points nearest to the centers, i.e. next to the border military buildings.
+BOOST_FIXTURE_TEST_CASE(CalculateForPlayerForMilitarySkipsPointsNearMilitaryBeforeCap, BiggerWorldWithGCExecution)
+{
+    const MapPoint milPt = hqPos + MapPoint(4, 0);
+    BOOST_REQUIRE(BuildingFactory::CreateBuilding(world, BuildingType::Barracks, milPt, curPlayer, Nation::Romans));
+
+    constexpr unsigned maxLocations = 20;
+    beowulf::BuildLocations plain(world, curPlayer, true, maxLocations);
+    plain.CalculateForPlayer(BuildingQuality::Hut);
+    const std::vector<MapPoint> plainPts = plain.Get();
+    // Precondition of the regression: the capped plain search contains points blocked for military
+    const auto numBlocked = std::count_if(plainPts.begin(), plainPts.end(), [&](const MapPoint& pt) {
+        return world.IsMilitaryBuildingNearNode(pt, curPlayer);
+    });
+    BOOST_TEST_REQUIRE(numBlocked > 0);
+
+    beowulf::BuildLocations military(world, curPlayer, true, maxLocations);
+    military.CalculateForPlayer(BuildingQuality::Hut, true);
+    BOOST_TEST(military.GetSize() == maxLocations);
+    for(const MapPoint& pt : military.Get())
+        BOOST_TEST(!world.IsMilitaryBuildingNearNode(pt, curPlayer));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 //-----------------------------------------------------------------------------
