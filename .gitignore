@@ -22,3 +22,5 @@ opencode.json
 /external/boost*
 /win32/*.aps
 /data/RTTR/languages/*.mo
+__pycache__/
+extras/beowulf/.tmp/
