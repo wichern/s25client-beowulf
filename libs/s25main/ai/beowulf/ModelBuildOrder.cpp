@@ -16,6 +16,15 @@ namespace beowulf {
 std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsigned char playerId, unsigned gf,
                                                   const std::function<bool(BuildingType)>& isAllowed)
 {
+    for(const Token& t : tokens_)
+    {
+        if(t.expiresGf <= gf)
+        {
+            ++expired_[t.type];
+            if(expiredTokenCooldownGf_)
+                maskedUntilGf_[t.type] = gf + expiredTokenCooldownGf_;
+        }
+    }
     tokens_.erase(std::remove_if(tokens_.begin(), tokens_.end(), [gf](const Token& t) { return t.expiresGf <= gf; }),
                   tokens_.end());
     std::vector<BuildingType> newTypes;
@@ -35,7 +44,7 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
     std::vector<BuildingType> ranked;
     for(const BuildingType type : model_.rankBuildingTypes(scores))
     {
-        if(BuildingProperties::isValid(type) && isAllowed(type))
+        if(BuildingProperties::isValid(type) && isAllowed(type) && maskedUntilGf_[type] <= gf)
             ranked.push_back(type);
     }
     if(temperature_ > 0.f && !ranked.empty())

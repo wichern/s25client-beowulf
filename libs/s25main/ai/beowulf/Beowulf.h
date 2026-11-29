@@ -59,6 +59,8 @@ public:
     void setExplorationTemperature(float temperature) { buildOrder_.setTemperature(temperature); }
     /// GFs between two BuildOrder decisions (0 = the interval the bundled models were trained with).
     void setBuildOrderDecisionInterval(unsigned gf) { buildOrder_.setDecisionInterval(gf); }
+    /// See ModelBuildOrder::setExpiredTokenCooldown (0 = off).
+    void setExpiredTokenCooldown(unsigned gf) { buildOrder_.setExpiredTokenCooldown(gf); }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
     /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.

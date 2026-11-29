@@ -27,6 +27,7 @@ class ModelBuildOrder
 public:
     static constexpr unsigned MaxBuildsPerDecision = 5;
     static constexpr unsigned TokenLifetimeGf = 500;
+    static constexpr unsigned DefaultExpiredTokenCooldownGf = 1000;
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
@@ -35,6 +36,10 @@ public:
     void setTemperature(float temperature) { temperature_ = temperature; }
     /// GFs between two decisions (0 = BuildOrderDecisionIntervalGf, what the bundled models were trained with).
     void setDecisionInterval(unsigned gf) { decisionIntervalGf_ = gf ? gf : BuildOrderDecisionIntervalGf; }
+    /// GFs a type is masked after one of its tokens expired unspent (the host found no feasible spot,
+    /// e.g. no coal in reach for a coal mine), so the decision goes to a type that can be built.
+    /// 0 = off.
+    void setExpiredTokenCooldown(unsigned gf) { expiredTokenCooldownGf_ = gf; }
 
     /// Make a new decision if a decision interval starts at `gf` and drop expired tokens. `isAllowed`
     /// masks types that must not be chosen now (they are skipped in the ranking). Returns the newly
@@ -60,6 +65,8 @@ public:
     const helpers::EnumArray<unsigned, BuildingType>& granted() const { return granted_; }
     const helpers::EnumArray<unsigned, BuildingType>& spent() const { return spent_; }
     const helpers::EnumArray<unsigned, BuildingType>& refunded() const { return refunded_; }
+    /// Statistics: per type, tokens that expired unspent.
+    const helpers::EnumArray<unsigned, BuildingType>& expired() const { return expired_; }
 
 private:
     struct Token
@@ -72,6 +79,9 @@ private:
     float temperature_ = 0.f;
     unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     std::vector<Token> tokens_;
+    unsigned expiredTokenCooldownGf_ = DefaultExpiredTokenCooldownGf;
+    helpers::EnumArray<unsigned, BuildingType> maskedUntilGf_{};
+    helpers::EnumArray<unsigned, BuildingType> expired_{};
     helpers::EnumArray<unsigned, BuildingType> granted_{};
     helpers::EnumArray<unsigned, BuildingType> spent_{};
     helpers::EnumArray<unsigned, BuildingType> refunded_{};

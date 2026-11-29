@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "v4_beowulf",
+  "best_variant": "v5c_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -298,14 +298,13 @@
   ],
   "backlog": [
     {
-      "title": "Unused build tokens: find out why AIJH places only a fraction of what the model decides",
-      "why": "e.g. farm 20 granted / 3 used, iron smelter 18 / 2: the 'what' decisions are lost before they matter",
-      "effort": "M",
-      "status": "running"
+      "title": "Cooldown length and variants (e.g. mask by actual feasibility instead of expiry)",
+      "why": "cooldown 1000 GF was a first guess; a direct feasibility mask could save the wasted tokens entirely",
+      "effort": "S"
     },
     {
-      "title": "AWR fine-tune of the new BuildOrder model (bo_v5), land-weighted",
-      "why": "the installed model is AWR, the new one only imitation; compare like with like before installing",
+      "title": "AWR fine-tune of the installed BuildOrder model (bo_v5), land-weighted",
+      "why": "bo_v5 is imitation only; the previous installed model gained from AWR",
       "effort": "S"
     },
     {

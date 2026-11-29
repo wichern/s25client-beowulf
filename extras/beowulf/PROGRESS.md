@@ -265,3 +265,41 @@ model is the next step (2.0).
   build tokens go unused (backlog #1), and an AWR fine-tune of bo_v5.
 - **Noteworthy game:** Beowulf's first decisive win against AIJH (`v4_beowulf`, STEFFEN5, game 14,
   GF 81000) is in `.tmp/noteworthy/20261129-first-win-vs-aijh` (`tools/view_replay.sh`).
+
+## 2026-11-30 · Unused build tokens → expired-token cooldown; new default models
+
+- **Diagnosis.** Six games, per building type: build tokens granted vs. spots AIJH's search found
+  vs. built. The location model always had a spot once AIJH found one (0 cases without a
+  candidate for economy buildings). The loss is earlier: AIJH finds no feasible spot for most
+  requests.
+
+  | type | tokens granted | AIJH found a spot | built |
+  | --- | --- | --- | --- |
+  | quarry | 256 | 120 | 117 |
+  | coal mine | 186 | 60 | 60 |
+  | farm | 96 | 34 | 34 |
+  | iron smelter | 61 | 17 | 17 |
+  | armory | 44 | 13 | 13 |
+
+  The model keeps asking for things it can't build right now (e.g. coal mines without coal in
+  reach): nothing changes in its input, so it asks again. Those tokens waste the decision's burst.
+- **Fix (rule as a mask).** When a token expires unused, its type is masked for 1000 GF
+  (`--beowulf-token-cooldown`, 0 = off), so the decision goes to a buildable type.
+
+  | variant | train score | held-out | land train / held-out |
+  | --- | --- | --- | --- |
+  | bo_v5 + bl_v4 | 0.33 | 0.42 | 0.72 / 0.72 |
+  | **bo_v5 + bl_v4 + cooldown (new default)** | **0.32** | **0.44** | **0.80 / 0.80** |
+  | old BO + bl_v4 (previous default) | 0.32 | 0.42 | 0.77 / 0.73 |
+  | old BO + bl_v4 + cooldown | 0.23 | 0.17 | 0.71 / 0.59 |
+
+  The old model only expanded through its surplus of (often impossible) military requests, which
+  the cooldown removes. The new model asks in AIJH's proportions and profits.
+- **Installed** `bo_v5` as `libs/s25main/ai/beowulf/buildorder_model.bin`. The cooldown is on by
+  default. Beowulf's best land ratio so far is 0.80 on both splits; the score is the same within
+  noise.
+- **Noteworthy:** a decisive win on the held-out map Suempfe at GF 59400 (game 18), replay in
+  `.tmp/noteworthy/20261130-heldout-win-suempfe`.
+- Earlier noteworthy replays were made with the previous binary. Since the refund and the cooldown
+  change Beowulf's behaviour, `make_replay.py` can no longer recreate those games exactly. The
+  saved replay files stay valid.
