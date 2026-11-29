@@ -294,5 +294,82 @@
         }
       ]
     }
+  ],
+  "backlog": [
+    {
+      "title": "Finish the token-refund benchmark (rejected sites give their build token back)",
+      "why": "running; decides whether the new BuildOrder model's lost expansion is due to rejected sites",
+      "effort": "S",
+      "status": "running"
+    },
+    {
+      "title": "Unused build tokens: find out why AIJH places only a fraction of what the model decides",
+      "why": "e.g. farm 20 granted / 3 used, iron smelter 18 / 2: the 'what' decisions are lost before they matter",
+      "effort": "M"
+    },
+    {
+      "title": "AWR fine-tune of the new BuildOrder model (bo_v5), land-weighted",
+      "why": "the installed model is AWR, the new one only imitation; compare like with like before installing",
+      "effort": "S"
+    },
+    {
+      "title": "BuildLocation model: give it the building type (type embedding)",
+      "why": "the same network scores woodcutter and fortress spots without knowing the type",
+      "effort": "S"
+    },
+    {
+      "title": "Port the PPO bridge (s25py PpoPlayer) onto the AIJH-based Beowulf",
+      "why": "prerequisite for reinforcement learning and self-play; it still drives the old infrastructure",
+      "effort": "L"
+    },
+    {
+      "title": "PPO on a single map beats its own initial model",
+      "why": "prove RL improves anything before scaling up",
+      "effort": "M"
+    },
+    {
+      "title": "Self-play league (older Beowulf versions + AIJH) and strategy fingerprints on the dashboard",
+      "why": "where new strategies can emerge; fingerprints make them visible",
+      "effort": "M"
+    },
+    {
+      "title": "Load models from the installed game data, versioned, with fallback",
+      "why": "models are found via the source directory, which an installed game doesn't have",
+      "effort": "M"
+    },
+    {
+      "title": "Engine crash: GameObject destroyed while in the kill list",
+      "why": "valid game commands must never crash the game (seen once with model-driven AIJH)",
+      "effort": "M"
+    },
+    {
+      "title": "Candidate coverage: the 1024 cap keeps only the points nearest to each center",
+      "why": "good spots further out may never be candidates in large territories",
+      "effort": "S"
+    },
+    {
+      "title": "Remove Beowulf's old infrastructure code after the PPO port; rewrite AGENTS.md",
+      "why": "dead code and outdated docs hurt mergeability",
+      "effort": "M"
+    },
+    {
+      "title": "Multi-map PPO and map generalization incl. sea maps",
+      "why": "goal: strong on unknown maps",
+      "effort": "L"
+    },
+    {
+      "title": "Upstream topics: Lua SetAI, network compatibility of the new AI type, optional tools build, history cleanup, draft PR",
+      "why": "mergeability; needs maintainer input",
+      "effort": "L"
+    },
+    {
+      "title": "Phase 5: learned attacks, coin distribution, economy settings; ant colony optimization for roads",
+      "why": "long-term scope",
+      "effort": "XL"
+    }
+  ],
+  "user_actions": [
+    "Raise the WSL memory cap (%UserProfile%\\.wslconfig, memory=26GB) and restart WSL",
+    "Click through the lobby once: AIJH Hard -> Beowulf -> Dummy, and start a game against Beowulf"
   ]
 }

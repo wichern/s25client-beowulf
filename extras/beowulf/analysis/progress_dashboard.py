@@ -480,6 +480,11 @@ def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
         for size, p, in_head in big_files) or '<tr><td colspan="2" class="empty">–</td></tr>'
 
     best_label = esc(best["name"]) if best else "–"
+    backlog_rows = "".join(
+        f'<tr class="{"run" if b.get("status") == "running" else ""}"><td class="num">{i}</td><td><b>{esc(b["title"])}</b>'
+        f'<div class="sub">{esc(b.get("why", ""))}</div></td><td>{esc(b.get("effort", ""))}</td>'
+        f'<td>{esc(b.get("status", ""))}</td></tr>' for i, b in enumerate(progress.get("backlog", []), 1))
+    user_actions = "".join(f"<li>{esc(a)}</li>" for a in progress.get("user_actions", []))
     noteworthy_html = "".join(
         f'<div class="nw"><b>{esc(e["name"])}</b><div class="sub">{esc(e["summary"])}</div>'
         f'<code class="cmd">{esc(e["cmd"])}</code></div>' for e in noteworthy) or '<p class="empty">None yet.</p>'
@@ -518,7 +523,7 @@ table {{ border-collapse:collapse; width:100%; font-size:13px; }}
 th, td {{ text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }}
 th {{ color:var(--muted); font-weight:600; font-size:12px; }} td.num, th.num {{ text-align:right; font-variant-numeric:tabular-nums; }}
 td.log {{ font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:var(--muted); max-width:380px; word-break:break-all; }}
-tr.low td {{ background:var(--warn-bg); }}
+tr.low td {{ background:var(--warn-bg); }} tr.run td {{ background:color-mix(in srgb, var(--accent) 10%, transparent); }}
 .sub {{ color:var(--muted); font-size:11.5px; }} .empty {{ color:var(--muted); font-style:italic; }}
 .pill {{ display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid var(--border); }}
 .pill.running, .pill.starting, .pill.stopping {{ color:var(--accent); border-color:var(--accent); }}
@@ -568,6 +573,8 @@ best variant: {best_label} · protocol: 6 train + 2 held-out maps, domination, 1
 <table><tr><th>buildings (+ sites)</th><th class="num">Beowulf train</th><th class="num">AIJH train</th><th class="num">Beowulf held-out</th><th class="num">AIJH held-out</th></tr>{econ_rows or '<tr><td colspan="5" class="empty">–</td></tr>'}</table>
 <p class="sub">Highlighted: Beowulf has less than half of AIJH's count.</p></section>
 </div>
+<section><h2>Backlog (ranked)</h2><table><tr><th class="num">#</th><th>item</th><th>effort</th><th>status</th></tr>{backlog_rows or '<tr><td colspan="4" class="empty">–</td></tr>'}</table>
+{('<h2 style="margin-top:14px">Your actions</h2><ul>' + user_actions + '</ul>') if user_actions else ''}</section>
 <section><h2>Noteworthy games (replays)</h2>{noteworthy_html}
 <p class="sub">Watch in the game client: run the command in a WSL terminal (or the Run button in Claude Code).</p></section>
 <section><h2>PPO training</h2>{ppo_html}</section>
