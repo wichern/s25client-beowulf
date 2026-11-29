@@ -1,0 +1,10 @@
+[project]
+name = "beowulf-train"
+version = "0.1.0"
+description = "Training pipeline (imitation learning, later AWR/RL) for the Beowulf AI models."
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.23", "torch>=2.0", "textual>=0.60", "plotext>=5.2.8,<6"]
+
+# Usage (from this directory):
+#   uv sync
+#   ./train_buildlocation.py --data-dir .tmp/build_location_dataset --out .tmp/out/buildlocation_model

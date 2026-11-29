@@ -1,0 +1,138 @@
+# Beowulf progress log
+
+One entry per finished step: what was done, the result, and the decision it led to. The plan and
+step states are in [`progress.json`](progress.json). The dashboard (`analysis/progress_dashboard.py`
+→ `.tmp/progress/index.html`) shows both together with the benchmark numbers.
+
+**Resuming after a shutdown:** `./jobs/jobs.py status`, then `./jobs/jobs.py resume`. Before
+shutting down, if possible: `./jobs/jobs.py stop`. Every job continues where it left off.
+
+## 2026-11-29
+
+- **0.1** The run3 changes (ExpansionGuard, SupplyGuard, PPO reward reweighting) were committed as
+  `69ab4e5`. They had been coded but never run.
+- **0.2** Added `jobs/jobs.py`. It runs jobs detached at low priority (nice 19, idle I/O) with
+  heartbeats, graceful `stop` (SIGINT, then SIGTERM after 10 min) and `resume`. A dead supervisor
+  shows up as `interrupted`. Self-tested: graceful stop, hard kill and resume.
+- **0.3** Made every long-running tool resumable:
+  - `benchmark.py --skip-existing`: needs `--seed-start`; a game counts only once its result JSON
+    is complete.
+  - `generate_replays.py`: `.done/` markers, because a partial replay used to count as finished.
+  - `generate_dataset.py --skip-existing`: `.extracted/` markers.
+  - IL/AWR trainers: a per-epoch `<out>.ckpt.pt` and `--resume`.
+  - `train_ppo.py`: checkpoints after every iteration, atomically (before: only every
+    `--export-every`). A graceful SIGINT finishes the iteration, and rollout workers ignore SIGINT.
+    Added `--resume auto`.
+  - Interrupted runs exit with 130, so they're never recorded as done.
+  - Added the frozen protocol `analysis/eval_protocol.sh`: 6 train + 2 held-out maps, domination,
+    24 games per map, 100k GF, seeds from 5000.
+- **0.4** Added the progress dashboard, `analysis/progress_dashboard.py` → `.tmp/progress/index.html`.
+  `jobs.py` re-renders it after each job, and the page reloads itself every 60 s.
+- **0.5** Built `build_Release` with `full_training/setup.sh` (as a job). CUDA works in WSL: torch
+  2.13 + cu130, RTX 3080. s25py loads. In a Debug `build/` with tests, all 41 Beowulf/AI test cases
+  of `Test_integration` pass. That build needs the `build/share/s25rttr/RTTR -> data/RTTR` link,
+  like `setup.sh` creates for Release.
+  - A 100k-GF game takes about 17 s wall-clock, so the full protocol (192 games) takes minutes, not
+    hours.
+  - Smoke run (4 games, Bergruft): score 0/4, land ratio 0.48. With SupplyGuard the supply chain
+    (farm/well/mill/brewery) is already near AIJH's. The gap is in the military tiers: guardhouses,
+    watchtowers, fortresses and storehouses at less than 1/5 of AIJH's, and 28 barracks vs. 20.
+- **0.7–0.9 Baselines** on the frozen protocol, 192 games each, 0 crashes, about 4 min per variant:
+
+  | variant | train score [95 % CI] | held-out score | land train / held-out |
+  | --- | --- | --- | --- |
+  | AIJH mirror (sanity) | 0.49 [0.41–0.57] | 0.52 [0.38–0.66] | 0.97 / 1.01 |
+  | awr_v3, guards on (installed default) | 0.04 [0.02–0.09] | 0.19 [0.10–0.32] | 0.47 / 0.43 |
+  | awr_v3, guards off | 0.10 [0.06–0.16] | 0.29 [0.18–0.43] | 0.51 / 0.52 |
+
+  - Fixed a scoring bug: in mirror matches, `benchmark.py` counted seat 0 as "A" in every game,
+    which measured the maps' seat advantage (Bergruft 0.08, EISBERGE 1.00). "A" is now the seat
+    the alternation gave it. The dashboard also uses total land A / total land B, because the mean
+    of per-game ratios blew up to 179 on Suempfe when one side was nearly wiped out.
+  - **The run3 guards hurt.** SupplyGuard and ExpansionGuard were coded but never benchmarked.
+    Turned off, Beowulf scores better on every split, and on land, although the confidence
+    intervals overlap. SupplyGuard makes Beowulf build the supply chain (farms 4.0 vs. 0.9 without
+    it) but costs land.
+  - With or without guards, the military buildings are skewed: about 19 barracks vs. AIJH's 9, but
+    1–2 guardhouses vs. 7, 1–2 watchtowers vs. 4, 0.4–1 fortresses vs. 5, and 0.2–1 storehouses
+    vs. 3.5. Beowulf expands with the smallest military building and doesn't build storehouses.
+    That's the argmax-on-frequent-labels problem from phase 2, now for military types rather than
+    breweries.
+  - Decision: `awr_v3_noguards` is the reference to beat. Phase 1 (which component is weak) comes
+    next, as planned.
+- **0.10** The training outputs (`.npz`/`.json`) of the installed models were lost with `.tmp/`.
+  `analysis/import_bin.py` recovers them from the engine `.bin` with a byte-identical round trip,
+  so `awr_v3` can be fine-tuned again (`.tmp/models/awr_v3/`).
+
+## 2026-11-29 · Phase 1: which component is weak?
+
+Three hybrids, each AIJH with Beowulf's ML parts swapped in (`beowulf-battle --ai ...`). This keeps
+the comparison clean: each hybrid differs from plain AIJH only in the swapped parts.
+- `aijh+blmodel`: AIJH decides what and when. Each spot it found is replaced by the BuildLocation
+  model's best candidate, or nothing is built if the model has none.
+- `aijh+bomodel`: the BuildOrder model's decisions become build tokens. AIJH only wants what it
+  holds a token for (including the military type), and places it with its own search.
+- `aijh+bomodel+blmodel`: both models inside AIJH, so only the non-ML parts differ from Beowulf
+  (roads, site connection, economy, attacks).
+
+| variant (192 games each) | train score | held-out score | land train / held-out |
+| --- | --- | --- | --- |
+| AIJH (mirror) | 0.49 | 0.52 | 0.97 / 1.01 |
+| B: what = model, where = AIJH | 0.41 | 0.51 | 0.89 / 1.16 |
+| A: what = AIJH, where = model (after 1.4) | 0.32 | 0.46 | 0.76 / 0.80 |
+| C: both models, AIJH infrastructure (after 1.4) | 0.27 | 0.35 | 0.71 / 0.67 |
+| Beowulf, guards off (after 1.4) | 0.10 | 0.27 | 0.53 / 0.52 |
+
+- **The BuildOrder model ("what") is nearly good enough.** On AIJH's infrastructure it is within
+  noise of AIJH, and even ahead on held-out land. It still overbuilds barracks (12 vs. 7) and
+  underbuilds guardhouses (2.8 vs. 6.7).
+- **The BuildLocation model ("where") is the weaker ML part.** It costs about 0.2 of the land ratio.
+- **Beowulf's own non-ML infrastructure costs about as much again** (C 0.71 → Beowulf 0.53). That
+  covers RoadBuilder, site connection (20–30 % unconnectable sites in run2), EconomyManager and
+  attacks. Neither model is the main reason Beowulf loses.
+- **1.4:** Military candidates near another military building were only filtered *after* the
+  1024-location cap. For barracks and guardhouses the cap filled with exactly those points, leaving
+  no candidate: 145–507 vetoed placements per game. They are now skipped before the cap
+  (`BuildLocations::CalculateForPlayer(minBq, forMilitary)`, regression test
+  `CalculateForPlayerForMilitarySkipsPointsNearMilitaryBeforeCap`). Correct now, but the scores
+  didn't move beyond noise. The vetoed spots mostly would have failed anyway.
+- Tests: `AI/PositionOverride_ReplacesOrVetoesAIJHSpot` and `AI/BuildOrderOverride_DecidesWhatAIJHBuilds`
+  cover the AIJH hooks. All 44 Beowulf/AI test cases pass.
+- **Engine crash found:** `GameObject` destroyed while still in the event manager's kill list.
+  Reproduce with `beowulf-battle --map "<RTTR_RTTR>/MAPS/OTHER/Suempfe.swd" --objective domination
+  --maxGF 100000 --random_init 5005 --random_ai_init 5005 --ai aijh --ai aijh+bomodel`: Release
+  segfaults at about 71k GF, Debug asserts in `GameObject.cpp#44`. Only that hybrid triggers it,
+  in 1 of 192 games. Valid game commands must never crash the game, so it's on the robustness
+  list (4.5).
+- **Open decision (1.5):** build Beowulf on AIJH's infrastructure (roads, site connection, economy,
+  attacks) and keep only the decisions learned, or debug Beowulf's own infrastructure.
+
+## 2026-11-29 · Rebased onto upstream/master
+
+- The history was squashed into 3 commits and rebased onto upstream `f370ea5` (2026-11-22, 214
+  commits newer). Branch: `beowulf-rl-rebased`. The old history is tag `beowulf-rl-history`.
+  - Dropped: the 30 MB s25rttr tarball (the s25py Makefile downloads it), a scratch prompt file,
+    and the build-generated license texts that had been committed into `data/RTTR/texte/*/readme.txt`.
+  - `extras/ai-battle` is upstream's version again (our old extensions now live in `beowulf-battle`).
+- Adapted to upstream's lowerCamelCase rename, and Beowulf's own methods follow the convention now.
+  This was done with a rename script plus GCC's "did you mean" suggestions. Real API changes found:
+  `MapPoint::invalid()`, and `nofFarmhand::getWorkRadius(ggs, job)`, which now depends on the game
+  settings.
+- Reverted our `nofCarrier` change (`RANDOM_RAND` instead of `rand()` for the next idle animation).
+  `next_animation` is only used for drawing, so the change was unnecessary. It also shifted the
+  synchronized RNG sequence, which broke upstream's `Production/CoalMineS4LikeSuccessfulCycleIgnoresNoOutputFallback`.
+- The full test suite passes: 20/20 ctest targets, including all Beowulf/AI tests. s25py loads.
+- Re-measured on the new base (prefix `up_`, 192 games each, 0 crashes):
+
+  | variant | train score | held-out score | land train / held-out |
+  | --- | --- | --- | --- |
+  | AIJH mirror | 0.53 | 0.48 | 1.00 / 0.93 |
+  | awr_v3, guards on | 0.06 | 0.23 | 0.46 / 0.43 |
+  | awr_v3, guards off | 0.14 | 0.31 | 0.55 / 0.56 |
+  | B: what = model | 0.38 | 0.54 | 0.85 / 1.17 |
+  | A: where = model | 0.29 | 0.42 | 0.76 / 0.86 |
+  | C: both models in AIJH | 0.27 | 0.40 | 0.70 / 0.79 |
+
+  Same picture as before the rebase. The Suempfe crash of the `aijh+bomodel` hybrid didn't recur:
+  the random sequence differs now, so the bug is still open but no longer reproducible with that
+  seed.

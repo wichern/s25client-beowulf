@@ -1,0 +1,348 @@
+// Copyright (C) 2005 - 2025 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "GameEnvironment.h"
+
+#include "PpoPlayer.h"
+
+#include "EconomyMetrics.h"
+#include "EventManager.h"
+#include "GamePlayer.h"
+#include "GlobalGameSettings.h"
+#include "PlayerInfo.h"
+#include "Replay.h"
+#include "RttrConfig.h"
+#include "Savegame.h"
+#include "ai/random.h"
+#include "factories/AIFactory.h"
+#include "network/PlayerGameCommands.h"
+#include "random/Random.h"
+#include "world/GameWorld.h"
+#include "world/MapLoader.h"
+#include "gameTypes/MapInfo.h"
+#include "gameData/GameConsts.h"
+
+#include <boost/filesystem.hpp>
+
+#include <stdexcept>
+
+namespace bfs = boost::filesystem;
+
+namespace s25py {
+
+std::vector<PlayerInfo> generatePlayerInfo(const std::vector<AI::Info>& ais, unsigned ppoPlayerId);
+
+namespace {
+    /// Terminal bonus added to the last step's reward when the episode ends (win/loss signal).
+    /// The C++ bridge only supplies a terminal +1/-1 signal now; denser shaping is computed in
+    /// Python from the raw economy metrics available in StepResult.metrics.
+    constexpr float WinBonus = 1.f;
+    constexpr float LossBonus = -1.f;
+    /// Matches beowulf-battle's HeadlessGame (real games: ping-based, < 20 GF).
+    constexpr unsigned NetworkFrameLengthGf = 20;
+
+    /// Convert PpoPlayer's cached beowulf::Observation (+ its decision-type bookkeeping) into the
+    /// pybind11-facing s25py::Observation.
+    Observation toS25Observation(const PpoPlayer& ppoPlayer)
+    {
+        Observation result;
+        switch(ppoPlayer.getPendingDecisionType())
+        {
+            case PendingDecisionType::None: return result;
+            case PendingDecisionType::BuildOrder:
+                result.type = ObservationType::BuildOrder;
+                result.global = ppoPlayer.getPendingObservation().global;
+                result.actionMask = ppoPlayer.getPendingActionMask();
+                return result;
+            case PendingDecisionType::BuildLocation:
+            {
+                const beowulf::Observation& obs = ppoPlayer.getPendingObservation();
+                result.type = ObservationType::BuildLocation;
+                result.global = obs.global;
+                result.candidates = obs.candidates;
+                result.numCandidates = obs.numCandidates;
+                result.candidateFeatureDim = obs.candidateFeatureDim;
+                result.buildingType = ppoPlayer.getPendingBuildingType();
+                return result;
+            }
+        }
+        return result;
+    }
+} // namespace
+
+struct GameEnvironmentImpl
+{
+    const GameSettings settings;
+    const GlobalGameSettings ggs;
+    Game game;
+    GameWorld& world;
+    EventManager& em;
+    std::vector<std::unique_ptr<AIPlayer>> players;
+    PpoPlayer* ppoPlayer = nullptr;
+    Replay replay;
+
+    /// Tracks the chapter-2/3 economy metrics (phi) for convenience; Update() must be called
+    /// every statistic step and is invoked by Advance() each run.
+    beowulf::EconomyMetricsTracker metricsTracker;
+
+    GameEnvironmentImpl(const GameSettings& settings, const GlobalGameSettings& ggs,
+                        const std::vector<PlayerInfo>& playerInfos)
+        : settings(settings), ggs(ggs), game(ggs, std::make_unique<EventManager>(0), playerInfos), world(game.world_),
+          em(*static_cast<EventManager*>(game.em_.get())), metricsTracker(static_cast<unsigned>(playerInfos.size()))
+    {
+        RANDOM.init(settings.randomSeed);
+        AI::getRandomGenerator().seed(settings.randomSeed);
+
+        MapLoader loader(world);
+        auto mapPath = RTTRCONFIG.expandPath(settings.mapPath);
+        if(!loader.load(mapPath))
+            throw std::runtime_error("Could not load " + settings.mapPath + " from " + mapPath.string());
+
+        players.clear();
+        for(unsigned playerId = 0; playerId < world.getNumPlayers(); ++playerId)
+        {
+            if(playerId == settings.ppoPlayerId)
+            {
+                auto ppo = std::make_unique<PpoPlayer>(static_cast<unsigned char>(playerId), world, AI::Level::Easy,
+                                                       settings.decisionIntervalGf);
+                ppoPlayer = ppo.get();
+                players.push_back(std::move(ppo));
+            } else
+                players.push_back(AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world));
+        }
+
+        world.initAfterLoad();
+        game.start(false /*startFromSave*/);
+
+        if(settings.saveReplay)
+        {
+            bfs::path replayPath = "auto_replay.s25r";
+
+            // Remove old replay
+            bfs::remove(replayPath);
+
+            MapInfo mapInfo;
+            mapInfo.filepath = mapPath;
+            mapInfo.mapData.compressFromFile(mapInfo.filepath, &mapInfo.mapChecksum);
+            mapInfo.type = MapType::OldMap;
+
+            for(unsigned playerId = 0; playerId < world.getNumPlayers(); ++playerId)
+                replay.addPlayer(world.getPlayer(playerId));
+            replay.ggs = ggs;
+            if(!replay.startRecording(replayPath, mapInfo, settings.randomSeed))
+                throw std::runtime_error("Could not start recording replay");
+        }
+    }
+
+    ~GameEnvironmentImpl()
+    {
+        if(replay.isRecording())
+            replay.stopRecording();
+        replay.close();
+    }
+
+    /// Winner of a finished game, same rule as beowulf-battle: the undefeated player with the most
+    /// land (Conquer3_4 ends the game without defeating the other players).
+    bool isPpoPlayerLeading() const
+    {
+        const GamePlayer& ppo = world.getPlayer(ppoPlayer->getPlayerId());
+        if(ppo.isDefeated())
+            return false;
+        const unsigned ppoCountry = ppo.getStatisticCurrentValue(StatisticType::Country);
+        for(unsigned i = 0; i < world.getNumPlayers(); ++i)
+        {
+            const GamePlayer& player = world.getPlayer(i);
+            if(i != ppoPlayer->getPlayerId() && !player.isDefeated()
+               && player.getStatisticCurrentValue(StatisticType::Country) >= ppoCountry)
+                return false;
+        }
+        return true;
+    }
+
+    /// Fetch+execute all players' queued commands, like a network frame in the real game.
+    void executeGameCommands()
+    {
+        AsyncChecksum checksum;
+        if(replay.isRecording())
+            checksum = AsyncChecksum::create(game);
+
+        for(auto& player : players)
+        {
+            PlayerGameCommands cmds;
+            cmds.gcs = player->fetchGameCommands();
+            if(replay.isRecording() && !cmds.gcs.empty())
+            {
+                cmds.checksum = checksum;
+                replay.addGameCommand(em.getCurrentGF(), player->getPlayerId(), cmds);
+            }
+            for(const gc::GameCommandPtr& gc : cmds.gcs)
+                gc->execute(world, player->getPlayerId());
+        }
+    }
+
+    /// Advance GFs until PpoPlayer's next decision point or the episode ends. Commands (including
+    /// the ones PpoPlayer queued for the decision just resolved) are executed on the next network
+    /// frame, same as in beowulf-battle (see AGENTS.md's AIInterface note).
+    StepResult Advance()
+    {
+        StepResult result;
+        result.reward = 0.f;
+        result.terminated = false;
+        result.truncated = false;
+
+        // A BuildOrder decision may have resolved straight into a BuildLocation follow-up
+        // (applyAction(), no GF advance in between) -- only run the game loop if nothing is
+        // pending yet.
+        if(ppoPlayer->getPendingDecisionType() == PendingDecisionType::None)
+        {
+            for(;;)
+            {
+                if(game.isGameFinished())
+                {
+                    result.terminated = true;
+                    break;
+                }
+                if(settings.maxGameFrames != 0 && em.getCurrentGF() >= settings.maxGameFrames)
+                {
+                    result.truncated = true;
+                    break;
+                }
+
+                // Same network-frame cadence as beowulf-battle's HeadlessGame: commands are only
+                // executed on NWFs, and AIJH only starts new constructions when told it's an NWF.
+                const bool isNwf = em.getCurrentGF() % NetworkFrameLengthGf == 0;
+                if(isNwf)
+                    executeGameCommands();
+                for(auto& player : players)
+                    player->runGF(em.getCurrentGF(), isNwf);
+                game.runGF();
+
+                if(ppoPlayer->getPendingDecisionType() != PendingDecisionType::None)
+                    break;
+            }
+        }
+
+        if(replay.isRecording())
+            replay.updateLastGF(em.getCurrentGF());
+
+        // Collect raw economy metrics (caller/Python may compute shaping from these).
+        metricsTracker.Update(world);
+        result.metrics = metricsTracker.Get(world, ppoPlayer->getPlayerId());
+
+        // Terminal-only reward: +1 for win, -1 for loss, 0 otherwise. Python is expected to
+        // compute any denser shaping from result.metrics if desired.
+        result.won = result.terminated && isPpoPlayerLeading();
+        if(result.terminated)
+            result.reward += result.won ? WinBonus : LossBonus;
+
+        result.gf = em.getCurrentGF();
+
+        if(result.terminated || result.truncated)
+        {
+            for(unsigned id = 0; id < world.getNumPlayers(); ++id)
+            {
+                if(id != ppoPlayer->getPlayerId())
+                {
+                    result.opponentMetrics = metricsTracker.Get(world, id);
+                    break;
+                }
+            }
+        }
+
+        const PpoPlayer::BuildingSiteStats& siteStats = ppoPlayer->getBuildingSiteStats();
+        result.buildingSitesQueued = siteStats.queued;
+        result.buildingSitesAdded = siteStats.added;
+        result.buildingSitesFailed = siteStats.failed;
+        result.buildingSitesUnconnectable = siteStats.unconnectable;
+
+        result.observation = toS25Observation(*ppoPlayer);
+
+        // When the episode ended, there's no pending decision to return. Python still needs a
+        // bootstrapping global feature vector to compute values at episode end, so provide it here.
+        if(ppoPlayer->getPendingDecisionType() == PendingDecisionType::None)
+        {
+            result.observation.global = ppoPlayer->observeGlobal(em.getCurrentGF()).global;
+        }
+
+        return result;
+    }
+};
+
+GameEnvironment::GameEnvironment()
+{
+    RTTRCONFIG.init();
+}
+
+GameEnvironment::~GameEnvironment() {}
+
+StepResult GameEnvironment::reset(const GameSettings& settings)
+{
+    if(settings.aiTypes.empty())
+        throw std::runtime_error("GameSettings.aiTypes must not be empty");
+    if(settings.ppoPlayerId >= settings.aiTypes.size())
+        throw std::runtime_error("GameSettings.ppoPlayerId is out of range");
+
+    std::vector<AI::Info> aiInfos;
+    for(const auto& aiType : settings.aiTypes)
+        aiInfos.emplace_back(aiType, settings.aiLevel);
+
+    GlobalGameSettings ggs;
+    ggs.objective = settings.objective;
+    auto playerInfos = generatePlayerInfo(aiInfos, settings.ppoPlayerId);
+
+    impl_ = std::make_unique<GameEnvironmentImpl>(settings, ggs, playerInfos);
+    // No previous decision to reward yet (no potential to diff against); reset()'s StepResult
+    // conveys the first observation and, in the unlikely case the episode ends immediately, a
+    // real terminated/truncated flag, but never a meaningful reward.
+    StepResult result = impl_->Advance();
+    result.reward = 0.f;
+    return result;
+}
+
+StepResult GameEnvironment::step(const Action& action)
+{
+    if(!impl_)
+        throw std::runtime_error("step() called before reset()");
+
+    const PendingDecisionType pendingType = impl_->ppoPlayer->getPendingDecisionType();
+    if(pendingType == PendingDecisionType::None)
+        throw std::runtime_error("step() called with no pending decision (the episode may have ended; call reset())");
+    const bool expectBuildOrder = action.type == ActionType::BuildOrder;
+    const bool pendingIsBuildOrder = pendingType == PendingDecisionType::BuildOrder;
+    if(expectBuildOrder != pendingIsBuildOrder)
+        throw std::runtime_error("Action::type does not match the currently pending decision type");
+
+    impl_->ppoPlayer->applyAction(action.choice);
+    return impl_->Advance();
+}
+
+std::vector<PlayerInfo> generatePlayerInfo(const std::vector<AI::Info>& ais, unsigned ppoPlayerId)
+{
+    std::vector<PlayerInfo> ret;
+    for(const AI::Info& ai : ais)
+    {
+        PlayerInfo pi;
+        // PlayerState::AI (not Occupied) is required for BasePlayerInfo::Serialize to round-trip
+        // aiInfo on replay deserialization -- see the identical fix in beowulf-battle's
+        // generatePlayerInfo() (extras/beowulf/AGENTS.md, Chapter 2 "Gotcha").
+        pi.ps = PlayerState::AI;
+        pi.aiInfo = ai;
+        if(ret.size() == ppoPlayerId)
+            pi.name = "PPO agent " + std::to_string(ret.size());
+        else
+            switch(ai.type)
+            {
+                case AI::Type::Default: pi.name = "AIJH " + std::to_string(ret.size()); break;
+                case AI::Type::Beowulf: pi.name = "Beowulf " + std::to_string(ret.size()); break;
+                case AI::Type::Dummy:
+                default: pi.name = "Dummy " + std::to_string(ret.size()); break;
+            }
+        pi.nation = Nation::Romans;
+        pi.team = Team::None;
+        ret.push_back(pi);
+    }
+    return ret;
+}
+
+} // namespace s25py

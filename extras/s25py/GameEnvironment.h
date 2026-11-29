@@ -1,0 +1,62 @@
+// Copyright (C) 2005 - 2025 Settlers Freaks (sf-team at siedler25.org)
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include "Game.h"
+#include "ai/AIPlayer.h"
+
+#include "types.h"
+
+#include <string>
+#include <vector>
+
+class GameWorld;
+class GlobalGameSettings;
+class EventManager;
+
+namespace s25py {
+
+struct GameSettings
+{
+    std::string mapPath;
+    std::vector<AI::Type> aiTypes;
+    /// Level of all AIFactory-created players. Hard matches beowulf-battle/ai-battle (and thus the
+    /// training replays and benchmarks).
+    AI::Level aiLevel = AI::Level::Hard;
+    /// Index into aiTypes designating which player slot is controlled externally via
+    /// Action/Observation (a PpoPlayer) instead of AIFactory; aiTypes[ppoPlayerId] is ignored.
+    unsigned ppoPlayerId = 0;
+    unsigned maxGameFrames = 0; // 0 means no limit
+    /// GFs between two BuildOrder decisions of the PPO player (0 = beowulf::BuildOrderDecisionIntervalGf).
+    unsigned decisionIntervalGf = 0;
+    GameObjective objective = GameObjective::TotalDomination;
+    unsigned randomSeed = 0;
+    bool saveReplay = true;
+};
+
+struct GameEnvironmentImpl;
+
+/// Gym-like, event-driven bridge: reset()/step() advance the game until the PPO-agent player's
+/// next BuildOrder/BuildLocation decision point and pause there, returning the corresponding
+/// Observation instead of running a fixed number of world frames. See
+/// extras/beowulf/AGENTS.md's Chapter 3 "Infra decision" / PpoPlayer for the decision-point model.
+class GameEnvironment
+{
+public:
+    GameEnvironment();
+    ~GameEnvironment();
+
+    /// Start a new episode. The returned StepResult's observation is for the first pending
+    /// decision (reward is always 0, terminated/truncated always false).
+    StepResult reset(const GameSettings& settings);
+    /// Resolve the currently pending decision with 'action' (see PpoPlayer::applyAction), then
+    /// advance the game until the next decision point (or the episode ends).
+    StepResult step(const Action& action);
+
+private:
+    std::unique_ptr<GameEnvironmentImpl> impl_;
+};
+
+} // namespace s25py
