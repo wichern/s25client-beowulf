@@ -912,7 +912,8 @@ Implements the loop sketched above. Run (from `extras/beowulf/`, paths/`PYTHONPA
   bridge called `RunGF(gf, false)` (AIJH only builds on network frames, so it never expanded) and
   counted `Conquer3_4` endings as wins whenever the PPO player wasn't defeated. Fixed in
   `extras/s25py/GameEnvironment.cpp` (commands every 20 GF, winner = undefeated player with most
-  land). Sanity check after bridge changes: a NoOp-only PPO player must lose to AIJH (~8-13k GF).
+  land). Sanity check after bridge changes: a NoOp-only PPO player must lose to AIJH (~8-13k GF,
+  `conquer`; since the `ExpansionGuard` it still builds one forced barracks, so it loses later).
 - **Value warm-up**: the first `--value-warmup-iters` (3) iterations skip the policy update
   entirely (value loss only); rollouts during warm-up measure the unchanged initial (AWR-v3)
   policy, logged as `phase=warmup` in `metrics.csv`.
@@ -1023,8 +1024,18 @@ maps is the fix:
   `seed:seat:map`.
 - `common/progress_ui.py`: when stdout isn't a TTY (logs), it prints one plain line per finished
   job instead of the live table.
-- Map screen (aijh vs beowulf, 50k GF, conquer). Iceland1 segfaults and dv016rmp fails to load
-  (both excluded); sea maps are excluded. The train/held-out split is in `full_training/config.sh`;
+- Map screen (aijh vs beowulf, 50k GF, conquer). dv016rmp fails to load and sea maps are
+  excluded.
+- Fixed: `AIInterface::GetHeadquarter()` read the world at `GetHQPos()` even after the HQ was
+  destroyed, when the position is `Invalid`. That was a segfault in Release and an assert otherwise.
+  Beowulf's `EconomyManager::RunGF` calls it every GF, so every game where AIJH took Beowulf's HQ
+  crashed: 21 of 252 games in the first full run's bundled benchmark (Suempfe, Wiese1, AUG, ...),
+  and the Iceland1 "segfault" in the map screen. It now uses `GamePlayer::GetHQ()` (test
+  `AI/GetHeadquarter_AfterHQDestroyed`). Crashed games used to be silently dropped from
+  `benchmark.py` summaries, which biased scores towards the crashing AI. `summary.json` now has
+  `crashed` (logs without a result JSON), and the runners decode game output with
+  `errors="replace"`: a crash mid-UTF-8 character raised `UnicodeDecodeError` and aborted the whole
+  benchmark. The train/held-out split is in `full_training/config.sh`;
   `run.sh`'s map check also drops maps that fail a 5k GF game.
 - `full_training/run.sh` is the multi-map version of `retrain.sh` plus benchmarks of every stage
   (README "Full multi-map training"). Best-PPO selection uses only training maps
@@ -1034,6 +1045,73 @@ maps is the fix:
   `build_Release`.
 - Verified with `run.sh --quick` from a fresh `setup.sh` build. The untrained (warm-up-only) PPO
   export benchmarks identically to its AWR init.
+
+### Findings from the first full multi-map run (`.tmp/full/run1`, 17 + 5 maps, conquer)
+
+- No variant beats AIJH. Score train/holdout: bundled 0.07/0.12, IL 0.11/0.10, AWR 0.08/0.13,
+  ppo_best (T=1) 0.12/0.10, ppo_final 0.09/0.18. 95 % CI ~ +-0.04 (train, 204 games) / +-0.08
+  (holdout, 60 games), i.e. the differences between the trained variants are mostly noise.
+  ppo_best and ppo_final were the same iteration (200); T=1 vs. T=0 made no clear difference, so
+  sampling in-game wasn't pursued further.
+- PPO barely moved: `mean_final_phi` flat (~ -15) over 200 iterations, `approx_kl` ~ 0, while
+  `kl_ref` rose to 0.49, `entropy_bo` fell 0.83 -> 0.52 and the NoOp rate rose 0.77 -> 0.85. 17
+  maps x 64 episodes per iteration spread the signal too thin.
+- **Conquer3_4 artifact**: with `conquer` a player owning 3/4 of the land of all undefeated players
+  wins. Early on both own only their HQ land, so if AIJH places its first military buildings faster
+  the game ends after 8-10k GF (77 of 264 bundled games ended before 25k GF). Beowulf wasn't short of
+  boards/stones there: it either built no military building at all or queued several
+  watchtowers/fortresses at once (TheGoldenIsland seed 5001: 5 watchtower + 3 fortress sites, none
+  finished at 7.8k GF), while AIJH starts with 1-4 barracks/guardhouses.
+- **Survivorship bias**: the checkpoint ratios in `summary.json`/`report.md` (`country ratio@100k`
+  etc.) only average the games that reached that GF, i.e. the ones Beowulf survived.
+  `summarize_run.py` now also reports `early` (games decided before 25 % of the GF limit),
+  `games@<last checkpoint>` and `country ratio@end` (land ratio at the end of *every* game).
+- Changes for run2: `ExpansionGuard` (cheap military building first, see the top-level AGENTS.md;
+  A/B with the bundled models, conquer, 8 games x 30k GF on TheGoldenIsland/WAIDHEIL/BORKUM/Bergruft:
+  games decided before 10k GF 18/24 -> 0/24, mean loss GF ~9.5k -> ~23k), objective `domination`
+  (TotalDomination, no 3/4 shortcut), only 6 training (Bergruft, Yy, DUELL, EISBERGE, Vulkan2,
+  STEFFEN5) + 2 held-out maps (Eigen2, Suempfe) with 24 replays/benchmark games per map, and a
+  `flock` in `run.sh` (two drivers on run1 at once had corrupted a benchmark).
+
+### Findings from run2 (`.tmp/full/run2`, 6 + 2 maps, domination, ExpansionGuard)
+
+- `early` = 0 for every variant: the guard + `domination` removed the early-end artifact. Almost
+  all games run into the 100k GF limit; W = 0 everywhere, the score is the timeout land lead.
+- Score train/holdout: bundled 0.15/0.21, IL 0.19/0.17, AWR 0.22/0.23, ppo_best (T=1) 0.09/0.08,
+  ppo_final 0.09/0.06 (SE ~ 0.03 train). AWR vs. bundled isn't significant; PPO is significantly
+  *worse* (land ratio@end 0.65 -> 0.53).
+- PPO drifted without improving: `mean_return` 9.7 -> 6.4, final country 1800 -> 1245, phi flat,
+  `approx_kl` ~ 0.002, `entropy_bo` 0.87 -> 0.47, NoOp 0.76 -> 0.86. Reasons: phi is dominated by
+  `military` (weight 3.0 vs. country 0.05), which Beowulf can't raise (see below), so the signal is
+  noise; 20-30 % of placements end as unconnectable sites (`failed_site_penalty` = 0, rising during
+  training); `ppo_best` is chosen by runtime phi and picked the iteration that's worst on land.
+- **Main gap is the soldier supply, not the build-order ranking.** Beowulf's `military` stays at
+  its start value (~50) for the whole game, while AIJH goes to ~170. Recruiting needs beer + weapons:
+  at game end Beowulf has 0.3 breweries, 1 well and 0.7 armories (AIJH 0.9 / 5.5 / 2.1) and has
+  brewed ~1-5 beer (AIJH ~42). Instead it builds ~19 barracks (AIJH 8), already in run1, so it isn't
+  caused by the guard. Games where Beowulf has a brewery: military 76 vs. 48, land ratio 0.72 vs. 0.60.
+- Cause: the runtime takes the argmax type. AIJH's labels are 17 % barracks but only 0.24 %
+  brewery / 1.4 % well / 0.8 % armory, so one-off essential buildings are never top-1. Sampling
+  doesn't fix it: AWR with `--beowulf-temperature` 0.5 / 1.0 (`.tmp/full/run2_extra`) gives score
+  0.18 / 0.16, military 49 / 54, breweries 0.23 / 0.39, i.e. fewer barracks but no stronger
+  economy.
+- `military` is a *rank-weighted* soldier count (private 1 ... general 5). The soldier counts are
+  close (Beowulf ~37-44, AIJH ~63); most of the gap is rank: AIJH ends with ~26 generals, Beowulf ~2
+  (coins 11 vs. 41, mints 0.5 vs. 1.4).
+- `SupplyGuard` A/B (run2 AWR models, same seeds, `.tmp/full/run2_extra/bench/awr_supply{,2}`): beer
+  chain only -> beer stock 2 -> 11, privates 34 -> 42, military 47 -> 52; plus gold mine/mint/coal ->
+  military 64, coins 21, generals 3.8, games lost 9 % -> 7 %. Score (0.22) and land ratio (0.68 ->
+  0.70) unchanged within noise. The remaining rank gap is structural: Beowulf garrisons mostly
+  2-soldier barracks (~19 vs. AIJH's 8, but few watchtowers/fortresses), so few soldiers get promoted.
+
+### Changes for run3
+
+- `SupplyGuard` (see the top-level AGENTS.md), in `Beowulf` and `PpoPlayer`; `--beowulf-supply-guard`.
+- PPO reward: own `PPO_METRIC_WEIGHTS` (`country=3.0 territory_resources=0.02 military=1.0`; AWR keeps
+  `METRIC_WEIGHTS`) and `--failed-site-penalty 0.1`.
+- `ppo_best` = highest runtime-mode land ratio (country / AIJH country) on the training maps instead of
+  `phi_diff`; on run2 this picks iteration 10 (0.52) instead of 200 (0.39). The runtime land ratio fell
+  almost monotonically over run2's PPO (0.56 at iteration 0).
 
 **Verified** (smoke run, `--iterations 3 --episodes-per-iter 4 --workers 4 --max-gf 8000
 --value-warmup-iters 1`): completes end-to-end, sanity check passes every iteration,

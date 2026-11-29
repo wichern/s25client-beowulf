@@ -7,8 +7,10 @@
 #include "ai/AIPlayer.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
 #include "ai/beowulf/EconomyManager.h"
+#include "ai/beowulf/ExpansionGuard.h"
 #include "ai/beowulf/Helper.h"
 #include "ai/beowulf/Observation.h"
+#include "ai/beowulf/SupplyGuard.h"
 #include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
@@ -111,11 +113,15 @@ private:
         beowulf::Observation observation;
         unsigned gf = 0;               ///< GF the decision was raised at
         std::vector<float> actionMask; ///< BuildOrder-only action mask (see types.h)
+        bool forced = false;           ///< type forced by the Expansion-/SupplyGuard (only allowed action)
     };
     PendingDecision pending_;
 
     beowulf::DeconstructionPlanner deconstructionPlanner_;
     beowulf::EconomyManager economyManager_;
+    /// Same rules as in beowulf::Beowulf, applied via the BuildOrder action mask.
+    beowulf::ExpansionGuard expansionGuard_;
+    beowulf::SupplyGuard supplyGuard_;
 
     const unsigned decisionIntervalGf_;
     BuildingSiteStats buildingSiteStats_;

@@ -142,7 +142,7 @@ def run_game(slot_pool: "queue.Queue[int]", ui: ProgressUI, beowulf_battle: Path
     try:
         ui.start_slot(slot, replay_path.name)
         with open(log_path, "w") as log_file, subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1
         ) as proc:
             for line in proc.stdout:
                 log_file.write(line)

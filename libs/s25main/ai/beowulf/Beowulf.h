@@ -9,7 +9,9 @@
 #include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
 #include "ai/beowulf/EconomyManager.h"
+#include "ai/beowulf/ExpansionGuard.h"
 #include "ai/beowulf/Helper.h"
+#include "ai/beowulf/SupplyGuard.h"
 #include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
@@ -77,6 +79,12 @@ public:
 
     /// Enable (default) or disable the rule-based EconomyManager (tools, military settings, ...).
     void SetEconomyManagementEnabled(bool enabled) { economyManagementEnabled_ = enabled; }
+
+    /// Enable (default) or disable the rule-based ExpansionGuard (cheap military building first).
+    void SetExpansionGuardEnabled(bool enabled) { expansionGuardEnabled_ = enabled; }
+
+    /// Enable (default) or disable the rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain).
+    void SetSupplyGuardEnabled(bool enabled) { supplyGuardEnabled_ = enabled; }
 
 private:
     void OnNotification(const BuildingNote& note);
@@ -156,6 +164,10 @@ private:
     unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     bool useBuildLocationModel_ = true;
     bool economyManagementEnabled_ = true;
+    ExpansionGuard expansionGuard_;
+    bool expansionGuardEnabled_ = true;
+    SupplyGuard supplyGuard_;
+    bool supplyGuardEnabled_ = true;
 };
 
 } // namespace beowulf

@@ -204,6 +204,25 @@ void Beowulf::TryBuildNext(unsigned gf)
         return;
     }
 
+    // Rule-based safeguards against stalling at the start (see ExpansionGuard) and against a missing
+    // soldier supply chain (see SupplyGuard), independent of the model's build/no-build decision.
+    if(expansionGuardEnabled_)
+    {
+        if(const auto forced = expansionGuard_.GetForcedBuilding(getAIInterface(), gf))
+        {
+            expansionGuard_.NoteAttempt(gf);
+            TryBuildType(*forced, gf);
+        }
+    }
+    if(supplyGuardEnabled_)
+    {
+        if(const auto forced = supplyGuard_.GetForcedBuilding(getAIInterface(), gf))
+        {
+            supplyGuard_.NoteAttempt(*forced, gf);
+            TryBuildType(*forced, gf);
+        }
+    }
+
     // Sample the build/no-build decision from the model's (well calibrated) probability, like the
     // imitated player: argmax would compare NoOp against each single type and almost never build.
     const float buildProbability = buildOrderModel_.BuildProbability(scores);
@@ -236,7 +255,8 @@ void Beowulf::TryBuildNext(unsigned gf)
     for(auto it = ranked.begin();
         it != ranked.end() && builds < MaxBuildsPerInterval && consecutiveFailures < maxConsecutiveFailures; ++it)
     {
-        if(!BuildingProperties::IsValid(*it))
+        if(!BuildingProperties::IsValid(*it)
+           || (expansionGuardEnabled_ && expansionGuard_.IsBlocked(getAIInterface(), *it)))
             continue;
         // Every build beyond the first re-draws the same build/no-build decision, so a burst's
         // length roughly follows the model's calibrated build probability instead of always

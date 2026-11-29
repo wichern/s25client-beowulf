@@ -4,10 +4,12 @@
 
 #include "AsciiMap.h"
 #include "PointOutput.h"
+#include "ai/AIInterface.h"
 #include "ai/beowulf/Beowulf.h"
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
+#include "ai/beowulf/SupplyGuard.h"
 #include "buildings/noBuildingSite.h"
 #include "buildings/nobHQ.h"
 #include "enum_cast.hpp"
@@ -19,6 +21,7 @@
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noGranite.h"
 #include "nodeObjs/noTree.h"
+#include "gameTypes/BuildingCount.h"
 #include "gameData/BuildingProperties.h"
 #include <boost/filesystem/operations.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -511,6 +514,118 @@ void PublishNoResourcesAndExecute(GameWorld& world, AIPlayer& ai, unsigned char 
         gc->Execute(world, player);
 }
 } // namespace
+
+namespace {
+/// Runs a Beowulf whose BuildOrderModel always wants `wanted` until it has queued at least
+/// `minSites` building sites (or `maxGF` passed) and returns the types of the sites.
+std::multiset<BuildingType> RunAlwaysBuild(WorldWithGCExecution<1, 24, 22>& fixture, BuildingType wanted,
+                                           bool expansionGuard, size_t minSites, unsigned maxGF = 4000)
+{
+    beowulf::Beowulf ai(fixture.curPlayer, fixture.world, AI::Level::Hard);
+    const boost::filesystem::path modelFile = WriteAlwaysBuildModel(
+      beowulf::GameObserver(fixture.world, fixture.curPlayer, 0).BuildOrder().global.size(), wanted);
+    BOOST_TEST_REQUIRE(ai.LoadBuildOrderModel(modelFile));
+    boost::filesystem::remove(modelFile);
+    ai.SetExpansionGuardEnabled(expansionGuard);
+
+    const auto& sites = fixture.world.GetPlayer(fixture.curPlayer).GetBuildingRegister().GetBuildingSites();
+    for(unsigned gf = 0; gf < maxGF && sites.size() < minSites;)
+    {
+        std::vector<gc::GameCommandPtr> aiGcs = ai.FetchGameCommands();
+        for(unsigned i = 0; i < 5; i++, gf++)
+        {
+            fixture.em.ExecuteNextGF();
+            ai.RunGF(fixture.em.GetCurrentGF(), i == 0);
+        }
+        for(gc::GameCommandPtr& gc : aiGcs)
+            gc->Execute(fixture.world, fixture.curPlayer);
+    }
+    std::multiset<BuildingType> types;
+    for(const noBuildingSite* site : sites)
+        types.insert(site->GetBuildingType());
+    return types;
+}
+} // namespace
+
+// ExpansionGuard: without a finished military building a model that only wants watchtowers gets a
+// (single) barracks instead of any watchtower.
+BOOST_FIXTURE_TEST_CASE(ExpansionGuardForcesCheapMilitaryFirst, BiggerWorldWithGCExecution)
+{
+    // Short enough for the barracks not to be finished (which would end the guard).
+    const auto types = RunAlwaysBuild(*this, BuildingType::Watchtower, true, 2, 600);
+    BOOST_TEST(types.count(BuildingType::Barracks) == 1u);
+    BOOST_TEST(types.count(BuildingType::Watchtower) == 0u);
+    BOOST_TEST(types.count(BuildingType::Fortress) == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ExpansionGuardCanBeDisabled, BiggerWorldWithGCExecution)
+{
+    const auto types = RunAlwaysBuild(*this, BuildingType::Watchtower, false, 1);
+    BOOST_TEST(types.count(BuildingType::Barracks) == 0u);
+    BOOST_TEST(types.count(BuildingType::Watchtower) >= 1u);
+}
+
+// Once a military building exists, the guard neither forces nor blocks anything.
+BOOST_FIXTURE_TEST_CASE(ExpansionGuardInactiveWithMilitaryBuilding, BiggerWorldWithGCExecution)
+{
+    const MapPoint milPt = hqPos + MapPoint(4, 4);
+    BOOST_TEST_REQUIRE(
+      BuildingFactory::CreateBuilding(world, BuildingType::Barracks, milPt, curPlayer, Nation::Romans));
+    world.RecalcBQAroundPointBig(milPt);
+    BOOST_TEST_REQUIRE(!world.GetPlayer(curPlayer).GetBuildingRegister().GetMilitaryBuildings().empty());
+    const auto types = RunAlwaysBuild(*this, BuildingType::Watchtower, true, 1);
+    BOOST_TEST(types.count(BuildingType::Barracks) == 0u);
+    BOOST_TEST(types.count(BuildingType::Watchtower) >= 1u);
+}
+
+// SupplyGuard rule: AIJH-like minimums, gated by game time, beer chain first.
+BOOST_AUTO_TEST_CASE(SupplyGuardMissingTypes)
+{
+    using beowulf::SupplyGuard;
+    using Types = std::vector<BuildingType>;
+    BuildingCount counts{};
+    BOOST_TEST(SupplyGuard::GetMissing(counts, SupplyGuard::MinesFromGf - 1).empty());
+    BOOST_TEST((SupplyGuard::GetMissing(counts, SupplyGuard::MinesFromGf)
+                == Types{BuildingType::Farm, BuildingType::CoalMine, BuildingType::IronMine}));
+    // Sites count too; no brewery without a farm, the well comes first then.
+    counts.buildingSites[BuildingType::Farm] = 1;
+    counts.buildings[BuildingType::CoalMine] = 1;
+    counts.buildings[BuildingType::IronMine] = 1;
+    BOOST_TEST((SupplyGuard::GetMissing(counts, SupplyGuard::BeerFromGf).front() == BuildingType::Brewery));
+    counts.buildingSites[BuildingType::Farm] = 0;
+    BOOST_TEST((SupplyGuard::GetMissing(counts, SupplyGuard::BeerFromGf).front() == BuildingType::Well));
+    // Everything there: nothing missing.
+    for(const BuildingType bt : {BuildingType::Brewery, BuildingType::Ironsmelter, BuildingType::Armory,
+                                 BuildingType::Mill, BuildingType::Bakery, BuildingType::GoldMine, BuildingType::Mint})
+        counts.buildings[bt] = 1;
+    counts.buildings[BuildingType::Well] = 2;
+    counts.buildings[BuildingType::Farm] = 3;
+    BOOST_TEST(
+      (SupplyGuard::GetMissing(counts, SupplyGuard::BeerFromGf) == Types{BuildingType::CoalMine})); // for iron + gold
+    counts.buildings[BuildingType::CoalMine] = 2;
+    BOOST_TEST(SupplyGuard::GetMissing(counts, SupplyGuard::BeerFromGf).empty());
+}
+
+// SupplyGuard only acts after the first military building and retries each type only after
+// RetryIntervalGf, so an unplaceable type doesn't block the others.
+BOOST_FIXTURE_TEST_CASE(SupplyGuardForcing, BiggerWorldWithGCExecution)
+{
+    std::vector<gc::GameCommandPtr> gcs;
+    const AIInterface aii(world, gcs, curPlayer);
+    beowulf::SupplyGuard guard;
+    const unsigned gf = beowulf::SupplyGuard::BeerFromGf;
+    BOOST_TEST(!guard.GetForcedBuilding(aii, gf));
+
+    const MapPoint milPt = hqPos + MapPoint(4, 4);
+    BOOST_TEST_REQUIRE(
+      BuildingFactory::CreateBuilding(world, BuildingType::Barracks, milPt, curPlayer, Nation::Romans));
+    const auto forced = guard.GetForcedBuilding(aii, gf);
+    BOOST_TEST_REQUIRE(forced.has_value());
+    BOOST_TEST((*forced == BuildingType::Well));
+    guard.NoteAttempt(*forced, gf);
+    BOOST_TEST((*guard.GetForcedBuilding(aii, gf + 1) == BuildingType::Farm));
+    BOOST_TEST((*guard.GetForcedBuilding(aii, gf + beowulf::SupplyGuard::RetryIntervalGf) == BuildingType::Well));
+}
 
 // A building without resources whose flag is a dead end is removed together with its flag/road.
 namespace {

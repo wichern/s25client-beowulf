@@ -176,8 +176,8 @@ cycle through them), `--eval-maps` (default: `--map`; evaluate generalization on
 
 ## Full multi-map training on another machine
 
-`full_training/` runs all three chapters on many maps (16 training + 5 held-out maps, see
-`full_training/config.sh`) and benchmarks every stage against AIJH on all of them. The bundled
+`full_training/` runs all three chapters on several maps (6 training + 2 held-out maps, objective
+`domination`, see `full_training/config.sh`) and benchmarks every stage against AIJH on all of them. The bundled
 models were trained on Bergruft only and stall on some other maps (e.g. Insel3, build probability
 ~1 %), so this is the recommended way to (re)train.
 
@@ -194,10 +194,11 @@ Stages (each logs to `.tmp/full/<run>/logs/<stage>.log`, is skipped when done, a
 of the bundled models → AIJH replays + dataset → IL → exploration games of the IL model (vs. AIJH
 at T=0.5, self-play at T=1.0) + dataset → AWR on AIJH + exploration data → benchmarks of IL and AWR
 → PPO from AWR (eval on train + held-out maps) → benchmarks of the final and the best PPO iteration
-(best = highest runtime-mode `phi_diff` on the *training* maps) → `report.md`
+(best = highest runtime-mode land ratio, country / AIJH country, on the *training* maps) → `report.md`
 (`analysis/summarize_run.py`) → `.tmp/full/<run>_logs.tar.gz` (everything except replays and
 datasets: logs, per-game result JSONs, summaries, eval/metrics CSVs, models, checkpoint). Send that
-tarball back for analysis. Models end up in `.tmp/full/<run>/models/{il,awr,ppo_best,ppo_final}/`.
+tarball back for analysis. Only one `run.sh` may work on a run directory at a time (`flock` on
+`.tmp/full/<run>/.lock`). Models end up in `.tmp/full/<run>/models/{il,awr,ppo_best,ppo_final}/`.
 
 The default config needs roughly 50-60 core-hours (benchmarks ~30, replays ~13, PPO ~15): about
 5-6 h on 32 cores. PPO's learner uses CUDA when available; the games themselves are CPU-only.

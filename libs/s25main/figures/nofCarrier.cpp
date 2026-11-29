@@ -307,7 +307,7 @@ void nofCarrier::Draw(DrawPoint drawPt)
 /// Bestimmt neuen Animationszeitpunkt
 void nofCarrier::SetNewAnimationMoment()
 {
-    next_animation = GetEvMgr().GetCurrentGF() + NEXT_ANIMATION + rand() % NEXT_ANIMATION_RANDOM;
+    next_animation = GetEvMgr().GetCurrentGF() + NEXT_ANIMATION + RANDOM_RAND(NEXT_ANIMATION_RANDOM);
 }
 
 void nofCarrier::Walked()

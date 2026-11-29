@@ -131,6 +131,29 @@ void PpoPlayer::RaiseBuildOrderDecision(unsigned gf)
     }
     // NoOp always allowed.
     pending_.actionMask[numTypes] = 1.f;
+
+    // beowulf::ExpansionGuard (same rule as beowulf::Beowulf): block expensive military buildings
+    // before the first military building, and force a cheap one by making it the only allowed action
+    // (keeps the step a regular BuildOrder decision, it just carries no learning signal).
+    for(unsigned i = 0; i < numTypes; ++i)
+    {
+        if(expansionGuard_.IsBlocked(getAIInterface(), static_cast<BuildingType>(i)))
+            pending_.actionMask[i] = 0.f;
+    }
+    if(const auto forced = expansionGuard_.GetForcedBuilding(getAIInterface(), gf))
+    {
+        expansionGuard_.NoteAttempt(gf);
+        pending_.forced = true;
+        pending_.actionMask.assign(numTypes + 1, 0.f);
+        pending_.actionMask[static_cast<unsigned>(*forced)] = 1.f;
+    } else if(const auto supply = supplyGuard_.GetForcedBuilding(getAIInterface(), gf))
+    {
+        // beowulf::SupplyGuard, forced the same way.
+        supplyGuard_.NoteAttempt(*supply, gf);
+        pending_.forced = true;
+        pending_.actionMask.assign(numTypes + 1, 0.f);
+        pending_.actionMask[static_cast<unsigned>(*supply)] = 1.f;
+    }
 }
 
 void PpoPlayer::ApplyAction(int choice)
@@ -189,8 +212,12 @@ void PpoPlayer::ResolveBuildOrder(int choice)
     }
     if(candidatePoints.empty())
     {
-        // Nothing to build this type on right now -- same as NoOp.
+        // Nothing to build this type on right now -- same as NoOp. If the type was forced, the
+        // policy gets its regular decision instead (the guard doesn't force again right away).
+        const bool forced = pending_.forced;
         pending_ = PendingDecision{};
+        if(forced)
+            RaiseBuildOrderDecision(gf);
         return;
     }
 

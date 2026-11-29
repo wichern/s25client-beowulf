@@ -151,7 +151,11 @@ void ReplaySimulator::LoadGameFromReplay()
     if(!loader.Load(mapFile.filePath))
         throw std::runtime_error("Failed to load unpacked map from replay");
 
-    MapLoader::SetupResources(world, false);
+    // Mirrors GameClient.cpp's StartGame(): replays from before minor version 3 were recorded without the
+    // "remove invalid fish" fix, so they must be replayed the same (unfixed) way to stay in sync; replays at
+    // or after version 3 were already recorded with the fix applied and must have it reapplied identically.
+    const bool fixFish = replay_.GetMinorVersion() >= 3;
+    MapLoader::SetupResources(world, fixFish);
     for(unsigned i = 0; i < world.GetNumPlayers(); ++i)
         world.GetPlayer(i).MakeStartPacts();
 }

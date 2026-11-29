@@ -109,6 +109,15 @@ BOOST_FIXTURE_TEST_CASE(AIChat, EmptyWorldFixture2P)
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(GetHeadquarter_AfterHQDestroyed, EmptyWorldFixture2P)
+{
+    MockAI ai(1, world, AI::Level::Easy);
+    BOOST_TEST(ai.getAIInterface().GetHeadquarter());
+    world.DestroyNO(world.GetPlayer(1).GetHQPos());
+    // HQ position is invalid now, must not be used to access the world
+    BOOST_TEST(!ai.getAIInterface().GetHeadquarter());
+}
+
 BOOST_FIXTURE_TEST_CASE(KeepBQUpdated, BiggerWorldWithGCExecution)
 {
     addStartResources();

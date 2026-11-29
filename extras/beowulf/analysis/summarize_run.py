@@ -22,6 +22,7 @@ import math
 import sys
 from pathlib import Path
 
+EARLY_END_FRACTION = 0.25
 CHECKPOINT_METRICS = ["country", "military", "produced_weapons", "productivity", "territory_resources"]
 
 
@@ -34,12 +35,36 @@ def map_label(map_path: str) -> str:
 
 
 def load_bench(run: Path):
-    """{variant: {map: summary}}"""
+    """{variant: {map: summary}}; each summary gets the per-game result JSONs as `_games`."""
     out = {}
     for summary in sorted((run / "bench").glob("*/*/summary.json")):
         with open(summary) as f:
-            out.setdefault(summary.parent.parent.name, {})[summary.parent.name] = json.load(f)
+            s = json.load(f)
+        s["_games"] = []
+        for game in sorted(summary.parent.glob("*.json")):
+            if game.name == "summary.json":
+                continue
+            try:
+                with open(game) as f:
+                    s["_games"].append(json.load(f))
+            except (OSError, json.JSONDecodeError):
+                pass
+        out.setdefault(summary.parent.parent.name, {})[summary.parent.name] = s
     return out
+
+
+def end_stats(games, ai_a, ai_b):
+    """(#games decided before EARLY_END_FRACTION of max GF, mean country ratio ai_a/ai_b at the end of
+    *every* game) -- unlike the checkpoint ratios not biased towards the games that lasted long."""
+    early, ratios = 0, []
+    for g in games:
+        players = {p.get("ai"): p for p in g.get("players", [])}
+        if ai_a not in players or ai_b not in players:
+            continue
+        if g.get("finished") and g.get("gf", 0) < EARLY_END_FRACTION * g.get("max_gf", 0):
+            early += 1
+        ratios.append(ratio(players[ai_a]["stats"].get("country", 0), players[ai_b]["stats"].get("country", 0)))
+    return early, mean(ratios)
 
 
 def ratio(a, b):
@@ -57,7 +82,10 @@ def bench_rows(bench, train_maps, holdout_maps):
                    "games": s.get("games", 0), "score": s.get("score") if s.get("score") is not None else float("nan"),
                    "win": c.get("win", 0), "loss": c.get("loss", 0),
                    "lead": c.get("timeout_lead", 0), "behind": c.get("timeout_behind", 0),
-                   "crash": c.get("other", 0)}
+                   "crash": s.get("crashed", 0), "other": c.get("other", 0)}
+            row["early_end"], row["country_ratio@end"] = end_stats(s.get("_games", []), ai_a, ai_b)
+            for gf, n in s.get("games_reaching_checkpoint", {}).items():
+                row[f"games@{int(gf) // 1000}k"] = n
             mm = s.get("mean_metrics_at", {})
             for gf in sorted(mm.get(ai_a, {}), key=int):
                 a, b = mm[ai_a][gf], mm.get(ai_b, {}).get(gf, {})
@@ -94,15 +122,17 @@ def read_eval(run: Path):
 
 
 def best_iteration(eval_rows, train_maps, mode="runtime"):
-    """Iteration (> 0) with the highest mean phi_diff over the *training* maps in `mode` (holdout maps are
-    not used for model selection). Returns (iteration, score) or (None, nan)."""
+    """Iteration (> 0) with the highest mean land ratio (country / opponent country, i.e. what the
+    benchmark score is based on) over the *training* maps in `mode` (holdout maps are not used for
+    model selection; run2 selected by phi_diff, which over-weighted military and picked the iteration
+    that was worst on land). Returns (iteration, ratio) or (None, nan)."""
     per_iter = {}
     for r in eval_rows:
         if r.get("mode") != mode or r.get("map") in ("ALL", None) or r["map"] not in train_maps:
             continue
         it = int(r["iteration"])
         if it > 0:
-            per_iter.setdefault(it, []).append(float(r["phi_diff"]))
+            per_iter.setdefault(it, []).append(float(r["country"]) / max(float(r["opp_country"]), 1.0))
     if not per_iter:
         return None, float("nan")
     it = max(per_iter, key=lambda i: mean(per_iter[i]))
@@ -149,15 +179,18 @@ def main() -> int:
             w = csv.DictWriter(f, fieldnames=keys)
             w.writeheader()
             w.writerows(rows)
-        gf_tags = sorted({k.split("@")[1] for k in keys if "@" in k}, key=lambda t: int(t[:-1]))
+        gf_tags = sorted({k.split("@")[1] for k in keys if "@" in k and k.endswith("k")}, key=lambda t: int(t[:-1]))
         last = gf_tags[-1] if gf_tags else None
         variants = list(dict.fromkeys(r["variant"] for r in rows))
         out += ["## Benchmarks vs. AIJH (beowulf-battle runtime)", "",
-                "Score = (wins + timeout leads) / games as in analysis/benchmark.py; ratios are Beowulf/AIJH means "
-                f"at {last} GF (country = land, weapons = produced weapons).", ""]
-        header = ["variant", "split", "maps", "games", "score", "W", "L", "crash"]
+                "Score = (wins + timeout leads) / games as in analysis/benchmark.py. `early` = games decided "
+                f"before {EARLY_END_FRACTION:.0%} of the GF limit. `country ratio@end` = Beowulf/AIJH land at the "
+                "end of every game; the @-checkpoint ratios only average the games that reached that GF "
+                f"(`games@{last}`), i.e. they are biased towards games Beowulf survived "
+                "(country = land, weapons = produced weapons).", ""]
+        header = ["variant", "split", "maps", "games", "score", "W", "L", "crash", "early", "country ratio@end"]
         if last:
-            header += [f"country ratio@{last}", f"military ratio@{last}", f"weapons ratio@{last}",
+            header += [f"games@{last}", f"country ratio@{last}", f"military ratio@{last}", f"weapons ratio@{last}",
                        f"productivity@{last}"]
         table = []
         for v in variants:
@@ -166,15 +199,17 @@ def main() -> int:
                 if not rs:
                     continue
                 t = [v, split, len(rs), sum(r["games"] for r in rs), mean([r["score"] for r in rs]),
-                     sum(r["win"] for r in rs), sum(r["loss"] for r in rs), sum(r["crash"] for r in rs)]
+                     sum(r["win"] for r in rs), sum(r["loss"] for r in rs), sum(r["crash"] for r in rs),
+                     sum(r["early_end"] for r in rs), mean([r["country_ratio@end"] for r in rs])]
                 if last:
-                    t += [mean([r.get(f"country_ratio@{last}") for r in rs]),
+                    t += [sum(r.get(f"games@{last}", 0) for r in rs),
+                          mean([r.get(f"country_ratio@{last}") for r in rs]),
                           mean([r.get(f"military_ratio@{last}") for r in rs]),
                           mean([r.get(f"produced_weapons_ratio@{last}") for r in rs]),
                           mean([r.get(f"productivity@{last}") for r in rs])]
                 table.append(t)
         out += [md_table(header, table), ""]
-        out += ["### Per map (score / country ratio)", ""]
+        out += ["### Per map (score / country ratio at the end of the games)", ""]
         maps = list(dict.fromkeys(r["map"] for r in rows))
         per = {(r["variant"], r["map"]): r for r in rows}
         mrows = []
@@ -183,7 +218,7 @@ def main() -> int:
             for v in variants:
                 r = per.get((v, m))
                 line.append("–" if r is None else
-                            f"{r['score']:.2f} / {fmt(r.get(f'country_ratio@{last}', float('nan')))}")
+                            f"{r['score']:.2f} / {fmt(r['country_ratio@end'])}")
             mrows.append(line)
         out += [md_table(["map", "split"] + variants, mrows), "", "Full table: `bench_table.csv`", ""]
 
@@ -193,7 +228,7 @@ def main() -> int:
         modes = list(dict.fromkeys(r["mode"] for r in eval_rows))
         for mode in modes:
             it, score = best_iteration(eval_rows, set(train_maps), mode)
-            out.append(f"- best `{mode}` iteration on train maps: {it} (mean phi_diff {fmt(score)})")
+            out.append(f"- best `{mode}` iteration on train maps: {it} (mean land ratio {fmt(score)})")
         out.append("")
         header = ["iteration", "mode", "phi_diff train", "phi_diff holdout", "country ALL", "wins", "losses",
                   "noop_rate"]

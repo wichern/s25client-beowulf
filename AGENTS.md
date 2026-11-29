@@ -99,6 +99,19 @@ automatically ("Test suite X is skipped because disabled"), that's expected/norm
   same intervals); the ML models only decide build order and location. Disable for
   ablations via `Beowulf::SetEconomyManagementEnabled(false)` / `beowulf-battle
   --beowulf-economy off`.
+- **Beowulf's `ExpansionGuard`** (`ai/beowulf/ExpansionGuard`) is a rule on top of the
+  BuildOrder model: while the player has no finished military building it forces a barracks
+  (else guardhouse) unless one is under construction and blocks watchtower/fortress. Applied in
+  `Beowulf::TryBuildNext` *and* `s25py::PpoPlayer` (via the BuildOrder action mask: the forced type
+  is the only allowed action), so PPO trains with the same behaviour. Disable via
+  `Beowulf::SetExpansionGuardEnabled(false)` / `beowulf-battle --beowulf-expansion-guard off`.
+- **Beowulf's `SupplyGuard`** (`ai/beowulf/SupplyGuard`) is a second rule on top of the BuildOrder
+  model: once a military building exists it forces (one per decision, each type retried at most every
+  500 GF) the first missing building of simplified AIJH `BuildingPlanner` minimums for the
+  mine/food/iron/weapons/beer/coin chain, gated by GF (mines+farm from 6k, smelter/armory/mill/bakery/
+  well/gold mine/mint from 15k, brewery and extra wells/farms from 25k). Without it the argmax model never built a brewery
+  and recruited no soldiers (run2). Applied in `Beowulf::TryBuildNext` and `s25py::PpoPlayer` like the
+  `ExpansionGuard`; disable via `SetSupplyGuardEnabled(false)` / `--beowulf-supply-guard off`.
 - **`noBaseBuilding` constructor auto-creates the flag** at `GetFlagPos()` if none
   exists yet; an explicit `SetFlag()` call beforehand is harmless (no-op if a flag is
   already there) but technically redundant.

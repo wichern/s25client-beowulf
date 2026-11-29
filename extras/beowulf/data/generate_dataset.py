@@ -83,7 +83,7 @@ def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, extractor_bin: Pat
         ui.start_slot(slot, replay.name)
         with open(log_path, "w") as log_file, subprocess.Popen(
             [str(extractor_bin), str(replay), "--out-dir", str(out_dir)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1
         ) as proc:
             for line in proc.stdout:
                 log_file.write(line)

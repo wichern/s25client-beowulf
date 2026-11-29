@@ -85,6 +85,12 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: Beowulf build location selection (ablation)")
     parser.add_argument("--beowulf-economy", choices=["on", "off"], default=None,
                         help="Passed to beowulf-battle: Beowulf's rule-based economy settings (ablation)")
+    parser.add_argument("--beowulf-expansion-guard", choices=["on", "off"], default=None,
+                        help="Beowulf: rule-based ExpansionGuard (cheap military building first), beowulf-battle "
+                             "default: on")
+    parser.add_argument("--beowulf-supply-guard", choices=["on", "off"], default=None,
+                        help="Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain), "
+                             "beowulf-battle default: on")
     parser.add_argument("--beowulf-buildorder-model", type=Path, default=None,
                         help="Passed to beowulf-battle: build order model (.bin) instead of the bundled one")
     parser.add_argument("--beowulf-buildlocation-model", type=Path, default=None,
@@ -132,6 +138,10 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-buildlocation", args.beowulf_buildlocation]
         if args.beowulf_economy:
             cmd += ["--beowulf-economy", args.beowulf_economy]
+        if args.beowulf_expansion_guard:
+            cmd += ["--beowulf-expansion-guard", args.beowulf_expansion_guard]
+        if args.beowulf_supply_guard:
+            cmd += ["--beowulf-supply-guard", args.beowulf_supply_guard]
         if args.beowulf_buildorder_model:
             cmd += ["--beowulf-buildorder-model", str(args.beowulf_buildorder_model.resolve())]
         if args.beowulf_buildlocation_model:
@@ -222,6 +232,8 @@ def summarize(args: argparse.Namespace, out_dir: Path) -> dict:
         "objective": args.objective,
         "max_gf": args.max_gf,
         "games": n,
+        # games whose beowulf-battle process failed (e.g. crashed) -> log but no result JSON
+        "crashed": sum(1 for log in out_dir.glob("*.log") if not log.with_suffix(".json").exists()),
         "counts": counts,
         "score": score / n if n else None,
         "score_ci95": [lo, hi],
@@ -244,6 +256,8 @@ def print_summary(s: dict) -> None:
           + (f"  (mean finish at GF {s['mean_finish_gf']:.0f})" if s["mean_finish_gf"] else ""))
     print(f"  timeouts:  {c['timeout_lead']} leading / {c['timeout_behind']} behind (by land)"
           + (f", {c['other']} undecided" if c["other"] else ""))
+    if s.get("crashed"):
+        print(f"  CRASHED:   {s['crashed']} game(s) without a result (see their .log)")
     if s["games"]:
         lo, hi = s["score_ci95"]
         print(f"  score:     {s['score']:.2f}  (95% CI {lo:.2f}-{hi:.2f}; 0.5 = on par)")

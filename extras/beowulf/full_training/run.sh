@@ -55,6 +55,12 @@ source "$HERE/env.sh"
 
 RUN="$BEOWULF_DIR/.tmp/full/$RUN_NAME"
 mkdir -p "$RUN/logs" "$RUN/.done" "$RUN/models" "$RUN/bench" "$RUN/replays" "$RUN/datasets"
+# Two drivers on the same run directory overwrite each other's benchmarks/models (happened in run1).
+exec 9> "$RUN/.lock"
+if ! flock -n 9; then
+    echo "error: another run.sh is already working on $RUN (lock $RUN/.lock)" >&2
+    exit 1
+fi
 cd "$BEOWULF_DIR"
 DEVICE_ARGS=()
 [[ "$DEVICE" != auto ]] && DEVICE_ARGS=(--device "$DEVICE")
@@ -133,7 +139,7 @@ bench() {
         if [[ ! -f "$out/summary.json" ]]; then
             echo "ERROR: no summary for $variant/$(label "$map"), see $out.log"; tail -n 20 "$out.log"; missing=1
         else
-            python3 -c "import json,sys; s=json.load(open(sys.argv[1])); c=s['counts']; print(f'  {sys.argv[2]:16s} score {s[\"score\"]:.2f}  W/L/lead/behind/crash {c[\"win\"]}/{c[\"loss\"]}/{c[\"timeout_lead\"]}/{c[\"timeout_behind\"]}/{c[\"other\"]}')" \
+            python3 -c "import json,sys; s=json.load(open(sys.argv[1])); c=s['counts']; print(f'  {sys.argv[2]:16s} score {s[\"score\"] if s[\"score\"] is not None else float(\"nan\"):.2f}  W/L/lead/behind/other {c[\"win\"]}/{c[\"loss\"]}/{c[\"timeout_lead\"]}/{c[\"timeout_behind\"]}/{c[\"other\"]}  crashed {s.get(\"crashed\", 0)}')" \
                 "$out/summary.json" "$(label "$map")"
         fi
     done < <(all_maps)
@@ -153,7 +159,7 @@ st_env() {
     uv run --with torch python -c "import torch,sys; print('python', sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
     echo; echo "--- configuration"
     declare -p JOBS PPO_WORKERS DEVICE BUILD_DIR OBJECTIVE BENCH_COUNT BENCH_GF BENCH_SEED REPLAY_COUNT REPLAY_GFS \
-        IL_EPOCHS IL_BO_HIDDEN EXPLORE_COUNT EXPLORE_GF AWR_EPOCHS METRIC_WEIGHTS PPO_ITERATIONS PPO_EPISODES \
+        IL_EPOCHS IL_BO_HIDDEN EXPLORE_COUNT EXPLORE_GF AWR_EPOCHS METRIC_WEIGHTS PPO_METRIC_WEIGHTS PPO_ITERATIONS PPO_EPISODES \
         PPO_MAX_GF PPO_EVAL_EVERY PPO_EVAL_EPISODES PPO_EVAL_MODES PPO_EXPORT_EVERY PPO_ARGS TRAIN_MAPS HOLDOUT_MAPS
     git -C "$REPO_DIR" status --short > "$RUN/git_status.txt"
     git -C "$REPO_DIR" diff HEAD > "$RUN/git_diff.patch"
@@ -169,9 +175,9 @@ st_mapcheck() {
     mkdir -p "$RUN/mapcheck"
     local map
     for map in "${TRAIN_MAPS[@]}" "${HOLDOUT_MAPS[@]}"; do
-        throttle "$JOBS" bash -c '"$1" --map "$2" --ai beowulf --ai aijh --objective conquer --maxGF 5000 \
+        throttle "$JOBS" bash -c '"$1" --map "$2" --ai beowulf --ai aijh --objective "$4" --maxGF 5000 \
             --random_init 1 --random_ai_init 1 > "$3.log" 2>&1; echo $? > "$3.rc"' _ \
-            "$BUILD_DIR/bin/beowulf-battle" "$map" "$RUN/mapcheck/$(label "$map")"
+            "$BUILD_DIR/bin/beowulf-battle" "$map" "$RUN/mapcheck/$(label "$map")" "$OBJECTIVE"
     done
     wait
     : > "$RUN/maps_train.txt"; : > "$RUN/maps_holdout.txt"
@@ -280,6 +286,7 @@ st_ppo() {
         --hidden-bo $IL_BO_HIDDEN \
         --norm-data-dir "$RUN/datasets/combined/build_order_dataset" \
         --map "${maps[@]}" --eval-maps "${eval_maps[@]}" --objective "$OBJECTIVE" \
+        --metric-weights $PPO_METRIC_WEIGHTS \
         --iterations "$PPO_ITERATIONS" --episodes-per-iter "$PPO_EPISODES" --workers "$PPO_WORKERS" \
         --max-gf "$PPO_MAX_GF" --export-every "$PPO_EXPORT_EVERY" \
         --eval-every "$PPO_EVAL_EVERY" --eval-episodes "$PPO_EVAL_EPISODES" --eval-modes $PPO_EVAL_MODES \
@@ -290,7 +297,7 @@ st_bench_ppo() {
     local final best
     final="$(ls -d "$RUN"/ppo/iter_* | sort | tail -n1)"
     best="$(./analysis/summarize_run.py "$RUN" --best-iter || true)"
-    echo "final export: $final; best runtime-eval iteration on train maps: ${best:-none}"
+    echo "final export: $final; best runtime-eval iteration (land ratio) on train maps: ${best:-none}"
     bench ppo_final $(model_args "$final")
     if [[ -n "$best" ]]; then
         best="$RUN/ppo/$(printf 'iter_%04d' "$best")"
@@ -318,6 +325,7 @@ st_bundle() {
 
 stage 00_env st_env
 cat "$RUN/logs/00_env.log"
+rm -f "$RUN/.done/01_build"   # always (incremental): resumed runs pick up engine fixes
 stage 01_build st_build
 stage 02_mapcheck st_mapcheck
 echo "Train maps:   $(train_maps | while read -r m; do label "$m"; done | xargs)"

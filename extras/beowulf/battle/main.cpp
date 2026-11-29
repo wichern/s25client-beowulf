@@ -104,6 +104,8 @@ int main(int argc, char** argv)
         ("beowulf-decision-interval", po::value<unsigned>()->default_value(0),"Beowulf: GFs between BuildOrder decisions (0 = default the bundled models were trained with)")
         ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: build location selection: model (default) | rule")
         ("beowulf-economy", po::value<std::string>()->default_value("on"),"Beowulf: rule-based economy settings (tools, military, ...): on (default) | off")
+        ("beowulf-expansion-guard", po::value<std::string>()->default_value("on"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on (default) | off")
+        ("beowulf-supply-guard", po::value<std::string>()->default_value("on"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on (default) | off")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
         ("beowulf-buildlocation-model", po::value<std::string>(),"Beowulf: build location model (.bin) instead of the bundled one (optional)")
         ("version", "Show version information and exit")
@@ -224,9 +226,14 @@ int main(int argc, char** argv)
 
         const auto buildLocation = options["beowulf-buildlocation"].as<std::string>();
         const auto economy = options["beowulf-economy"].as<std::string>();
-        if((buildLocation != "model" && buildLocation != "rule") || (economy != "on" && economy != "off"))
+        const auto expansionGuard = options["beowulf-expansion-guard"].as<std::string>();
+        const auto supplyGuard = options["beowulf-supply-guard"].as<std::string>();
+        if((buildLocation != "model" && buildLocation != "rule") || (economy != "on" && economy != "off")
+           || (expansionGuard != "on" && expansionGuard != "off") || (supplyGuard != "on" && supplyGuard != "off"))
         {
-            bnw::cerr << "Invalid --beowulf-buildlocation or --beowulf-economy value" << std::endl;
+            bnw::cerr << "Invalid --beowulf-buildlocation, --beowulf-economy, --beowulf-expansion-guard or "
+                         "--beowulf-supply-guard value"
+                      << std::endl;
             return 1;
         }
         for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
@@ -237,6 +244,8 @@ int main(int argc, char** argv)
                 beowulfAI->SetBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->SetUseBuildLocationModel(buildLocation == "model");
                 beowulfAI->SetEconomyManagementEnabled(economy == "on");
+                beowulfAI->SetExpansionGuardEnabled(expansionGuard == "on");
+                beowulfAI->SetSupplyGuardEnabled(supplyGuard == "on");
                 if(options.count("beowulf-buildorder-model")
                    && !beowulfAI->LoadBuildOrderModel(
                      RTTRCONFIG.ExpandPath(options["beowulf-buildorder-model"].as<std::string>())))
