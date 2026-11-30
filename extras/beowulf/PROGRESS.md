@@ -418,3 +418,8 @@ model is the next step (2.0).
   - v2 training both models.
 - Dashboard: the score and land tiles show "training / held-out" side by side; the jobs table and
   jobs tile are gone.
+- **v3 result, BuildLocation only** (60 iterations, KL 0.1, λ 0.95, lr 3e-5):
+  - Runtime land ratio by evaluation (every 10 iterations): 0.73 (init), 0.67, 0.62, 0.75, 0.68,
+    0.67, 0.70.
+  - The run is stable (kl_ref ≤ 0.008), but there's no improvement; the mean after init is 0.68.
+  - Fixed: a frozen BuildOrder plus a minibatch without BuildLocation steps made `backward()` fail.

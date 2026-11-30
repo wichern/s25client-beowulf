@@ -827,7 +827,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             if do_policy_step:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean
                 policy_opt.zero_grad()
-                policy_loss.backward()
+                if policy_loss.requires_grad:  # False with a frozen BuildOrder and a BL-free minibatch
+                    policy_loss.backward()
                 nn.utils.clip_grad_norm_(
                     list(bo_net.parameters()) + list(bl_net.parameters()), cfg.max_grad_norm)
                 policy_opt.step()
