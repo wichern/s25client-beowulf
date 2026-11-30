@@ -171,6 +171,10 @@ def parse_args():
                          "than the unoptimized build/, whose RTTR_Asserts also kill workers on a "
                          "rare cosmetic engine assert, see AGENTS.md). Used for "
                          "PYTHONPATH/RTTR_PREFIX_DIR in worker processes.")
+    ap.add_argument("--actor", choices=["beowulf", "ppoplayer"], default="beowulf",
+                    help="Who plays the episodes: beowulf = the AIJH-based Beowulf in training mode inside the C++ "
+                         "game (samples from the exported policies; default); ppoplayer = the old step-by-step "
+                         "PpoPlayer bridge with Beowulf's former infrastructure")
     ap.add_argument("--resume", default=None, help="Resume from a <out-dir>/checkpoint.pt written "
                     "by a previous run. 'auto' = <out-dir>/checkpoint.pt if it exists, else start "
                     "fresh (use this for jobs.py jobs, so the same command works for the first run "
@@ -252,6 +256,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "policy_mode": policy_mode,
         "failed_site_penalty": args.failed_site_penalty,
         "decision_interval_gf": args.decision_interval,
+        "actor": args.actor,
     }
 
 

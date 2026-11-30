@@ -55,6 +55,13 @@ public:
     /// advance the game until the next decision point (or the episode ends).
     StepResult step(const Action& action);
 
+    /// Play a whole episode in which the player settings.ppoPlayerId is a Beowulf with the given
+    /// models (.bin). With `sampling`, Beowulf samples its decisions from the models' distributions and
+    /// every decision is recorded (training); without, it plays like in the game (evaluation).
+    /// The other players are created as configured in settings.aiTypes.
+    EpisodeRecord runEpisode(const GameSettings& settings, const std::string& buildOrderModel,
+                             const std::string& buildLocationModel, bool sampling);
+
 private:
     std::unique_ptr<GameEnvironmentImpl> impl_;
 };

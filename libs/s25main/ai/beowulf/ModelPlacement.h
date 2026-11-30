@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ai/beowulf/BuildLocationModel.h"
+#include "ai/beowulf/DecisionRecord.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
 #include "helpers/EnumArray.h"
@@ -28,6 +29,13 @@ class ModelPlacement
 public:
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
+    /// Training mode: sample the spot from softmax(scores) over the candidates that aren't next to a
+    /// pending one (instead of taking the best), and report it to `listener`.
+    void setSampling(bool sampling, DecisionListener listener)
+    {
+        sampling_ = sampling;
+        listener_ = std::move(listener);
+    }
 
     /// Best-scored candidate for `type`, skipping points within distance 2 of a spot this object
     /// returned in the last PendingGf GFs (an ordered building site only appears in the world a few
@@ -51,6 +59,8 @@ private:
 
     BuildLocationModel model_;
     std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by select()
+    bool sampling_ = false;
+    DecisionListener listener_;
     unsigned numSelected_ = 0;
     unsigned numFallbacks_ = 0;
     helpers::EnumArray<TypeCounts, BuildingType> perType_{};

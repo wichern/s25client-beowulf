@@ -374,3 +374,31 @@ model is the next step (2.0).
 - So far, none of the rule tweaks around the models (refund, feasibility check, no-candidate fallback,
   type embedding, AWR) moved Beowulf beyond about 0.8 land. Only the two data/feature fixes did.
   Learning from outcomes (PPO, self-play) is the next lever.
+
+## 2026-11-30 · PPO ported onto the AIJH-based Beowulf
+
+- **Design: C++ plays, Python learns.** The old `PpoPlayer` bridge paused at every decision. That
+  doesn't work anymore, because the placement decision happens inside AIJH's job execution.
+  - Beowulf has a **training mode**, `Beowulf::setTrainingMode(sampling, listener)`:
+    - `ModelBuildOrder` samples up to 5 classes per decision from softmax(scores) over the allowed
+      types plus "nothing", stopping at "nothing";
+    - `ModelPlacement` samples the spot from softmax(scores) over the non-pending candidates;
+    - every decision is reported as a `beowulf::DecisionRecord`.
+  - `s25py.GameEnvironment.run_episode(settings, bo.bin, bl.bin, sampling)` plays a whole game with
+    such a Beowulf at AIJH level Hard, and records each decision with the economy metrics at that GF.
+  - The worker (`common/ppo.py:_collect_beowulf_episode_task`) exports the current policies as
+    `.bin` and runs the episode. Afterwards it recomputes log-probs and values with the same
+    networks and computes the shaped rewards.
+  - The learner (GAE, PPO update, KL anchor) is unchanged. The old bridge remains available as
+    `--actor ppoplayer`.
+- **Consistency:** in the warm-up iterations the approximate KL between the C++ sampling policy and
+  the PyTorch recomputation is 0.00000.
+- **Speed:** a 100k-GF episode takes about 20 s, so one iteration with 32 games on 16 workers takes
+  about 30 s.
+- **Running:** a single-map run on Bergruft, 100 iterations × 32 games, from bo_v5 + bl_v4.
+  Settings: land-weighted Φ, lr 1e-4, KL coefficient 0.005, λ 0.995 (game time), evaluation every
+  10 iterations.
+- Also new:
+  - `eval_protocol.sh --long`: 8 games per map at 400k GF.
+  - The progress page is served by `analysis/serve_dashboard.py`: regenerated on request, reloads
+    every 15 s, also reachable on the LAN (see jobs.py serve).

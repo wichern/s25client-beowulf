@@ -5,6 +5,8 @@
 #include "GameEnvironment.h"
 
 #include "PpoPlayer.h"
+#include "ai/beowulf/Beowulf.h"
+#include "ai/beowulf/GameObserver.h"
 
 #include "EconomyMetrics.h"
 #include "EventManager.h"
@@ -15,6 +17,7 @@
 #include "RttrConfig.h"
 #include "Savegame.h"
 #include "ai/random.h"
+#include "helpers/EnumRange.h"
 #include "factories/AIFactory.h"
 #include "network/PlayerGameCommands.h"
 #include "random/Random.h"
@@ -315,6 +318,138 @@ StepResult GameEnvironment::step(const Action& action)
 
     impl_->ppoPlayer->applyAction(action.choice);
     return impl_->advance();
+}
+
+EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const std::string& buildOrderModel,
+                                          const std::string& buildLocationModel, bool sampling)
+{
+    if(settings.ppoPlayerId >= settings.aiTypes.size())
+        throw std::runtime_error("GameSettings.ppoPlayerId is out of range");
+    impl_.reset(); // the step() API's game, if any
+
+    std::vector<AI::Info> aiInfos;
+    for(const auto& aiType : settings.aiTypes)
+        aiInfos.emplace_back(aiType, settings.aiLevel);
+    aiInfos[settings.ppoPlayerId].type = AI::Type::Beowulf;
+    GlobalGameSettings ggs;
+    ggs.objective = settings.objective;
+    auto playerInfos = generatePlayerInfo(aiInfos, settings.ppoPlayerId);
+
+    Game game(ggs, std::make_unique<EventManager>(0), playerInfos);
+    GameWorld& world = game.world_;
+    EventManager& em = *static_cast<EventManager*>(game.em_.get());
+    RANDOM.init(settings.randomSeed);
+    AI::getRandomGenerator().seed(settings.randomSeed);
+    MapLoader loader(world);
+    const auto mapPath = RTTRCONFIG.expandPath(settings.mapPath);
+    if(!loader.load(mapPath))
+        throw std::runtime_error("Could not load " + settings.mapPath + " from " + mapPath.string());
+
+    const unsigned char me = static_cast<unsigned char>(settings.ppoPlayerId);
+    std::vector<std::unique_ptr<AIPlayer>> players;
+    beowulf::Beowulf* beowulfAI = nullptr;
+    for(unsigned playerId = 0; playerId < world.getNumPlayers(); ++playerId)
+    {
+        if(playerId == me)
+        {
+            auto ai = std::make_unique<beowulf::Beowulf>(me, world, settings.aiLevel);
+            beowulfAI = ai.get();
+            players.push_back(std::move(ai));
+        } else
+            players.push_back(AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world));
+    }
+    if(!beowulfAI->loadBuildOrderModel(buildOrderModel))
+        throw std::runtime_error("Could not load the build order model " + buildOrderModel);
+    if(!beowulfAI->loadBuildLocationModel(buildLocationModel))
+        throw std::runtime_error("Could not load the build location model " + buildLocationModel);
+    beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
+
+    EpisodeRecord record;
+    beowulf::EconomyMetricsTracker metricsTracker(static_cast<unsigned>(playerInfos.size()));
+    if(sampling)
+    {
+        beowulfAI->setTrainingMode(true, [&](beowulf::DecisionRecord&& decision) {
+            RecordedStep step;
+            step.kind = decision.kind == beowulf::DecisionRecord::Kind::BuildOrder ? 0 : 1;
+            step.gf = decision.gf;
+            step.global = std::move(decision.observation.global);
+            step.candidates = std::move(decision.observation.candidates);
+            step.numCandidates = decision.observation.numCandidates;
+            step.candidateFeatureDim = decision.observation.candidateFeatureDim;
+            step.actionMask = std::move(decision.actionMask);
+            step.action = decision.action;
+            step.buildingType = step.kind == 1 ? static_cast<int>(decision.buildingType) : -1;
+            // The value input of every step is the BuildOrder global of the current state.
+            step.valueGlobal =
+              step.kind == 0 ? step.global : beowulf::GameObserver(world, me, decision.gf).observeBuildOrder().global;
+            metricsTracker.update(world);
+            step.metrics = metricsTracker.get(world, me);
+            record.steps.push_back(std::move(step));
+        });
+    }
+
+    world.initAfterLoad();
+    game.start(false /*startFromSave*/);
+    for(;;)
+    {
+        if(game.isGameFinished())
+        {
+            record.terminated = true;
+            break;
+        }
+        if(settings.maxGameFrames != 0 && em.getCurrentGF() >= settings.maxGameFrames)
+        {
+            record.truncated = true;
+            break;
+        }
+        // Same network-frame cadence as beowulf-battle's HeadlessGame.
+        const bool isNwf = em.getCurrentGF() % NetworkFrameLengthGf == 0;
+        if(isNwf)
+        {
+            for(auto& player : players)
+            {
+                for(const gc::GameCommandPtr& gc : player->fetchGameCommands())
+                    gc->execute(world, player->getPlayerId());
+            }
+        }
+        for(auto& player : players)
+            player->runGF(em.getCurrentGF(), isNwf);
+        game.runGF();
+    }
+
+    record.gf = em.getCurrentGF();
+    metricsTracker.update(world);
+    record.finalMetrics = metricsTracker.get(world, me);
+    record.finalGlobal = beowulf::GameObserver(world, me, record.gf).observeBuildOrder().global;
+    for(unsigned id = 0; id < world.getNumPlayers(); ++id)
+    {
+        if(id != me)
+        {
+            record.opponentMetrics = metricsTracker.get(world, id);
+            break;
+        }
+    }
+    const GamePlayer& player = world.getPlayer(me);
+    record.lost = player.isDefeated();
+    if(record.terminated && !record.lost)
+    {
+        // Same rule as StepResult::won: undefeated and strictly the most land.
+        const unsigned myCountry = player.getStatisticCurrentValue(StatisticType::Country);
+        record.won = true;
+        for(unsigned i = 0; i < world.getNumPlayers(); ++i)
+        {
+            const GamePlayer& other = world.getPlayer(i);
+            if(i != me && !other.isDefeated() && other.getStatisticCurrentValue(StatisticType::Country) >= myCountry)
+                record.won = false;
+        }
+    }
+    const auto& bo = beowulfAI->getBuildOrder();
+    for(const auto type : helpers::enumRange<BuildingType>())
+    {
+        record.buildingSitesOrdered += bo.spent()[type];
+        record.buildingSitesRefunded += bo.refunded()[type];
+    }
+    return record;
 }
 
 std::vector<PlayerInfo> generatePlayerInfo(const std::vector<AI::Info>& ais, unsigned ppoPlayerId)

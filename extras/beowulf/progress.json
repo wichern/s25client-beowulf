@@ -201,8 +201,8 @@
         {
           "id": "3.0",
           "title": "Port s25py PpoPlayer onto the AIJH-based Beowulf",
-          "status": "todo",
-          "note": "still uses Beowulf's old infrastructure"
+          "status": "done",
+          "note": "C++ actor: training-mode Beowulf samples + records decisions (GameEnvironment.run_episode); Python learner unchanged"
         },
         {
           "id": "3.1",
@@ -212,7 +212,8 @@
         {
           "id": "3.2",
           "title": "Single-map PPO (Bergruft, 100k GF) beats its init",
-          "status": "todo"
+          "status": "running",
+          "note": "Bergruft, 100 iterations x 32 games at 100k GF"
         },
         {
           "id": "3.3",
@@ -304,6 +305,12 @@
       "status": "adopted"
     },
     {
+      "title": "PPO on a single map (Bergruft) beats its own initial model",
+      "why": "prove RL improves anything before scaling up",
+      "effort": "M",
+      "status": "running"
+    },
+    {
       "title": "Military placement: the location model often has no candidate where AIJH has a valid spot",
       "why": "8 games: barracks 157 AIJH spots / 108 model candidates (44 none), guardhouse 100/59 (30 none). Using AIJH's spot then (--beowulf-nocandidate-fallback) did not help (land 0.76/0.81 and 0.79/0.79, more outright losses). Next: widen the military candidate search (interior military buildings as centers?) or let RL decide.",
       "effort": "M"
@@ -311,16 +318,6 @@
     {
       "title": "Per-map weakness: Bergruft and Yy lost 22 of 24 at the time limit (DUELL, EISBERGE, Vulkan2, Suempfe ~even)",
       "why": "Bergruft: ahead at 20k GF (land 1030/904), even at 50k, far behind at 100k (2967/4075): late expansion stalls (guardhouses 1.8/8.8, watchtowers 5.1/8.2, barracks 8.8/13.5) and more than twice the catapults (3.2/1.3). Yy: behind from the start (832/992 at 20k).",
-      "effort": "M"
-    },
-    {
-      "title": "Port the PPO bridge (s25py PpoPlayer) onto the AIJH-based Beowulf",
-      "why": "prerequisite for reinforcement learning and self-play; it still drives the old infrastructure",
-      "effort": "L"
-    },
-    {
-      "title": "PPO on a single map beats its own initial model",
-      "why": "prove RL improves anything before scaling up",
       "effort": "M"
     },
     {

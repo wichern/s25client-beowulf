@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ai/beowulf/BuildOrderModel.h"
+#include "ai/beowulf/DecisionRecord.h"
 #include "gameTypes/BuildingType.h"
 #include "helpers/EnumArray.h"
 #include "helpers/OptionalEnum.h"
@@ -40,6 +41,14 @@ public:
     /// e.g. no coal in reach for a coal mine), so the decision goes to a type that can be built.
     /// 0 = off.
     void setExpiredTokenCooldown(unsigned gf) { expiredTokenCooldownGf_ = gf; }
+    /// Training mode (reinforcement learning): instead of the runtime decoding, sample up to
+    /// MaxBuildsPerDecision classes per decision from softmax(scores) over the allowed classes incl.
+    /// "build nothing" (stopping at it), and report every draw to `listener`.
+    void setSampling(bool sampling, DecisionListener listener)
+    {
+        sampling_ = sampling;
+        listener_ = std::move(listener);
+    }
 
     /// Make a new decision if a decision interval starts at `gf` and drop expired tokens. `isAllowed`
     /// masks types that must not be chosen now (they are skipped in the ranking). Returns the newly
@@ -84,6 +93,8 @@ private:
 
     BuildOrderModel model_;
     float temperature_ = 0.f;
+    bool sampling_ = false;
+    DecisionListener listener_;
     unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     std::vector<Token> tokens_;
     unsigned expiredTokenCooldownGf_ = DefaultExpiredTokenCooldownGf;

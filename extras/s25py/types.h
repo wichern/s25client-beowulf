@@ -86,4 +86,37 @@ struct StepResult
     unsigned buildingSitesUnconnectable = 0;
 };
 
+/// One decision of a training-mode Beowulf (see beowulf::DecisionRecord), as recorded by
+/// GameEnvironment::runEpisode.
+struct RecordedStep
+{
+    int kind = 0; ///< 0 = BuildOrder, 1 = BuildLocation
+    unsigned gf = 0;
+    std::vector<float> global;     ///< policy input: BuildOrder (196) or BuildLocation (84) global features
+    std::vector<float> candidates; ///< BuildLocation: flat [numCandidates * candidateFeatureDim]
+    unsigned numCandidates = 0;
+    unsigned candidateFeatureDim = 0;
+    std::vector<float> actionMask; ///< BuildOrder: 41 entries (last = noOp)
+    int action = -1;               ///< BuildOrder: class index (40 = noOp); BuildLocation: candidate index
+    int buildingType = -1;         ///< BuildLocation: the type being placed
+    std::vector<float> valueGlobal; ///< BuildOrder global (196) of the state, for the value net
+    std::vector<float> metrics;     ///< economy metrics of the player at this GF
+};
+
+/// A whole episode played by a training-mode Beowulf (GameEnvironment::runEpisode).
+struct EpisodeRecord
+{
+    std::vector<RecordedStep> steps;
+    bool terminated = false;
+    bool truncated = false;
+    bool won = false;  ///< terminated and leading (same rule as StepResult::won)
+    bool lost = false; ///< the player was defeated
+    unsigned gf = 0;   ///< final GF
+    std::vector<float> finalMetrics;
+    std::vector<float> finalGlobal; ///< BuildOrder global at the end (value bootstrap)
+    std::vector<float> opponentMetrics;
+    unsigned buildingSitesOrdered = 0; ///< build tokens spent
+    unsigned buildingSitesRefunded = 0;
+};
+
 } // namespace s25py

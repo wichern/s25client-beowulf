@@ -374,6 +374,142 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     )
 
 
+_POLICY_DIR = None  # per-worker temp dir for the .bin policies handed to the C++ actor
+
+
+def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
+    """Like _collect_episode_task, but the episode is played by the AIJH-based beowulf::Beowulf in
+    training mode inside the C++ game (s25py.GameEnvironment.run_episode): it samples every decision
+    from the current policies (exported as .bin) and records it. Log-probabilities, values and the
+    shaped rewards are computed here afterwards with the same networks, so the learner sees the same
+    Step objects as with the step-by-step PpoPlayer bridge."""
+    global _POLICY_DIR
+    import tempfile
+    from .export import export_buildorder_model, export_model
+    s25py = globals()["s25py"]
+    env = _WORKER_ENV
+
+    bo_net, bl_net, value_net = build_networks(task["hidden_bo"], task["hidden_bl"], task["hidden_value"])
+    bo_net.load_state_dict(task["bo_state"])
+    bl_net.load_state_dict(task["bl_state"])
+    value_net.load_state_dict(task["value_state"])
+    for net in (bo_net, bl_net, value_net):
+        net.eval()
+    if _POLICY_DIR is None:
+        _POLICY_DIR = tempfile.mkdtemp(prefix="beowulf_ppo_policy_")
+    bo_prefix = os.path.join(_POLICY_DIR, "buildorder_model")
+    bl_prefix = os.path.join(_POLICY_DIR, "buildlocation_model")
+    export_buildorder_model(bo_net, bo_prefix, BUILDORDER_GLOBAL_DIM, NUM_BUILDORDER_CLASSES)
+    export_model(bl_net, bl_prefix, BUILDLOCATION_GLOBAL_DIM, CANDIDATE_FEATURE_DIM)
+
+    norm_stats = NormStats(gfs=task["norm_gfs"], mean=task["norm_mean"], std=task["norm_std"])
+    weight_vec = task["weight_vec"]
+    gamma = task["gamma"]
+    terminal_coef = task["terminal_coef"]
+    sampling = task.get("policy_mode", "sample") == "sample"
+
+    ppo_player_id = task["episode_index"] % 2
+    settings = s25py.GameSettings()
+    settings.mapPath = task["map_path"]
+    settings.aiTypes = [s25py.AIType.Default, s25py.AIType.Default]
+    settings.ppoPlayerId = ppo_player_id
+    settings.aiLevel = s25py.AILevel.Hard
+    settings.maxGameFrames = task["max_gf"]
+    settings.decisionIntervalGf = task.get("decision_interval_gf", 0)
+    settings.objective = getattr(s25py.GameObjective, task["objective"])
+    settings.randomSeed = task["seed"]
+    settings.saveReplay = False
+
+    t_start = time.time()
+    rec = env.run_episode(settings, bo_prefix + ".bin", bl_prefix + ".bin", sampling)
+    steps: List[Step] = []
+    type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
+    noop = NUM_BUILDORDER_CLASSES - 1
+    with torch.no_grad():
+        for r in rec.steps:
+            global_np = np.asarray(r.global_, dtype=np.float32)
+            value_global = np.asarray(r.value_global, dtype=np.float32)
+            if r.kind == 0:
+                mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
+                logits = bo_net(torch.from_numpy(global_np).unsqueeze(0))
+                logp = torch.log_softmax(logits.masked_fill(~torch.from_numpy(mask_np).unsqueeze(0), MASK_NEG), dim=-1)
+                type_counts[r.action] += 1
+                steps.append(Step(kind=0, policy_global=global_np, action_mask=mask_np, candidates=None,
+                                  building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
+                                  logp=float(logp[0, r.action]), value=0.0, gf=int(r.gf)))
+            else:
+                cand = np.asarray(r.candidates, dtype=np.float32).reshape(r.numCandidates, r.candidateFeatureDim)
+                scores = bl_net(torch.from_numpy(global_np).unsqueeze(0), torch.from_numpy(cand).unsqueeze(0),
+                                torch.ones((1, cand.shape[0]), dtype=torch.bool))
+                logp = torch.log_softmax(torch.nan_to_num(scores, neginf=MASK_NEG), dim=-1)
+                steps.append(Step(kind=1, policy_global=global_np, action_mask=None, candidates=cand,
+                                  building_type=int(r.buildingType), value_global=value_global,
+                                  value_ctx=int(r.buildingType), action=int(r.action),
+                                  logp=float(logp[0, r.action]), value=0.0, gf=int(r.gf)))
+        if steps:
+            vg = torch.from_numpy(np.stack([s.value_global for s in steps]))
+            ctx = torch.from_numpy(np.stack([make_context_onehot(VALUE_CONTEXT_DIM, None if s.value_ctx < 0 else s.value_ctx)
+                                             for s in steps]))
+            values = value_forward(value_net, vg, ctx).reshape(-1).numpy()
+            for s, v in zip(steps, values):
+                s.value = float(v)
+        if rec.truncated and not rec.terminated:
+            bootstrap_value = float(value_forward(
+                value_net, torch.from_numpy(np.asarray(rec.final_global, dtype=np.float32)).unsqueeze(0),
+                torch.from_numpy(make_context_onehot(VALUE_CONTEXT_DIM, None)).unsqueeze(0)).item())
+        else:
+            bootstrap_value = 0.0
+
+    # Shaped rewards between consecutive decisions (the next state of the last step is the episode end).
+    terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
+    metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rec.steps]
+    final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
+    prev_phi = phi_single(metrics[0], rec.steps[0].gf, norm_stats, weight_vec) if steps else \
+        phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
+    for i, s in enumerate(steps):
+        last = i + 1 == len(steps)
+        next_gf = int(rec.gf) if last else int(rec.steps[i + 1].gf)
+        next_metrics = final_metrics if last else metrics[i + 1]
+        s.discount = discount_for(gamma, s.gf, next_gf)
+        s.next_gf = next_gf
+        s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
+                                           norm_stats, weight_vec, s.discount, terminal_coef)
+    final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
+
+    return EpisodeResult(
+        steps=steps,
+        bootstrap_value=bootstrap_value,
+        total_shaped_return=float(sum(s.reward for s in steps)),
+        final_phi=final_phi,
+        final_metrics=final_metrics,
+        buildings_placed=sum(1 for s in steps if s.kind == 1),
+        won=bool(rec.won),
+        terminated=bool(rec.terminated),
+        truncated=bool(rec.truncated),
+        num_steps=len(steps),
+        wall_time=time.time() - t_start,
+        ppo_player_id=ppo_player_id,
+        map_path=task["map_path"],
+        seed=task["seed"],
+        opponent_final_metrics=np.asarray(rec.opponent_metrics, dtype=np.float32),
+        opponent_final_phi=(phi_single(np.asarray(rec.opponent_metrics, dtype=np.float32), rec.gf, norm_stats,
+                                       weight_vec) if len(rec.opponent_metrics) else float("nan")),
+        sites_queued=int(rec.buildingSitesOrdered + rec.buildingSitesRefunded),
+        sites_added=int(rec.buildingSitesOrdered),
+        sites_failed=int(rec.buildingSitesRefunded),
+        sites_unconnectable=0,
+        bo_steps=int(sum(1 for s in steps if s.kind == 0)),
+        noop_steps=int(type_counts[noop]),
+        type_counts=type_counts,
+    )
+
+
+def _run_task(task: dict) -> EpisodeResult:
+    if task.get("actor", "beowulf") == "beowulf":
+        return _collect_beowulf_episode_task(task)
+    return _collect_episode_task(task)
+
+
 class RolloutPool:
     """Persistent spawn-based worker pool that survives worker crashes. A crashed worker breaks
     the whole ProcessPoolExecutor and fails every in-flight episode (which one crashed can't be
@@ -397,7 +533,7 @@ class RolloutPool:
         results: List[EpisodeResult] = []
         pending = list(tasks)
         for attempt in range(self.max_retries + 1):
-            futures = {self._executor.submit(_collect_episode_task, t): t for t in pending}
+            futures = {self._executor.submit(_run_task, t): t for t in pending}
             pending = []
             for future in as_completed(futures):
                 try:

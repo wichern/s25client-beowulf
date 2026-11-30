@@ -33,11 +33,48 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
         return newTypes;
 
     const GameObserver observer(world, playerId, gf);
-    const std::vector<float> scores = model_.score(observer.observeBuildOrder());
+    Observation obs = observer.observeBuildOrder();
+    const std::vector<float> scores = model_.score(obs);
     if(scores.empty())
         return newTypes;
 
     auto& rng = AI::getRandomGenerator();
+    if(sampling_)
+    {
+        // Training mode: the policy is softmax(scores) over the allowed classes incl. noOp.
+        std::vector<float> mask(scores.size(), 0.f);
+        for(unsigned i = 0; i < scores.size(); ++i)
+        {
+            if(i == BuildOrderNoOpIndex)
+                mask[i] = 1.f;
+            else
+            {
+                const auto type = static_cast<BuildingType>(i);
+                if(BuildingProperties::isValid(type) && isAllowed(type) && maskedUntilGf_[type] <= gf)
+                    mask[i] = 1.f;
+            }
+        }
+        for(unsigned draw = 0; draw < MaxBuildsPerDecision; ++draw)
+        {
+            const int action = sampleMaskedSoftmax(scores, mask, rng);
+            if(listener_)
+            {
+                DecisionRecord record;
+                record.kind = DecisionRecord::Kind::BuildOrder;
+                record.gf = gf;
+                record.observation = obs;
+                record.actionMask = mask;
+                record.action = action;
+                listener_(std::move(record));
+            }
+            if(action < 0 || static_cast<unsigned>(action) == BuildOrderNoOpIndex)
+                break;
+            const auto type = static_cast<BuildingType>(action);
+            newTypes.push_back(type);
+            grant(type, gf);
+        }
+        return newTypes;
+    }
     const float buildProbability = model_.buildProbability(scores);
     if(std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)
         return newTypes;

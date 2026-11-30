@@ -6,7 +6,7 @@
 # The frozen evaluation protocol: every model/rule change is judged with exactly this benchmark, so
 # results are comparable over time and on the progress dashboard.
 #
-#   ./analysis/eval_protocol.sh <variant> [--quick] [-- <extra benchmark.py args>]
+#   ./analysis/eval_protocol.sh <variant> [--quick | --long] [-- <extra benchmark.py args>]
 #
 # e.g.
 #   ./analysis/eval_protocol.sh awr_v3_bundled
@@ -17,7 +17,8 @@
 # OBJECTIVE (domination), BENCH_COUNT games per map (seats alternate), BENCH_GF (100k), seeds
 # BENCH_SEED + game index. Results: .tmp/eval/<variant>/<map>/ (summary.json + per-game JSONs), plus
 # .tmp/eval/<variant>/variant.json (what was run). --quick: BENCH_COUNT=4, first train map only
-# (smoke test; not comparable).
+# (smoke test; not comparable). --long: 8 games per map at 400k GF (~5.5 h game time) instead of
+# 24 at 100k, for the late game and whether time-limit leads turn into wins.
 #
 # Resumable (benchmark.py --skip-existing per map), so it's safe to run under jobs/jobs.py and to
 # stop/resume at any point. Concurrency: JOBS parallel games (default: all cores).
@@ -29,12 +30,20 @@ REPO_DIR="$(cd "$BEOWULF_DIR/../.." && pwd)"
 variant="${1:?usage: eval_protocol.sh <variant> [--quick] [-- benchmark args]}"
 shift
 quick=0
+long=0
 if [[ "${1:-}" == "--quick" ]]; then quick=1; shift; fi
+if [[ "${1:-}" == "--long" ]]; then long=1; shift; fi
 if [[ "${1:-}" == "--" ]]; then shift; fi
 extra=("$@")
 
 # shellcheck source=../full_training/config.sh
 source "$BEOWULF_DIR/full_training/config.sh"
+if [[ $long == 1 ]]; then
+    # Long games: whether time-limit leads turn into wins, and the late game (100k GF ends ~95 % of the
+    # games by the time limit). Fewer games, so a complement to the standard protocol, not a replacement.
+    BENCH_COUNT=8
+    BENCH_GF=400000
+fi
 if [[ $quick == 1 ]]; then
     BENCH_COUNT=4
     TRAIN_MAPS=("${TRAIN_MAPS[0]}")

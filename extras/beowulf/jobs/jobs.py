@@ -259,14 +259,21 @@ def cmd_serve(args: argparse.Namespace) -> None:
     refresh_dashboard()
     job_dir = JOBS_DIR / "dashboard"
     state = effective_state(read_json(job_dir / "status.json")) if (job_dir / "job.json").exists() else "none"
-    if state in ("running", "starting"):
-        print(f"already serving: http://localhost:{args.port}/")
+    if state in ("running", "starting") and not args.restart:
+        print(f"already serving: http://localhost:{args.port}/ (--restart to restart)")
         return
+    if state in ("running", "starting"):
+        st = read_json(job_dir / "status.json")
+        try:
+            os.killpg(st["child_pid"], signal.SIGTERM)
+        except (ProcessLookupError, TypeError, KeyError):
+            pass
+        time.sleep(2)
     job_dir.mkdir(parents=True, exist_ok=True)
     write_json_atomic(job_dir / "job.json", {
         "name": "dashboard", "cwd": str(BEOWULF_DIR), "env": {}, "workers": None, "created": now(),
-        "cmd": [sys.executable, "-m", "http.server", str(args.port), "--bind", "127.0.0.1",
-                "--directory", str(BEOWULF_DIR / ".tmp" / "progress")]})
+        "cmd": [sys.executable, str(BEOWULF_DIR / "analysis" / "serve_dashboard.py"), "--host", args.host,
+                "--port", str(args.port)]})
     launch(job_dir)
     print(f"progress page: http://localhost:{args.port}/")
 
@@ -309,6 +316,8 @@ def main() -> None:
     p.set_defaults(func=cmd_status)
     p = sub.add_parser("serve", help="serve the progress page on http://localhost:PORT (as a job, survives the shell)")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = also reachable from the LAN (phone), see README")
+    p.add_argument("--restart", action="store_true")
     p.set_defaults(func=cmd_serve)
     p = sub.add_parser("log", help="print a job's log path")
     p.add_argument("name")

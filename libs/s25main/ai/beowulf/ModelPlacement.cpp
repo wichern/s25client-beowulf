@@ -4,6 +4,7 @@
 
 #include "ai/beowulf/ModelPlacement.h"
 #include "ai/beowulf/GameObserver.h"
+#include "ai/random.h"
 #include "EventManager.h"
 #include "world/GameWorld.h"
 #include <algorithm>
@@ -35,16 +36,63 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
         return std::nullopt;
     }
 
+    const auto isPending = [&](const MapPoint& pt) {
+        return std::any_of(recent_.begin(), recent_.end(),
+                           [&](const auto& entry) { return world.calcDistance(pt, entry.first) <= 2; });
+    };
+    if(sampling_)
+    {
+        // Training mode: sample among the candidates that aren't next to a pending spot.
+        std::vector<unsigned> allowed;
+        for(unsigned i = 0; i < candidatePoints.size(); ++i)
+        {
+            if(!isPending(candidatePoints[i]))
+                allowed.push_back(i);
+        }
+        if(allowed.empty())
+        {
+            ++numFallbacks_;
+            ++perType_[type].allPending;
+            return MapPoint::invalid();
+        }
+        std::vector<float> logits;
+        logits.reserve(allowed.size());
+        for(const unsigned i : allowed)
+            logits.push_back(scores[i]);
+        const int choice = sampleMaskedSoftmax(logits, {}, AI::getRandomGenerator());
+        const unsigned idx = allowed[static_cast<unsigned>(choice)];
+        if(listener_)
+        {
+            DecisionRecord record;
+            record.kind = DecisionRecord::Kind::BuildLocation;
+            record.gf = gf;
+            record.buildingType = type;
+            record.action = choice;
+            record.observation.global = obs.global;
+            record.observation.candidateFeatureDim = obs.candidateFeatureDim;
+            record.observation.numCandidates = static_cast<unsigned>(allowed.size());
+            record.observation.candidates.reserve(allowed.size() * obs.candidateFeatureDim);
+            for(const unsigned i : allowed)
+            {
+                const auto first = obs.candidates.begin() + static_cast<std::ptrdiff_t>(i * obs.candidateFeatureDim);
+                record.observation.candidates.insert(record.observation.candidates.end(), first,
+                                                     first + obs.candidateFeatureDim);
+            }
+            listener_(std::move(record));
+        }
+        recent_.emplace_back(candidatePoints[idx], gf);
+        ++numSelected_;
+        ++perType_[type].selected;
+        return candidatePoints[idx];
+    }
+
     std::vector<unsigned> order(candidatePoints.size());
     std::iota(order.begin(), order.end(), 0u);
     std::sort(order.begin(), order.end(), [&scores](unsigned a, unsigned b) { return scores[a] > scores[b]; });
     for(const unsigned idx : order)
     {
         const MapPoint pt = candidatePoints[idx];
-        const bool pending = std::any_of(recent_.begin(), recent_.end(), [&](const auto& entry) {
-            return world.calcDistance(pt, entry.first) <= 2;
-        });
-        if(!pending)
+        if(!isPending(pt))
         {
             recent_.emplace_back(pt, gf);
             ++numSelected_;

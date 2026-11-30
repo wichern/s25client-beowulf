@@ -192,6 +192,7 @@ def load_jobs():
 
 PROGRESS_RE = re.compile(r"\[(\d+)/(\d+)[,\]]")
 EPOCH_RE = re.compile(r"^epoch\s+(\d+)")
+ITER_RE = re.compile(r"^iter\s+(\d+)")
 STAGE_RE = re.compile(r"^=== \[[^\]]*\] (\S+): (\S+)")
 
 
@@ -202,6 +203,12 @@ def job_progress(job_dir: Path, tail_lines):
     stage = next((m for m in map(STAGE_RE.match, reversed(tail_lines)) if m), None)
     games = next((m for m in map(PROGRESS_RE.search, reversed(tail_lines)) if m), None)
     epoch = next((m for m in map(EPOCH_RE.match, reversed(tail_lines)) if m), None)
+    iteration = next((m for m in map(ITER_RE.match, reversed(tail_lines)) if m), None)
+    if iteration:
+        total = re.search(r"--iterations\s+(\d+)", cmd)
+        if total:
+            k, n = int(iteration.group(1)), int(total.group(1))
+            return min(1.0, k / n), f"PPO iteration {k} of {n}"
     if epoch:
         total = re.search(r"--epochs\s+(\d+)", cmd)
         if total:
@@ -537,7 +544,7 @@ def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="60">
+<meta http-equiv="refresh" content="15">
 <title>Beowulf Progress</title>
 <style>
 :root {{
@@ -555,7 +562,7 @@ def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
 * {{ box-sizing:border-box; }}
 body {{ margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }}
 main {{ max-width:1180px; margin:0 auto; padding:20px 16px 48px; }}
-h1 {{ font-size:22px; margin:0 0 2px; }} h2 {{ font-size:16px; margin:0 0 12px; }}
+h1 {{ font-size:22px; margin:0 0 14px; }} h2 {{ font-size:16px; margin:0 0 12px; }}
 .meta {{ color:var(--muted); font-size:12.5px; margin-bottom:18px; }}
 .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }}
 .kpi, section {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; }}
@@ -603,8 +610,6 @@ svg.spark {{ width:100%; height:auto; }} svg.spark .line {{ fill:none; stroke:va
 </style></head>
 <body><main>
 <h1>Beowulf progress</h1>
-<div class="meta">{esc(progress.get("goal", ""))}<br>Generated {now:%Y-%m-%d %H:%M} · reloads every 60 s ·
-best variant: {best_label} · protocol: 6 train + 2 held-out maps, domination, 100k GF, 24 games/map</div>
 <div class="kpis">{"".join(kpis)}</div>
 {('<section><h2>Running now</h2>' + running_html + '</section>') if running_html else ''}
 <div class="cols">
@@ -629,6 +634,7 @@ best variant: {best_label} · protocol: 6 train + 2 held-out maps, domination, 1
 <section><h2>PPO training</h2>{ppo_html}</section>
 <section><h2>Mergeability: largest files added by this branch</h2><table><tr><th>file</th><th class="num">size</th></tr>{big_rows}</table>
 <p class="sub">Compared with upstream {esc(progress.get("upstream_base", "?"))}, all commits included. Highlighted: &gt; 1 MB, to be removed from history before an upstream PR (phase 4).</p></section>
+<p class="sub">Updated {now:%H:%M:%S}</p>
 </main></body></html>
 """
 

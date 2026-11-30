@@ -169,10 +169,40 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("buildingSitesFailed", &StepResult::buildingSitesFailed)
       .def_readwrite("buildingSitesUnconnectable", &StepResult::buildingSitesUnconnectable);
 
+    py::class_<RecordedStep>(m, "RecordedStep")
+      .def(py::init<>())
+      .def_readonly("kind", &RecordedStep::kind)
+      .def_readonly("gf", &RecordedStep::gf)
+      .def_readonly("global_", &RecordedStep::global)
+      .def_readonly("candidates", &RecordedStep::candidates)
+      .def_readonly("numCandidates", &RecordedStep::numCandidates)
+      .def_readonly("candidateFeatureDim", &RecordedStep::candidateFeatureDim)
+      .def_readonly("action_mask", &RecordedStep::actionMask)
+      .def_readonly("action", &RecordedStep::action)
+      .def_readonly("buildingType", &RecordedStep::buildingType)
+      .def_readonly("value_global", &RecordedStep::valueGlobal)
+      .def_readonly("metrics", &RecordedStep::metrics);
+
+    py::class_<EpisodeRecord>(m, "EpisodeRecord")
+      .def(py::init<>())
+      .def_readonly("steps", &EpisodeRecord::steps)
+      .def_readonly("terminated", &EpisodeRecord::terminated)
+      .def_readonly("truncated", &EpisodeRecord::truncated)
+      .def_readonly("won", &EpisodeRecord::won)
+      .def_readonly("lost", &EpisodeRecord::lost)
+      .def_readonly("gf", &EpisodeRecord::gf)
+      .def_readonly("final_metrics", &EpisodeRecord::finalMetrics)
+      .def_readonly("final_global", &EpisodeRecord::finalGlobal)
+      .def_readonly("opponent_metrics", &EpisodeRecord::opponentMetrics)
+      .def_readonly("buildingSitesOrdered", &EpisodeRecord::buildingSitesOrdered)
+      .def_readonly("buildingSitesRefunded", &EpisodeRecord::buildingSitesRefunded);
+
     py::class_<GameEnvironment>(m, "GameEnvironment")
       .def(py::init<>())
       .def("reset", &GameEnvironment::reset)
-      .def("step", &GameEnvironment::step);
+      .def("step", &GameEnvironment::step)
+      .def("run_episode", &GameEnvironment::runEpisode, py::arg("settings"), py::arg("buildorder_model"),
+           py::arg("buildlocation_model"), py::arg("sampling") = true);
 
     py::class_<GameSettings>(m, "GameSettings")
       .def(py::init<>())

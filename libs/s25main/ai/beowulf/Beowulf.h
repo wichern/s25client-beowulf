@@ -67,6 +67,13 @@ public:
     /// When the location model has no candidate for a spot AIJH found valid, use AIJH's spot (instead of
     /// not building).
     void setNoCandidateFallback(bool enabled) { noCandidateFallback_ = enabled; }
+    /// Training mode for reinforcement learning (extras/s25py): sample the decisions from the models'
+    /// distributions instead of the runtime decoding, and report each to `listener`.
+    void setTrainingMode(bool sampling, const DecisionListener& listener)
+    {
+        buildOrder_.setSampling(sampling, listener);
+        placement_.setSampling(sampling, listener);
+    }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
     /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.
