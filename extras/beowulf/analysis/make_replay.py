@@ -85,6 +85,7 @@ def main() -> int:
                  "beowulf_buildlocation_scope": "--beowulf-buildlocation-scope",
                  "beowulf_token_cooldown": "--beowulf-token-cooldown",
                  "beowulf_feasibility_check": "--beowulf-feasibility-check",
+                 "beowulf_nocandidate_fallback": "--beowulf-nocandidate-fallback",
                  "beowulf_expansion_guard": "--beowulf-expansion-guard", "beowulf_supply_guard": "--beowulf-supply-guard",
                  "beowulf_buildorder_model": "--beowulf-buildorder-model",
                  "beowulf_buildlocation_model": "--beowulf-buildlocation-model"}

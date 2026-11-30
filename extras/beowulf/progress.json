@@ -304,8 +304,8 @@
       "status": "adopted"
     },
     {
-      "title": "Military tokens still expire: AIJH finds a spot but no site gets ordered (e.g. guardhouse 25 spots, 2 built in one Bergruft game)",
-      "why": "probably the model's spot is far from the job's anchor and AIJH's road connection fails; directly linked to the late-expansion stall",
+      "title": "Military placement: the location model often has no candidate where AIJH has a valid spot",
+      "why": "8 games: barracks 157 AIJH spots / 108 model candidates (44 none), guardhouse 100/59 (30 none). Using AIJH's spot then (--beowulf-nocandidate-fallback) did not help (land 0.76/0.81 and 0.79/0.79, more outright losses). Next: widen the military candidate search (interior military buildings as centers?) or let RL decide.",
       "effort": "M"
     },
     {

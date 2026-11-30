@@ -190,7 +190,14 @@ MapPoint Beowulf::chooseBuildingPosition(const BuildingType type, const MapPoint
         return aijhChoice;
     // A model that can't score the observation (e.g. trained with other features) must not stall the
     // AI: use AIJH's spot then.
-    return placement_.select(static_cast<const GameWorld&>(getWorld()), getPlayerId(), type).value_or(aijhChoice);
+    const auto spot = placement_.select(static_cast<const GameWorld&>(getWorld()), getPlayerId(), type);
+    if(!spot)
+        return aijhChoice;
+    // No candidate of the model's own search although AIJH found a valid spot (frequent for military
+    // buildings late in the game): optionally use AIJH's spot instead of not building at all.
+    if(!spot->isValid() && noCandidateFallback_)
+        return aijhChoice;
+    return *spot;
 }
 
 void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint pt)

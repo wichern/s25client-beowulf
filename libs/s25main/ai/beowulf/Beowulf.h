@@ -64,6 +64,9 @@ public:
     /// Before granting a token, check with AIJH's position search that the type can be placed at all
     /// (an infeasible type passes its slot to the next-ranked one).
     void setFeasibilityCheck(bool enabled) { feasibilityCheck_ = enabled; }
+    /// When the location model has no candidate for a spot AIJH found valid, use AIJH's spot (instead of
+    /// not building).
+    void setNoCandidateFallback(bool enabled) { noCandidateFallback_ = enabled; }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
     /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.
@@ -89,6 +92,7 @@ private:
     /// Whether AIJH's position search finds a spot for `type` around any anchor queueJobsFor would use.
     bool isFeasible(BuildingType type);
     bool feasibilityCheck_ = false;
+    bool noCandidateFallback_ = false;
 
     /// Building sites ordered with a token whose execution is still pending -> type. A rejected one
     /// (SetBuildingSiteFailed) gets its token back.

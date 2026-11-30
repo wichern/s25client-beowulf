@@ -362,3 +362,15 @@ model is the next step (2.0).
   (late-expansion stall), then porting PPO.
 - The progress page is now served live (`jobs.py serve` → http://localhost:8765, refreshed every
   minute while jobs run, "Running now" panel with progress and ETA).
+
+## 2026-11-30 · Military placement fallback
+
+- Diagnosis over 8 games: for military buildings, the location model often has **no candidate**
+  where AIJH found a valid spot (barracks 44 of 157, guardhouse 30 of 100, watchtower 17 of 66). In
+  those cases nothing is built.
+- `--beowulf-nocandidate-fallback on` uses AIJH's spot in those cases. On two seed sets: land
+  0.76 / 0.81 and 0.79 / 0.79 vs. 0.80 / 0.80 and 0.80 / 0.86, and more outright losses (16 / 17 vs.
+  8 / 10). **Off by default.**
+- So far, none of the rule tweaks around the models (refund, feasibility check, no-candidate fallback,
+  type embedding, AWR) moved Beowulf beyond about 0.8 land. Only the two data/feature fixes did.
+  Learning from outcomes (PPO, self-play) is the next lever.

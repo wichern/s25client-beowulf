@@ -110,6 +110,7 @@ int main(int argc, char** argv)
         ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: where to build: model (default) | aijh (AIJH's spot; ablation)")
         ("beowulf-token-cooldown", po::value<unsigned>()->default_value(beowulf::ModelBuildOrder::DefaultExpiredTokenCooldownGf),"Beowulf: GFs a building type is masked after one of its build tokens expired unused (0 = off)")
         ("beowulf-feasibility-check", po::value<std::string>()->default_value("off"),"Beowulf: check with AIJH's position search that a type is placeable before granting its token: on | off (default)")
+        ("beowulf-nocandidate-fallback", po::value<std::string>()->default_value("off"),"Beowulf: use AIJH's spot when the location model has no candidate: on | off (default)")
         ("beowulf-buildlocation-scope", po::value<std::string>()->default_value("all"),"Beowulf: buildings the location model places, the others use AIJH's spot: all (default) | military | economy (diagnostics)")
         ("beowulf-expansion-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on | off (default)")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
@@ -251,6 +252,7 @@ int main(int argc, char** argv)
                 beowulfAI->setBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->setExpiredTokenCooldown(options["beowulf-token-cooldown"].as<unsigned>());
                 beowulfAI->setFeasibilityCheck(options["beowulf-feasibility-check"].as<std::string>() == "on");
+                beowulfAI->setNoCandidateFallback(options["beowulf-nocandidate-fallback"].as<std::string>() == "on");
                 beowulfAI->setUseBuildOrderModel(buildOrder == "model");
                 beowulfAI->setUseBuildLocationModel(buildLocation == "model");
                 const auto scope = options["beowulf-buildlocation-scope"].as<std::string>();

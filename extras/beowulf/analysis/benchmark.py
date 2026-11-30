@@ -90,6 +90,8 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: what Beowulf builds, by its model or AIJH's rules (ablation)")
     parser.add_argument("--beowulf-buildlocation", choices=["model", "aijh"], default=None,
                         help="Passed to beowulf-battle: where Beowulf builds, by its model or AIJH's spot (ablation)")
+    parser.add_argument("--beowulf-nocandidate-fallback", choices=["on", "off"], default=None,
+                        help="Passed to beowulf-battle: AIJH's spot when the location model has no candidate")
     parser.add_argument("--beowulf-feasibility-check", choices=["on", "off"], default=None,
                         help="Passed to beowulf-battle: check placeability before granting a build token")
     parser.add_argument("--beowulf-token-cooldown", type=int, default=None,
@@ -171,6 +173,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-decision-interval", str(args.beowulf_decision_interval)]
         if args.beowulf_buildlocation:
             cmd += ["--beowulf-buildlocation", args.beowulf_buildlocation]
+        if args.beowulf_nocandidate_fallback:
+            cmd += ["--beowulf-nocandidate-fallback", args.beowulf_nocandidate_fallback]
         if args.beowulf_feasibility_check:
             cmd += ["--beowulf-feasibility-check", args.beowulf_feasibility_check]
         if args.beowulf_token_cooldown is not None:
