@@ -303,3 +303,31 @@ model is the next step (2.0).
 - Earlier noteworthy replays were made with the previous binary. Since the refund and the cooldown
   change Beowulf's behaviour, `make_replay.py` can no longer recreate those games exactly. The
   saved replay files stay valid.
+
+## 2026-11-30 · Cooldown length, type embedding, AWR, noise check
+
+| variant | train score | held-out | land train / held-out |
+| --- | --- | --- | --- |
+| default (bo_v5 + bl_v4, cooldown 1000) | 0.32 | 0.44 | 0.80 / 0.80 |
+| cooldown 500 | 0.35 | 0.38 | 0.79 / 0.75 |
+| cooldown 2000 | 0.35 | 0.31 | 0.80 / 0.62 |
+| location model with type embedding | 0.34 | 0.42 | 0.79 / 0.79 |
+| AWR (1 epoch on AIJH data) | 0.38 | 0.40 | 0.84 / 0.96 |
+| **default, seeds 9000** | 0.35 | 0.42 | 0.80 / 0.86 |
+| **AWR, seeds 9000** | 0.33 | 0.35 | 0.78 / 0.85 |
+
+- **Cooldown:** 1000 GF stays the default.
+- **Type embedding:** gives the location model the building type as input. No gain, not installed.
+- **AWR on pure AIJH data barely moves the model:** the weighted validation loss stayed flat over 15
+  epochs. Its apparent gain vanished on new seeds, so it was noise. AWR needs Beowulf's own
+  exploration games as data.
+- **Fixed:** AWR runs were selected by the *plain* validation loss, which always picked epoch 1.
+  They are now selected by the AWR-weighted metric.
+- **Noise:** the same model differs by up to 0.1 held-out land between seed sets (training land
+  about ±0.04). From now on, installable changes are measured on two seed sets (384 games). The
+  default over both sets: land 0.80 (train) and about 0.83 (held-out).
+- **Per-map weakness:**
+  - Bergruft: Beowulf is ahead at 20k GF, even at 50k, and far behind at 100k. Its late military
+    expansion stalls: guardhouses 1.8 vs. 8.8, watchtowers 5.1 vs. 8.2, and more than twice the
+    catapults.
+  - Yy: behind from the start.

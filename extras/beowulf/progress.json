@@ -298,6 +298,12 @@
   ],
   "backlog": [
     {
+      "title": "Measure installable changes on two seed sets (384 games)",
+      "why": "seed sets 5000 vs 9000 differ by up to 0.1 held-out land for the same model; the AWR 'gain' (0.96 held-out) was noise",
+      "effort": "S",
+      "status": "adopted"
+    },
+    {
       "title": "Mask building types by actual feasibility instead of token expiry",
       "why": "cooldown length tested (500/1000/2000 GF: held-out land 0.75/0.80/0.62, 1000 kept); a direct feasibility check could avoid the wasted tokens entirely",
       "effort": "S"
@@ -311,11 +317,6 @@
       "title": "Per-map weakness: Bergruft and Yy lost 22 of 24 at the time limit (DUELL, EISBERGE, Vulkan2, Suempfe ~even)",
       "why": "Bergruft: ahead at 20k GF (land 1030/904), even at 50k, far behind at 100k (2967/4075): late expansion stalls (guardhouses 1.8/8.8, watchtowers 5.1/8.2, barracks 8.8/13.5) and more than twice the catapults (3.2/1.3). Yy: behind from the start (832/992 at 20k).",
       "effort": "M"
-    },
-    {
-      "title": "BuildLocation model: give it the building type (type embedding)",
-      "why": "the same network scores woodcutter and fortress spots without knowing the type",
-      "effort": "S"
     },
     {
       "title": "Port the PPO bridge (s25py PpoPlayer) onto the AIJH-based Beowulf",
