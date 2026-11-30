@@ -154,6 +154,10 @@ public:
     MapPoint simpleFindPosition(const MapPoint& pt, BuildingQuality size, unsigned radius) const;
     /// Find a position for a specific building around a given point
     MapPoint findPositionForBuildingAround(BuildingType type, const MapPoint& around);
+    /// AIJH's own rules of findPositionForBuildingAround (resource maps, feasibility checks), without the
+    /// chooseBuildingPosition decision point. E.g. lets an AI built on AIJH check whether a type is
+    /// buildable around a point at all.
+    MapPoint findPositionByRules(BuildingType type, const MapPoint& around);
     /// Density in percent (0-100)
     unsigned getDensity(MapPoint pt, AIResource res, int radius);
     /// Does some actions after a new military building is occupied

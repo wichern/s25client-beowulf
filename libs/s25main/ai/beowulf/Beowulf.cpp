@@ -113,8 +113,37 @@ void Beowulf::onRunGF(const unsigned gf)
     const auto isAllowed = [this, &aii](BuildingType type) {
         return aii.canBuildBuildingtype(type) && !(expansionGuardEnabled_ && expansionGuard_.isBlocked(aii, type));
     };
-    for(const BuildingType type : buildOrder_.update(world, getPlayerId(), gf, isAllowed))
+    const auto feasible = [this](BuildingType type) { return this->isFeasible(type); };
+    for(const BuildingType type :
+        buildOrder_.update(world, getPlayerId(), gf, isAllowed,
+                           feasibilityCheck_ ? std::function<bool(BuildingType)>(feasible) : nullptr))
         queueJobsFor(type);
+}
+
+bool Beowulf::isFeasible(const BuildingType type)
+{
+    // Same anchors as queueJobsFor (and AIJH's planner): storehouses, and military buildings for military
+    // types and the buildings AIJH also places around them. Feasible if AIJH's own position search finds a
+    // spot around any of them -- otherwise a token for it could never be spent.
+    const AIInterface& aii = getInterface();
+    const bool military = BuildingProperties::isMilitary(type);
+    if(military || type != BuildingType::Storehouse)
+    {
+        for(const nobBaseWarehouse* wh : aii.getStorehouses())
+        {
+            if(findPositionByRules(type, wh->getPos()).isValid())
+                return true;
+        }
+    }
+    if(military || isPlacedAroundMilitary(type))
+    {
+        for(const nobMilitary* bld : aii.getMilitaryBuildings())
+        {
+            if(findPositionByRules(type, bld->getPos()).isValid())
+                return true;
+        }
+    }
+    return false;
 }
 
 void Beowulf::queueJobsFor(const BuildingType type)

@@ -331,3 +331,18 @@ model is the next step (2.0).
     expansion stalls: guardhouses 1.8 vs. 8.8, watchtowers 5.1 vs. 8.2, and more than twice the
     catapults.
   - Yy: behind from the start.
+
+## 2026-11-30 · Feasibility check before granting build tokens
+
+- AIJH's position search is split into `findPositionByRules`, AIJH's rules only, and the
+  `chooseBuildingPosition` decision point. AIJH stays bit-identical; `check_aijh_identity.py`
+  passed again.
+- `--beowulf-feasibility-check on`: before granting a token, Beowulf asks AIJH's rules whether the
+  type can be placed around any anchor its jobs would use. An infeasible type passes its slot to
+  the next-ranked one without using up a build draw. Economy tokens are now mostly spent (Bergruft:
+  quarry 27 of 33).
+- **Result on two seed sets: mixed.** The training-map score is +0.05 (0.38 vs. 0.33 averaged), but
+  held-out land drops (0.76 vs. 0.83 averaged) and training land is unchanged. **Off by default.**
+- **New finding:** military tokens still often expire although AIJH found a spot. Probably the
+  model's spot is far from the job's anchor, so AIJH's road connection fails. This is linked to the
+  late-expansion stall (backlog).

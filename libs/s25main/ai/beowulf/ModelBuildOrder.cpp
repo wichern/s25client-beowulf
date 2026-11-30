@@ -14,7 +14,8 @@
 namespace beowulf {
 
 std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsigned char playerId, unsigned gf,
-                                                  const std::function<bool(BuildingType)>& isAllowed)
+                                                  const std::function<bool(BuildingType)>& isAllowed,
+                                                  const std::function<bool(BuildingType)>& isFeasible)
 {
     for(const Token& t : tokens_)
     {
@@ -60,10 +61,21 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
         std::rotate(ranked.begin(), ranked.begin() + idx, ranked.begin() + idx + 1);
     }
 
+    unsigned feasibilityChecks = 0;
     for(const BuildingType type : ranked)
     {
         if(newTypes.size() >= MaxBuildsPerDecision)
             break;
+        if(isFeasible)
+        {
+            if(feasibilityChecks++ >= MaxFeasibilityChecks)
+                break;
+            if(!isFeasible(type))
+            {
+                ++infeasible_[type];
+                continue;
+            }
+        }
         // Every type beyond the first re-draws the build decision, so a burst's length follows the
         // model's calibrated build probability.
         if(!newTypes.empty() && std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)

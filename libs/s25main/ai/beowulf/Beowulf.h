@@ -61,6 +61,9 @@ public:
     void setBuildOrderDecisionInterval(unsigned gf) { buildOrder_.setDecisionInterval(gf); }
     /// See ModelBuildOrder::setExpiredTokenCooldown (0 = off).
     void setExpiredTokenCooldown(unsigned gf) { buildOrder_.setExpiredTokenCooldown(gf); }
+    /// Before granting a token, check with AIJH's position search that the type can be placed at all
+    /// (an infeasible type passes its slot to the next-ranked one).
+    void setFeasibilityCheck(bool enabled) { feasibilityCheck_ = enabled; }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
     /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.
@@ -83,6 +86,9 @@ protected:
 private:
     /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
     void queueJobsFor(BuildingType type);
+    /// Whether AIJH's position search finds a spot for `type` around any anchor queueJobsFor would use.
+    bool isFeasible(BuildingType type);
+    bool feasibilityCheck_ = false;
 
     /// Building sites ordered with a token whose execution is still pending -> type. A rejected one
     /// (SetBuildingSiteFailed) gets its token back.

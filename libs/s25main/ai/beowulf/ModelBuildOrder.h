@@ -44,8 +44,13 @@ public:
     /// Make a new decision if a decision interval starts at `gf` and drop expired tokens. `isAllowed`
     /// masks types that must not be chosen now (they are skipped in the ranking). Returns the newly
     /// granted types (empty most of the time).
+    /// `isFeasible` (optional, may be expensive) is asked only for the types about to be granted, in
+    /// ranking order: an infeasible type is skipped without using up a build draw, so the slot goes to the
+    /// next-ranked type. At most MaxFeasibilityChecks per decision.
     std::vector<BuildingType> update(const GameWorld& world, unsigned char playerId, unsigned gf,
-                                     const std::function<bool(BuildingType)>& isAllowed);
+                                     const std::function<bool(BuildingType)>& isAllowed,
+                                     const std::function<bool(BuildingType)>& isFeasible = {});
+    static constexpr unsigned MaxFeasibilityChecks = 12;
     /// Grant a token outside the model's decision (rule-based guards).
     void grant(BuildingType type, unsigned gf);
 
@@ -65,6 +70,8 @@ public:
     const helpers::EnumArray<unsigned, BuildingType>& granted() const { return granted_; }
     const helpers::EnumArray<unsigned, BuildingType>& spent() const { return spent_; }
     const helpers::EnumArray<unsigned, BuildingType>& refunded() const { return refunded_; }
+    /// Statistics: per type, how often the type was skipped as infeasible.
+    const helpers::EnumArray<unsigned, BuildingType>& infeasible() const { return infeasible_; }
     /// Statistics: per type, tokens that expired unspent.
     const helpers::EnumArray<unsigned, BuildingType>& expired() const { return expired_; }
 
@@ -82,6 +89,7 @@ private:
     unsigned expiredTokenCooldownGf_ = DefaultExpiredTokenCooldownGf;
     helpers::EnumArray<unsigned, BuildingType> maskedUntilGf_{};
     helpers::EnumArray<unsigned, BuildingType> expired_{};
+    helpers::EnumArray<unsigned, BuildingType> infeasible_{};
     helpers::EnumArray<unsigned, BuildingType> granted_{};
     helpers::EnumArray<unsigned, BuildingType> spent_{};
     helpers::EnumArray<unsigned, BuildingType> refunded_{};

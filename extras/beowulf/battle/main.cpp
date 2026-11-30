@@ -109,6 +109,7 @@ int main(int argc, char** argv)
         ("beowulf-buildorder", po::value<std::string>()->default_value("model"),"Beowulf: what to build: model (default) | aijh (AIJH's rules; ablation)")
         ("beowulf-buildlocation", po::value<std::string>()->default_value("model"),"Beowulf: where to build: model (default) | aijh (AIJH's spot; ablation)")
         ("beowulf-token-cooldown", po::value<unsigned>()->default_value(beowulf::ModelBuildOrder::DefaultExpiredTokenCooldownGf),"Beowulf: GFs a building type is masked after one of its build tokens expired unused (0 = off)")
+        ("beowulf-feasibility-check", po::value<std::string>()->default_value("off"),"Beowulf: check with AIJH's position search that a type is placeable before granting its token: on | off (default)")
         ("beowulf-buildlocation-scope", po::value<std::string>()->default_value("all"),"Beowulf: buildings the location model places, the others use AIJH's spot: all (default) | military | economy (diagnostics)")
         ("beowulf-expansion-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on | off (default)")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
@@ -249,6 +250,7 @@ int main(int argc, char** argv)
                 beowulfAI->setExplorationTemperature(options["beowulf-temperature"].as<float>());
                 beowulfAI->setBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->setExpiredTokenCooldown(options["beowulf-token-cooldown"].as<unsigned>());
+                beowulfAI->setFeasibilityCheck(options["beowulf-feasibility-check"].as<std::string>() == "on");
                 beowulfAI->setUseBuildOrderModel(buildOrder == "model");
                 beowulfAI->setUseBuildLocationModel(buildLocation == "model");
                 const auto scope = options["beowulf-buildlocation-scope"].as<std::string>();
@@ -312,7 +314,7 @@ int main(int argc, char** argv)
                     const auto& c = pl.perType()[type];
                     if(bo.granted()[type] || c.selected + c.noCandidates + c.notScored + c.allPending)
                         bnw::cout << "  TYPESTAT " << BUILDING_NAMES[type] << " granted " << bo.granted()[type]
-                                  << " spent " << bo.spent()[type] << " expired " << bo.expired()[type] << " aijh_spots "
+                                  << " spent " << bo.spent()[type] << " expired " << bo.expired()[type] << " infeasible " << bo.infeasible()[type] << " aijh_spots "
                                   << (c.selected + c.noCandidates + c.notScored + c.allPending) << " model_spot "
                                   << c.selected << " no_candidate " << c.noCandidates << std::endl;
                 }

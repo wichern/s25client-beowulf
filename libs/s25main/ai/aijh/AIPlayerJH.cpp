@@ -938,6 +938,12 @@ MapPoint AIPlayerJH::simpleFindPosition(const MapPoint& pt, BuildingQuality size
 
 MapPoint AIPlayerJH::findPositionForBuildingAround(BuildingType type, const MapPoint& around)
 {
+    const MapPoint foundPos = findPositionByRules(type, around);
+    return foundPos.isValid() ? chooseBuildingPosition(type, foundPos) : foundPos;
+}
+
+MapPoint AIPlayerJH::findPositionByRules(BuildingType type, const MapPoint& around)
+{
     constexpr unsigned searchRadius = 11;
     MapPoint foundPos = MapPoint::invalid();
     switch(type)
@@ -1025,8 +1031,6 @@ MapPoint AIPlayerJH::findPositionForBuildingAround(BuildingType type, const MapP
             break;
         default: foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius); break;
     }
-    if(foundPos.isValid())
-        foundPos = chooseBuildingPosition(type, foundPos);
     return foundPos;
 }
 
