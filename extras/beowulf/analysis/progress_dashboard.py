@@ -429,18 +429,17 @@ def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
     if best:
         h = best["holdout"]
         lo, hi = h["ci"]
-        kpis.append(kpi("Held-out score (best)", fmt(h["score"]),
-                        f'{esc(best["name"])} · 95 % CI {fmt(lo)}–{fmt(hi)} · {h["games"]} games · target &gt; {t_score:g}',
+        h, t = best["holdout"], best["train"]
+        lo, hi = h["ci"]
+        kpis.append(kpi("Score (training / held-out)", f'{fmt(t["score"])} / {fmt(h["score"])}',
+                        f'{esc(best["name"])} · 0.5 = as strong as AIJH · held-out 95 % CI {fmt(lo)}–{fmt(hi)}',
                         ok=(not math.isnan(lo) and lo > t_score)))
-        kpis.append(kpi("Held-out land ratio", fmt(h["land_ratio"]),
-                        f'Beowulf / AIJH land at game end · target &gt; {t_land:g}',
+        kpis.append(kpi("Land vs. AIJH (training / held-out)", f'{fmt(t["land_ratio"])} / {fmt(h["land_ratio"])}',
+                        f'Beowulf land / AIJH land at game end · 1.0 = equal · {t["games"] + h["games"]} games',
                         ok=(not math.isnan(h["land_ratio"]) and h["land_ratio"] > t_land)))
-        kpis.append(kpi("Train score", fmt(best["train"]["score"]),
-                        f'land ratio {fmt(best["train"]["land_ratio"])} · {best["train"]["games"]} games'))
     else:
         kpis.append(kpi("Quality", "–", "no frozen-protocol benchmark finished yet"))
     running = [j for j in jobs if j["state"] in ("running", "stopping", "starting") and j["name"] != "dashboard"]
-    kpis.append(kpi("Jobs", f'{len(running)} running', ", ".join(esc(j["name"]) for j in running) or "idle"))
 
     # Running now: progress bars with ETA
     def run_row(j):
@@ -614,8 +613,7 @@ svg.spark {{ width:100%; height:auto; }} svg.spark .line {{ fill:none; stroke:va
 {('<section><h2>Running now</h2>' + running_html + '</section>') if running_html else ''}
 <div class="cols">
 <section><h2>Plan</h2>{steps_html}</section>
-<section><h2>Jobs</h2><table><tr><th>job</th><th>state</th><th class="num">runs</th><th>heartbeat</th><th class="num">exit</th><th>last log line</th></tr>{job_rows}</table>
-<p class="sub">Stop before shutting down: <code>./jobs/jobs.py stop</code> · afterwards: <code>./jobs/jobs.py resume</code></p></section>
+
 </div>
 <section><h2>Score vs. AIJH per variant (wins + timeout land leads, 95 % CI)</h2>{bar_chart(complete, "score", t_score, "score", 1.0)}</section>
 <section><h2>Land ratio at game end (Beowulf / AIJH)</h2>{bar_chart(complete, "land_ratio", t_land, "land ratio", 1.5)}</section>

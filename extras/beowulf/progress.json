@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-29",
+  "updated": "2026-11-30T08:56:53+00:00",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
@@ -306,7 +306,7 @@
     },
     {
       "title": "PPO on a single map (Bergruft) beats its own initial model",
-      "why": "prove RL improves anything before scaling up",
+      "why": "prove RL improves anything before scaling up. Run v1 (lr 1e-4, KL 0.005, lambda 0.995) drifted worse: runtime land 0.73->0.42, train return -1.0->-4.9. Synthetic test: the PPO update itself is correct (rewarded action 2%->100%); cause is too little signal per decision (2200 BO decisions/game, 90% NoOp) plus a weak KL anchor. Running: v3 BL-only and v2 anchored (KL 0.1, lambda 0.95, lr 3e-5).",
       "effort": "M",
       "status": "running"
     },

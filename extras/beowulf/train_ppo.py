@@ -171,6 +171,8 @@ def parse_args():
                          "than the unoptimized build/, whose RTTR_Asserts also kill workers on a "
                          "rare cosmetic engine assert, see AGENTS.md). Used for "
                          "PYTHONPATH/RTTR_PREFIX_DIR in worker processes.")
+    ap.add_argument("--freeze-buildorder", action="store_true",
+                    help="Train only the BuildLocation policy (and the value net); BuildOrder stays at its init.")
     ap.add_argument("--actor", choices=["beowulf", "ppoplayer"], default="beowulf",
                     help="Who plays the episodes: beowulf = the AIJH-based Beowulf in training mode inside the C++ "
                          "game (samples from the exported policies; default); ppoplayer = the old step-by-step "
@@ -447,6 +449,11 @@ def main():
         policy_opt = torch.optim.Adam(list(bo_net.parameters()) + list(bl_net.parameters()), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
 
+    if args.freeze_buildorder:
+        # No gradient -> Adam skips these parameters; the policy loss still sees BO terms but they're constant.
+        for p in bo_net.parameters():
+            p.requires_grad_(False)
+        print("BuildOrder policy frozen (--freeze-buildorder)")
     for p in ref_bo_net.parameters():
         p.requires_grad_(False)
     for p in ref_bl_net.parameters():

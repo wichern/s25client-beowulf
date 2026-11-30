@@ -402,3 +402,19 @@ model is the next step (2.0).
   - `eval_protocol.sh --long`: 8 games per map at 400k GF.
   - The progress page is served by `analysis/serve_dashboard.py`: regenerated on request, reloads
     every 15 s, also reachable on the LAN (see jobs.py serve).
+
+### 2026-11-30: PPO run v1 got worse (no bug in the update)
+- **Bergruft v1** (100 iterations × 32 games):
+  - Runtime land ratio fell 0.73 → 0.42 (evaluation every 10 iterations).
+  - The training return fell too: 20-iteration means went −1.0 → −4.9, and country went 2394 → 1603.
+  - The trend is −0.047 per iteration, against an iteration-to-iteration std of 1.8.
+- **Synthetic check of `ppo_update`:** a reward on one BuildOrder action raises its probability
+  from 2 % to 100 % within 3 updates, so the signs and the loss are correct.
+- **Diagnosis:** the signal per decision is too weak (about 2200 BuildOrder decisions per game,
+  90 % NoOp, only 32 games per iteration). With KL 0.005 the policy drifts randomly away from the
+  imitation optimum.
+- **Next:** two runs of 60 iterations with KL 0.1, λ 0.95 and lr 3e-5:
+  - v3 with `--freeze-buildorder` (train only where to build);
+  - v2 training both models.
+- Dashboard: the score and land tiles show "training / held-out" side by side; the jobs table and
+  jobs tile are gone.
