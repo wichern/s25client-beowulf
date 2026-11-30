@@ -44,7 +44,8 @@ JOBS_DIR = BEOWULF_DIR / ".tmp" / "jobs"
 DASHBOARD = BEOWULF_DIR / "analysis" / "progress_dashboard.py"
 HEARTBEAT_S = 30
 STALE_S = 3 * HEARTBEAT_S
-STOP_GRACE_S = 600  # give PPO time to finish its iteration and write the checkpoint
+STOP_GRACE_S = 600
+DASHBOARD_EVERY_S = 60  # give PPO time to finish its iteration and write the checkpoint
 
 
 def now() -> str:
@@ -136,6 +137,7 @@ def supervise(job_dir: Path) -> int:
     lock = threading.Lock()
 
     def heartbeat() -> None:
+        beats = 0
         while not done.wait(HEARTBEAT_S):
             with lock:
                 if done.is_set():
@@ -143,6 +145,10 @@ def supervise(job_dir: Path) -> int:
                 st = read_json(status_path)
                 st["heartbeat"] = now()
                 write_json_atomic(status_path, st)
+            beats += 1
+            # Keep the progress page current while the job runs (every DASHBOARD_EVERY_S).
+            if beats % max(1, DASHBOARD_EVERY_S // HEARTBEAT_S) == 0:
+                refresh_dashboard()
 
     threading.Thread(target=heartbeat, daemon=True).start()
     # The supervisor ignores SIGINT/SIGTERM itself: stop() signals the child's process group and
@@ -247,6 +253,24 @@ def cmd_stop(args: argparse.Namespace) -> None:
         print("all jobs stopped")
 
 
+def cmd_serve(args: argparse.Namespace) -> None:
+    """Serve .tmp/progress/ (the dashboard) on localhost; from Windows: http://localhost:PORT
+    (WSL forwards localhost). Runs as the job 'dashboard', so `resume` restarts it after a reboot."""
+    refresh_dashboard()
+    job_dir = JOBS_DIR / "dashboard"
+    state = effective_state(read_json(job_dir / "status.json")) if (job_dir / "job.json").exists() else "none"
+    if state in ("running", "starting"):
+        print(f"already serving: http://localhost:{args.port}/")
+        return
+    job_dir.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(job_dir / "job.json", {
+        "name": "dashboard", "cwd": str(BEOWULF_DIR), "env": {}, "workers": None, "created": now(),
+        "cmd": [sys.executable, "-m", "http.server", str(args.port), "--bind", "127.0.0.1",
+                "--directory", str(BEOWULF_DIR / ".tmp" / "progress")]})
+    launch(job_dir)
+    print(f"progress page: http://localhost:{args.port}/")
+
+
 def cmd_status(_args: argparse.Namespace) -> None:
     rows = []
     for d in job_dirs(None):
@@ -283,6 +307,9 @@ def main() -> None:
     p.set_defaults(func=cmd_stop)
     p = sub.add_parser("status", help="list jobs")
     p.set_defaults(func=cmd_status)
+    p = sub.add_parser("serve", help="serve the progress page on http://localhost:PORT (as a job, survives the shell)")
+    p.add_argument("--port", type=int, default=8765)
+    p.set_defaults(func=cmd_serve)
     p = sub.add_parser("log", help="print a job's log path")
     p.add_argument("name")
     p.set_defaults(func=lambda a: print(JOBS_DIR / a.name / "log"))

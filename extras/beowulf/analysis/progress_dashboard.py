@@ -23,6 +23,7 @@ import csv
 import html
 import json
 import math
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -183,9 +184,38 @@ def load_jobs():
                 last = lines[-1][-160:] if lines else ""
         except OSError:
             pass
+        progress = job_progress(d, lines if last else [])
         jobs.append({"name": d.name, "state": state, "runs": st.get("runs", 0), "started": st.get("started"),
-                     "heartbeat": hb, "age": age, "exit": st.get("exit_code"), "last": last})
+                     "heartbeat": hb, "age": age, "exit": st.get("exit_code"), "last": last, "progress": progress})
     return jobs
+
+
+PROGRESS_RE = re.compile(r"\[(\d+)/(\d+)[,\]]")
+EPOCH_RE = re.compile(r"^epoch\s+(\d+)")
+STAGE_RE = re.compile(r"^=== \[[^\]]*\] (\S+): (\S+)")
+
+
+def job_progress(job_dir: Path, tail_lines):
+    """Best-effort progress of a job from its log: (fraction or None, label)."""
+    job = read_json(job_dir / "job.json") or {}
+    cmd = " ".join(job.get("cmd", []))
+    stage = next((m for m in map(STAGE_RE.match, reversed(tail_lines)) if m), None)
+    games = next((m for m in map(PROGRESS_RE.search, reversed(tail_lines)) if m), None)
+    epoch = next((m for m in map(EPOCH_RE.match, reversed(tail_lines)) if m), None)
+    if epoch:
+        total = re.search(r"--epochs\s+(\d+)", cmd)
+        if total:
+            k, n = int(epoch.group(1)), int(total.group(1))
+            return min(1.0, k / n), f"epoch {k} of {n}"
+    if games:
+        k, n = int(games.group(1)), int(games.group(2))
+        label = f"{k} of {n} games"
+        if stage:
+            label = f"{stage.group(1)} · {stage.group(2)} · {label}"
+        return (k / n if n else None), label
+    if stage:
+        return None, f"{stage.group(1)} · {stage.group(2)}"
+    return None, ""
 
 
 def load_noteworthy():
@@ -402,8 +432,24 @@ def render(progress, variants, jobs, ppo_runs, big_files, noteworthy=()):
                         f'land ratio {fmt(best["train"]["land_ratio"])} · {best["train"]["games"]} games'))
     else:
         kpis.append(kpi("Quality", "–", "no frozen-protocol benchmark finished yet"))
-    running = [j for j in jobs if j["state"] in ("running", "stopping", "starting")]
+    running = [j for j in jobs if j["state"] in ("running", "stopping", "starting") and j["name"] != "dashboard"]
     kpis.append(kpi("Jobs", f'{len(running)} running', ", ".join(esc(j["name"]) for j in running) or "idle"))
+
+    # Running now: progress bars with ETA
+    def run_row(j):
+        frac, label = j["progress"]
+        elapsed = None
+        if j.get("started"):
+            elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(j["started"])).total_seconds()
+        eta = ""
+        if frac and 0.02 < frac < 1 and elapsed:
+            eta = f" · about {elapsed * (1 - frac) / frac / 60:.0f} min left in this step"
+        bar = (f'<div class="prog big"><div style="width:{frac * 100:.0f}%"></div></div>' if frac is not None else "")
+        return (f'<div class="runjob"><b>{esc(j["name"])}</b> <span class="sub">{esc(label)}{eta} · '
+                f'running {ago(elapsed).replace(" ago", "") if elapsed else "–"}</span>{bar}'
+                f'<div class="log">{esc(j["last"])}</div></div>')
+    running_html = "".join(run_row(j) for j in jobs if j["state"] in ("running", "stopping", "starting")
+                           and j["name"] != "dashboard")
 
     # Jobs table
     job_rows = "".join(
@@ -529,6 +575,8 @@ tr.low td {{ background:var(--warn-bg); }} tr.run td {{ background:color-mix(in 
 .pill.running, .pill.starting, .pill.stopping {{ color:var(--accent); border-color:var(--accent); }}
 .pill.done {{ color:var(--ok); border-color:var(--ok); }} .pill.failed, .pill.interrupted {{ color:var(--bad); border-color:var(--bad); }}
 .pill.stopped {{ color:var(--accent2); border-color:var(--accent2); }}
+.prog.big {{ height:10px; margin:5px 0 3px; }} .prog.big div {{ height:10px; }}
+.runjob {{ margin-bottom:12px; }} .runjob .log {{ font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:var(--muted); word-break:break-all; }}
 .prog {{ height:6px; background:var(--grid); border-radius:3px; min-width:90px; }} .prog div {{ height:6px; background:var(--accent); border-radius:3px; }}
 details.phase {{ border-top:1px solid var(--border); padding:6px 0; }} details.phase:first-of-type {{ border-top:none; }}
 summary {{ cursor:pointer; font-weight:600; list-style-position:outside; }}
@@ -558,6 +606,7 @@ svg.spark {{ width:100%; height:auto; }} svg.spark .line {{ fill:none; stroke:va
 <div class="meta">{esc(progress.get("goal", ""))}<br>Generated {now:%Y-%m-%d %H:%M} · reloads every 60 s ·
 best variant: {best_label} · protocol: 6 train + 2 held-out maps, domination, 100k GF, 24 games/map</div>
 <div class="kpis">{"".join(kpis)}</div>
+{('<section><h2>Running now</h2>' + running_html + '</section>') if running_html else ''}
 <div class="cols">
 <section><h2>Plan</h2>{steps_html}</section>
 <section><h2>Jobs</h2><table><tr><th>job</th><th>state</th><th class="num">runs</th><th>heartbeat</th><th class="num">exit</th><th>last log line</th></tr>{job_rows}</table>
