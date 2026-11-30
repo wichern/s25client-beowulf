@@ -431,3 +431,18 @@ model is the next step (2.0).
   - After iteration 30 it overshoots: kl_ref rises to 0.37, military drops (253 → 156), and the
     final result is back at 0.74.
   - Next: frozen protocol (both seed sets) for iteration 20 and iteration 30, as job `eval-ppo2`.
+
+### 2026-11-30: PPO checkpoint installed (ppo2_i30)
+Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
+
+| Model | Train score | Train land | Held-out score | Held-out land |
+|---|---|---|---|---|
+| v5c (previously installed) | 0.33 | 0.80 | 0.43 | 0.83 |
+| PPO v2, iteration 20 | **0.44** | **0.92** | 0.39 | 0.78 |
+| PPO v2, iteration 30 | 0.41 | 0.86 | **0.46** | **0.93** |
+
+- **Iteration 30** is better on both splits and is now installed (BuildOrder + BuildLocation `.bin`).
+- **Gains:** Bergruft (the PPO training map; land 0.72 → 0.86), STEFFEN5 (0.77 → 1.09) and Eigen2
+  (0.77 → 1.02).
+- **Losses:** Vulkan2 (score 0.44 → 0.27) and Suempfe (land 0.90 → 0.83).
+- **Next:** PPO on all 6 training maps, starting from ppo2_i30, with the same settings.

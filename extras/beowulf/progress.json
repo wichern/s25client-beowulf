@@ -1,12 +1,12 @@
 {
-  "updated": "2026-11-30T08:56:53+00:00",
+  "updated": "2026-11-30T10:53:00+00:00",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "v5c_beowulf",
+  "best_variant": "ppo2_i30_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -306,7 +306,13 @@
     },
     {
       "title": "PPO on a single map (Bergruft) beats its own initial model",
-      "why": "prove RL improves anything before scaling up. Run v1 (lr 1e-4, KL 0.005, lambda 0.995) drifted worse: runtime land 0.73->0.42, train return -1.0->-4.9. Synthetic test: the PPO update itself is correct (rewarded action 2%->100%); cause is too little signal per decision (2200 BO decisions/game, 90% NoOp) plus a weak KL anchor. Running: v3 BL-only and v2 anchored (KL 0.1, lambda 0.95, lr 3e-5).",
+      "why": "v2 (KL 0.1, lambda 0.95, lr 3e-5, 32 games x 60 it on Bergruft) beat its init; iteration 30 installed. Two seed sets, 384 games each: train score 0.33->0.41, land 0.80->0.86; held-out score 0.43->0.46, land 0.83->0.93. v1 (KL 0.005) and v3 (BL only) did not improve; v2 overshoots after it 30 (land back to 0.74 at it 60).",
+      "effort": "M",
+      "status": "done"
+    },
+    {
+      "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
+      "why": "single-map PPO generalised (gains on STEFFEN5, Eigen2, Yy) but lost on Vulkan2/Suempfe; train on all train maps, stop before overshooting",
       "effort": "M",
       "status": "running"
     },
