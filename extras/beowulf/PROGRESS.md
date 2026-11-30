@@ -346,3 +346,19 @@ model is the next step (2.0).
 - **New finding:** military tokens still often expire although AIJH found a spot. Probably the
   model's spot is far from the job's anchor, so AIJH's road connection fails. This is linked to the
   late-expansion stall (backlog).
+
+## 2026-11-30 · AWR with Beowulf's own games
+
+- Exploration games on the 6 training maps only, 288 in total:
+  - Beowulf vs. AIJH at temperature 0.5;
+  - Beowulf vs. Beowulf at temperature 1.0.
+
+  Together with the 576 AIJH games they make the AWR data (864 replays). Fine-tuned bo_v5 for
+  15 epochs, land-weighted Φ, model selected by the weighted loss (epoch 8).
+- Consistent on both seed sets: worse on the training maps (land 0.74 / 0.74 vs. 0.80 / 0.80, score
+  0.27 / 0.28 vs. 0.32 / 0.35), slightly better held-out (0.87 / 0.89 vs. 0.80 / 0.86). Overall about
+  0.775 vs. 0.81 land, so **not installed**.
+- The offline methods (IL, AWR) plateau at about 0.8 land. Next: the expiring military tokens
+  (late-expansion stall), then porting PPO.
+- The progress page is now served live (`jobs.py serve` → http://localhost:8765, refreshed every
+  minute while jobs run, "Running now" panel with progress and ETA).

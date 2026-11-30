@@ -304,11 +304,6 @@
       "status": "adopted"
     },
     {
-      "title": "AWR for bo_v5 with Beowulf's own (exploration) games as data",
-      "why": "AWR on pure AIJH data barely moves the model (weighted val loss flat 0.477-0.485 over 15 epochs): all decisions are AIJH's. Needs Beowulf games at temperature 0.5/1.0 for varied decisions. Trainer now selects AWR models by the weighted metric.",
-      "effort": "S"
-    },
-    {
       "title": "Military tokens still expire: AIJH finds a spot but no site gets ordered (e.g. guardhouse 25 spots, 2 built in one Bergruft game)",
       "why": "probably the model's spot is far from the job's anchor and AIJH's road connection fails; directly linked to the late-expansion stall",
       "effort": "M"
