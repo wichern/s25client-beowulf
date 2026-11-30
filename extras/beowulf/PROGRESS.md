@@ -423,3 +423,11 @@ model is the next step (2.0).
     0.67, 0.70.
   - The run is stable (kl_ref ≤ 0.008), but there's no improvement; the mean after init is 0.68.
   - Fixed: a frozen BuildOrder plus a minibatch without BuildLocation steps made `backward()` fail.
+- **v2 result, both models** (60 iterations, KL 0.1, λ 0.95, lr 3e-5):
+  - Runtime land ratio on Bergruft by evaluation: 0.73 (init), 0.77, **0.88**, **0.88**, 0.84,
+    0.79, 0.74.
+  - This is the first PPO run that beats its own init.
+  - Beowulf builds more: about 290 building sites in the evaluation games, against 209 at init.
+  - After iteration 30 it overshoots: kl_ref rises to 0.37, military drops (253 → 156), and the
+    final result is back at 0.74.
+  - Next: frozen protocol (both seed sets) for iteration 20 and iteration 30, as job `eval-ppo2`.
