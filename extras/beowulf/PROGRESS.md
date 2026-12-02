@@ -527,3 +527,28 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   |---|---|---|---|
   | DUELL | 18.0 → 12.3 s | 88 → 53 ms | 219 → 119 |
   | Bergruft | 9.9 → 7.8 s | 75 → 40 ms | 66 → 28 |
+
+### 2026-12-02: input audit → feature set V6
+- **PPO 250k GF** (`ppo-long250k`, 60 iterations, more military weight): no trend. Land vs. AIJH
+  0.43 → 0.44, military 0.42 → 0.43 (24 eval games per 10 iterations; best snapshot iter 40 with
+  0.50/0.49, within noise). Not evaluated with the protocol yet.
+- **Input audit** on the training data (`.tmp/data/v5`, 250k BuildOrder decisions, 220k
+  BuildLocation candidates):
+  - Bugs: `distance_to_nearest_warehouse` is always 1 (`distanceToNearest` skips non-"usual"
+    buildings), `territory_animals` is always 0 (animals are figures, not nodal objects).
+  - BuildOrder: 44 of 196 inputs are constant (wine/leather/sea, other nations' shields);
+    `gf_progress` saturates at 100k GF (36 % of samples); territory water/flag spots saturated in
+    50–64 % (linear scaling); no soldier demand/supply inputs.
+  - BuildLocation: farm/enemy-military/catapult distances saturated in 94–100 %; HQ distance
+    divided by 1000 (≈0.04 ± 0.02); no input for the road connection or the spot size.
+    `available_resources` is the only strong signal (chosen vs. mean z = +0.78).
+- **V6** (commit 39d70c35c): model files (format version 2) carry their observation layout, so
+  V5 models keep exactly the same inputs (3 protocol games replayed bit-for-bit). V6 fixes the bugs,
+  scales distances/counts logarithmically, extends time to 400k GF and adds: missing troops,
+  possible recruits, visible enemy military buildings, idle buildings/mines (BuildOrder, 199
+  inputs); distance to the nearest own flag, wasted spot size, has-consumer flag, global enemy and
+  own military distances (BuildLocation, 82 global + 18 per candidate).
+- `jobs.py` now caps each job's memory (default 10G, systemd scope): an analysis script had pushed
+  WSL into the OOM killer.
+- **Running:** `f6-il` – V6 datasets from the same 576 AIJH replays, IL with the bo_v5/bl_v4
+  hyperparameters, then the protocol on both seed sets. Baseline: `v5c` (bo_v5 + bl_v4).

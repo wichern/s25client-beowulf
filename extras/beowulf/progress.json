@@ -1,390 +1,396 @@
 {
-  "updated": "2026-12-02T18:04:16+00:00",
-  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
-  "targets": {
-    "score": 0.5,
-    "land_ratio": 1.0,
-    "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
+ "updated": "2026-12-02T22:20:12+00:00",
+ "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
+ "targets": {
+  "score": 0.5,
+  "land_ratio": 1.0,
+  "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
+ },
+ "best_variant": "ppomm_i60_beowulf",
+ "upstream_base": "upstream/master",
+ "phases": [
+  {
+   "id": "0",
+   "title": "Housekeeping, job infrastructure, dashboard, baseline",
+   "steps": [
+    {
+     "id": "0.1",
+     "title": "Commit pending run3 changes",
+     "status": "done"
+    },
+    {
+     "id": "0.2",
+     "title": "Shutdown-safe job runner (jobs/jobs.py)",
+     "status": "done"
+    },
+    {
+     "id": "0.3",
+     "title": "Resumable benchmark, replays, dataset, IL/AWR and PPO training",
+     "status": "done"
+    },
+    {
+     "id": "0.4",
+     "title": "progress.json, PROGRESS.md and the progress dashboard",
+     "status": "done"
+    },
+    {
+     "id": "0.5",
+     "title": "Release build, Beowulf tests, CUDA check",
+     "status": "done"
+    },
+    {
+     "id": "0.6",
+     "title": "Raise WSL memory cap (.wslconfig, needs a WSL restart)",
+     "status": "todo",
+     "note": "user action"
+    },
+    {
+     "id": "0.7",
+     "title": "Baseline: AIJH mirror (sanity, expect 0.5)",
+     "status": "done",
+     "variant": "aijh_mirror",
+     "note": "train 0.49, held-out 0.52, land 0.97/1.01: protocol is fair"
+    },
+    {
+     "id": "0.8",
+     "title": "Baseline: bundled awr_v3, all guards on",
+     "status": "done",
+     "variant": "awr_v3",
+     "note": "train 0.04, held-out 0.19, land 0.47/0.43"
+    },
+    {
+     "id": "0.9",
+     "title": "Baseline: bundled awr_v3, guards off (how much do the rules carry?)",
+     "status": "done",
+     "variant": "awr_v3_noguards",
+     "note": "train 0.10, held-out 0.29, land 0.51/0.52: better than guards on"
+    },
+    {
+     "id": "0.10",
+     "title": "Recover .npz/.json of the bundled models from the engine .bin (analysis/import_bin.py)",
+     "status": "done",
+     "note": "byte-identical round trip"
+    },
+    {
+     "id": "0.11",
+     "title": "Regenerate the AIJH replay dataset (IL/AWR data, PPO normalization stats)",
+     "status": "todo",
+     "note": "lost with .tmp/; needed for phases 2 and 3"
+    },
+    {
+     "id": "0.12",
+     "title": "Verify PPO graceful stop/resume on a real run",
+     "status": "todo",
+     "note": "needs 0.11"
+    },
+    {
+     "id": "0.13",
+     "title": "Rebase onto upstream/master (lowerCamelCase API), re-measure",
+     "status": "done",
+     "note": "3 clean commits on f370ea5; results unchanged within noise"
+    }
+   ]
   },
-  "best_variant": "ppomm_i60_beowulf",
-  "upstream_base": "upstream/master",
-  "phases": [
+  {
+   "id": "1",
+   "title": "Find the weak component (what vs. where)",
+   "steps": [
     {
-      "id": "0",
-      "title": "Housekeeping, job infrastructure, dashboard, baseline",
-      "steps": [
-        {
-          "id": "0.1",
-          "title": "Commit pending run3 changes",
-          "status": "done"
-        },
-        {
-          "id": "0.2",
-          "title": "Shutdown-safe job runner (jobs/jobs.py)",
-          "status": "done"
-        },
-        {
-          "id": "0.3",
-          "title": "Resumable benchmark, replays, dataset, IL/AWR and PPO training",
-          "status": "done"
-        },
-        {
-          "id": "0.4",
-          "title": "progress.json, PROGRESS.md and the progress dashboard",
-          "status": "done"
-        },
-        {
-          "id": "0.5",
-          "title": "Release build, Beowulf tests, CUDA check",
-          "status": "done"
-        },
-        {
-          "id": "0.6",
-          "title": "Raise WSL memory cap (.wslconfig, needs a WSL restart)",
-          "status": "todo",
-          "note": "user action"
-        },
-        {
-          "id": "0.7",
-          "title": "Baseline: AIJH mirror (sanity, expect 0.5)",
-          "status": "done",
-          "variant": "aijh_mirror",
-          "note": "train 0.49, held-out 0.52, land 0.97/1.01: protocol is fair"
-        },
-        {
-          "id": "0.8",
-          "title": "Baseline: bundled awr_v3, all guards on",
-          "status": "done",
-          "variant": "awr_v3",
-          "note": "train 0.04, held-out 0.19, land 0.47/0.43"
-        },
-        {
-          "id": "0.9",
-          "title": "Baseline: bundled awr_v3, guards off (how much do the rules carry?)",
-          "status": "done",
-          "variant": "awr_v3_noguards",
-          "note": "train 0.10, held-out 0.29, land 0.51/0.52: better than guards on"
-        },
-        {
-          "id": "0.10",
-          "title": "Recover .npz/.json of the bundled models from the engine .bin (analysis/import_bin.py)",
-          "status": "done",
-          "note": "byte-identical round trip"
-        },
-        {
-          "id": "0.11",
-          "title": "Regenerate the AIJH replay dataset (IL/AWR data, PPO normalization stats)",
-          "status": "todo",
-          "note": "lost with .tmp/; needed for phases 2 and 3"
-        },
-        {
-          "id": "0.12",
-          "title": "Verify PPO graceful stop/resume on a real run",
-          "status": "todo",
-          "note": "needs 0.11"
-        },
-        {
-          "id": "0.13",
-          "title": "Rebase onto upstream/master (lowerCamelCase API), re-measure",
-          "status": "done",
-          "note": "3 clean commits on f370ea5; results unchanged within noise"
-        }
-      ]
+     "id": "1.1",
+     "title": "Hybrid A: AIJH decides what, BuildLocation model where (--ai aijh+blmodel)",
+     "status": "done",
+     "variant": "hybrid_aijh_blmodel",
+     "note": "train 0.31, held-out 0.40, land 0.76/0.75"
     },
     {
-      "id": "1",
-      "title": "Find the weak component (what vs. where)",
-      "steps": [
-        {
-          "id": "1.1",
-          "title": "Hybrid A: AIJH decides what, BuildLocation model where (--ai aijh+blmodel)",
-          "status": "done",
-          "variant": "hybrid_aijh_blmodel",
-          "note": "train 0.31, held-out 0.40, land 0.76/0.75"
-        },
-        {
-          "id": "1.2",
-          "title": "Hybrid B: BuildOrder model decides what, AIJH where (--ai aijh+bomodel)",
-          "status": "done",
-          "variant": "hybrid_aijh_bomodel",
-          "note": "train 0.41, held-out 0.51, land 0.89/1.16"
-        },
-        {
-          "id": "1.3",
-          "title": "Hybrid C: both models inside AIJH (--ai aijh+bomodel+blmodel)",
-          "status": "done",
-          "variant": "hybrid_aijh_bomodel_blmodel",
-          "note": "train 0.23, held-out 0.35, land 0.69/0.78"
-        },
-        {
-          "id": "1.4",
-          "title": "Fix military candidate generation (filter before the cap), re-measure",
-          "status": "done",
-          "note": "correct now and tested, but no measurable effect: Beowulf land 0.53/0.52, hybrid A 0.76/0.80, hybrid C 0.71/0.67"
-        },
-        {
-          "id": "1.5",
-          "title": "Decide where the effort goes next",
-          "status": "done",
-          "note": "reuse AIJH's infrastructure (user decision)"
-        },
-        {
-          "id": "1.6",
-          "title": "Beowulf built on AIJH: decision points in AIJH, Beowulf overrides them",
-          "status": "done",
-          "variant": "bjh_beowulf",
-          "note": "train 0.27, held-out 0.40, land 0.70/0.79 (old Beowulf 0.14/0.31, 0.55/0.56)"
-        },
-        {
-          "id": "1.7",
-          "title": "Beowulf selectable in the lobby (after AIJH Hard), named 'Beowulf N'",
-          "status": "done",
-          "note": "not clicked through in the GUI (no game data here); Lua SetAI and network compatibility open"
-        },
-        {
-          "id": "1.8",
-          "title": "AIJH bit-identical to upstream (analysis/check_aijh_identity.py)",
-          "status": "done",
-          "note": "12 games x 100k GF: commands and final state identical"
-        },
-        {
-          "id": "1.9",
-          "title": "Where-diagnosis: loss is in economy placement, military is near AIJH",
-          "status": "done",
-          "note": "model places military only: land 0.92/0.90; economy only: 0.78/0.84"
-        },
-        {
-          "id": "1.10",
-          "title": "Fix candidate features, new dataset (576 AIJH replays), retrain location model (bl_v4, installed)",
-          "status": "done",
-          "variant": "v4_beowulf",
-          "note": "where-only land 0.76/0.86 -> 0.84/1.00; Beowulf 0.70/0.79 -> 0.76/0.76"
-        }
-      ]
+     "id": "1.2",
+     "title": "Hybrid B: BuildOrder model decides what, AIJH where (--ai aijh+bomodel)",
+     "status": "done",
+     "variant": "hybrid_aijh_bomodel",
+     "note": "train 0.41, held-out 0.51, land 0.89/1.16"
     },
     {
-      "id": "2",
-      "title": "BuildOrder builds the economy itself (rules become masks)",
-      "steps": [
-        {
-          "id": "2.0",
-          "title": "BuildOrder labels: only successful AIJH build orders (failed military attempts inflate barracks)",
-          "status": "done",
-          "note": "labels fixed (barracks 17.8% -> 4.7%); building mix now ~AIJH's, but land not better yet (bo_v5 not installed)"
-        },
-        {
-          "id": "2.1",
-          "title": "Logit adjustment / class-balanced decoding, sweep tau",
-          "status": "todo"
-        },
-        {
-          "id": "2.2",
-          "title": "Deficit features (have vs. need per building type)",
-          "status": "todo"
-        },
-        {
-          "id": "2.3",
-          "title": "SupplyGuard/ExpansionGuard: forcing -> masking",
-          "status": "todo"
-        },
-        {
-          "id": "2.4",
-          "title": "Guards off reaches AIJH-like breweries/wells/armories, score >= awr_v3",
-          "status": "todo"
-        }
-      ]
+     "id": "1.3",
+     "title": "Hybrid C: both models inside AIJH (--ai aijh+bomodel+blmodel)",
+     "status": "done",
+     "variant": "hybrid_aijh_bomodel_blmodel",
+     "note": "train 0.23, held-out 0.35, land 0.69/0.78"
     },
     {
-      "id": "3",
-      "title": "PPO that actually improves",
-      "steps": [
-        {
-          "id": "3.0",
-          "title": "Port s25py PpoPlayer onto the AIJH-based Beowulf",
-          "status": "done",
-          "note": "C++ actor: training-mode Beowulf samples + records decisions (GameEnvironment.run_episode); Python learner unchanged"
-        },
-        {
-          "id": "3.1",
-          "title": "Unconnectable placements < 5 % (mask unreachable candidates)",
-          "status": "todo"
-        },
-        {
-          "id": "3.2",
-          "title": "Single-map PPO (Bergruft, 100k GF) beats its init",
-          "status": "running",
-          "note": "Bergruft, 100 iterations x 32 games at 100k GF"
-        },
-        {
-          "id": "3.3",
-          "title": "Self-play league (older checkpoints + AIJH)",
-          "status": "todo"
-        },
-        {
-          "id": "3.4",
-          "title": "Multi-map PPO (6 + 2 maps), select by held-out land ratio",
-          "status": "todo"
-        }
-      ]
+     "id": "1.4",
+     "title": "Fix military candidate generation (filter before the cap), re-measure",
+     "status": "done",
+     "note": "correct now and tested, but no measurable effect: Beowulf land 0.53/0.52, hybrid A 0.76/0.80, hybrid C 0.71/0.67"
     },
     {
-      "id": "4",
-      "title": "Mergeable upstream",
-      "steps": [
-        {
-          "id": "4.1",
-          "title": "Remove 30 MB tarball + scratch files from history, clean commit series",
-          "status": "todo"
-        },
-        {
-          "id": "4.2",
-          "title": "s25py/pybind11 optional (RTTR_BUILD_BEOWULF_TOOLS=OFF by default)",
-          "status": "todo"
-        },
-        {
-          "id": "4.3",
-          "title": "Split shared-engine fixes into small upstream PRs with tests",
-          "status": "todo"
-        },
-        {
-          "id": "4.4",
-          "title": "Versioned model files with fallback, provenance documented",
-          "status": "todo"
-        },
-        {
-          "id": "4.5",
-          "title": "Map sweep over all non-sea maps (no crash, builds), clang-format, CI",
-          "status": "todo",
-          "note": "known engine crash: GameObject destroyed while in kill list (Suempfe seed 5005, aijh vs aijh+bomodel, ~71k GF)"
-        },
-        {
-          "id": "4.6",
-          "title": "Draft upstream PR / discussion issue",
-          "status": "todo"
-        }
-      ]
+     "id": "1.5",
+     "title": "Decide where the effort goes next",
+     "status": "done",
+     "note": "reuse AIJH's infrastructure (user decision)"
     },
     {
-      "id": "5",
-      "title": "More learned decisions (later, after building decisions are on par with AIJH)",
-      "steps": [
-        {
-          "id": "5.1",
-          "title": "Decision interface: every decision point pluggable (rules vs. model), observation + action + reward per point",
-          "status": "todo"
-        },
-        {
-          "id": "5.2",
-          "title": "Learned attacks: whether/where/how many soldiers; reward per attack (buildings won, soldiers lost)",
-          "status": "todo"
-        },
-        {
-          "id": "5.3",
-          "title": "Learned coin distribution / soldier promotion",
-          "status": "todo"
-        },
-        {
-          "id": "5.4",
-          "title": "Learned economy settings (tools, distribution, transport, military settings)",
-          "status": "todo"
-        },
-        {
-          "id": "5.5",
-          "title": "Explore ant colony optimization for the road network (offline vs. current road builder)",
-          "status": "todo",
-          "note": "much later"
-        }
-      ]
+     "id": "1.6",
+     "title": "Beowulf built on AIJH: decision points in AIJH, Beowulf overrides them",
+     "status": "done",
+     "variant": "bjh_beowulf",
+     "note": "train 0.27, held-out 0.40, land 0.70/0.79 (old Beowulf 0.14/0.31, 0.55/0.56)"
+    },
+    {
+     "id": "1.7",
+     "title": "Beowulf selectable in the lobby (after AIJH Hard), named 'Beowulf N'",
+     "status": "done",
+     "note": "not clicked through in the GUI (no game data here); Lua SetAI and network compatibility open"
+    },
+    {
+     "id": "1.8",
+     "title": "AIJH bit-identical to upstream (analysis/check_aijh_identity.py)",
+     "status": "done",
+     "note": "12 games x 100k GF: commands and final state identical"
+    },
+    {
+     "id": "1.9",
+     "title": "Where-diagnosis: loss is in economy placement, military is near AIJH",
+     "status": "done",
+     "note": "model places military only: land 0.92/0.90; economy only: 0.78/0.84"
+    },
+    {
+     "id": "1.10",
+     "title": "Fix candidate features, new dataset (576 AIJH replays), retrain location model (bl_v4, installed)",
+     "status": "done",
+     "variant": "v4_beowulf",
+     "note": "where-only land 0.76/0.86 -> 0.84/1.00; Beowulf 0.70/0.79 -> 0.76/0.76"
     }
-  ],
-  "backlog": [
+   ]
+  },
+  {
+   "id": "2",
+   "title": "BuildOrder builds the economy itself (rules become masks)",
+   "steps": [
     {
-      "title": "Measure installable changes on two seed sets (384 games)",
-      "why": "seed sets 5000 vs 9000 differ by up to 0.1 held-out land for the same model; the AWR 'gain' (0.96 held-out) was noise",
-      "effort": "S",
-      "status": "adopted"
+     "id": "2.0",
+     "title": "BuildOrder labels: only successful AIJH build orders (failed military attempts inflate barracks)",
+     "status": "done",
+     "note": "labels fixed (barracks 17.8% -> 4.7%); building mix now ~AIJH's, but land not better yet (bo_v5 not installed)"
     },
     {
-      "title": "PPO on a single map (Bergruft) beats its own initial model",
-      "why": "v2 (KL 0.1, lambda 0.95, lr 3e-5, 32 games x 60 it on Bergruft) beat its init; iteration 30 installed. Two seed sets, 384 games each: train score 0.33->0.41, land 0.80->0.86; held-out score 0.43->0.46, land 0.83->0.93. v1 (KL 0.005) and v3 (BL only) did not improve; v2 overshoots after it 30 (land back to 0.74 at it 60).",
-      "effort": "M",
-      "status": "done"
+     "id": "2.1",
+     "title": "Logit adjustment / class-balanced decoding, sweep tau",
+     "status": "todo"
     },
     {
-      "title": "Continue multi-map PPO from ppomm_i60 (round 2, KL reference = ppomm_i60)",
-      "why": "round 2 plateaued: land across 6 maps 0.90 (init) -> 0.84, 0.81, 0.89, 0.85, 0.92, 0.88; within noise, not installed. More PPO with the same reward/opponent does not help; next lever is military (ratio ~0.7) or self-play.",
-      "effort": "M",
-      "status": "done"
+     "id": "2.2",
+     "title": "Deficit features (have vs. need per building type)",
+     "status": "todo"
     },
     {
-      "title": "Placement speed: remove frame spikes",
-      "why": "Exact optimisations (identical games on all 8 protocol maps): cached road-segment/usable checks in the candidate search, per-node visibility/building facts and walkability in the candidate features, no std::set in the quarry feature. DUELL Beowulf vs Beowulf: AI time -32 %, worst frame 88 -> 53 ms, frames > 20 ms 219 -> 119. Remaining: candidate search (~10 ms max) and ~1100 ms network per game; next step would change decisions (road check only for the best candidates) or spread work over frames.",
-      "effort": "S",
-      "status": "partly done"
+     "id": "2.3",
+     "title": "SupplyGuard/ExpansionGuard: forcing -> masking",
+     "status": "todo"
     },
     {
-      "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
-      "why": "ppomm_i60 installed: train score 0.41->0.48 (land 0.86->0.95), held-out 0.46->0.50 (land 0.93->0.98), two seed sets, no seed set worse. Roughly on par with AIJH now; military ratio still ~0.8.",
-      "effort": "M",
-      "status": "done"
-    },
-    {
-      "title": "Military placement: the location model often has no candidate where AIJH has a valid spot",
-      "why": "8 games: barracks 157 AIJH spots / 108 model candidates (44 none), guardhouse 100/59 (30 none). Using AIJH's spot then (--beowulf-nocandidate-fallback) did not help (land 0.76/0.81 and 0.79/0.79, more outright losses). Next: widen the military candidate search (interior military buildings as centers?) or let RL decide.",
-      "effort": "M"
-    },
-    {
-      "title": "Per-map weakness: Bergruft and Yy lost 22 of 24 at the time limit (DUELL, EISBERGE, Vulkan2, Suempfe ~even)",
-      "why": "Bergruft: ahead at 20k GF (land 1030/904), even at 50k, far behind at 100k (2967/4075): late expansion stalls (guardhouses 1.8/8.8, watchtowers 5.1/8.2, barracks 8.8/13.5) and more than twice the catapults (3.2/1.3). Yy: behind from the start (832/992 at 20k).",
-      "effort": "M"
-    },
-    {
-      "title": "Self-play league (older Beowulf versions + AIJH) and strategy fingerprints on the dashboard",
-      "why": "where new strategies can emerge; fingerprints make them visible",
-      "effort": "M"
-    },
-    {
-      "title": "Load models from the installed game data, versioned, with fallback",
-      "why": "models are found via the source directory, which an installed game doesn't have",
-      "effort": "M"
-    },
-    {
-      "title": "Engine crash: GameObject destroyed while in the kill list",
-      "why": "valid game commands must never crash the game (seen once with model-driven AIJH)",
-      "effort": "M"
-    },
-    {
-      "title": "Candidate coverage: the 1024 cap keeps only the points nearest to each center",
-      "why": "good spots further out may never be candidates in large territories",
-      "effort": "S"
-    },
-    {
-      "title": "Remove Beowulf's old infrastructure code after the PPO port; rewrite AGENTS.md",
-      "why": "dead code and outdated docs hurt mergeability",
-      "effort": "M"
-    },
-    {
-      "title": "Multi-map PPO and map generalization incl. sea maps",
-      "why": "goal: strong on unknown maps",
-      "effort": "L"
-    },
-    {
-      "title": "Upstream topics: Lua SetAI, network compatibility of the new AI type, optional tools build, history cleanup, draft PR",
-      "why": "mergeability; needs maintainer input",
-      "effort": "L"
-    },
-    {
-      "title": "Phase 5: learned attacks, coin distribution, economy settings; ant colony optimization for roads",
-      "why": "long-term scope",
-      "effort": "XL"
-    },
-    {
-      "title": "PPO rollouts: don't wait for the slowest game (start the next episodes while stragglers finish)",
-      "why": "at 250k GF one long game keeps an iteration waiting: CPU mostly idle at the end of each iteration (iteration 3 took 202 s instead of 110 s). Host has 32 GB, Windows itself uses ~12 GB, so more workers via a larger WSL cap is not an option.",
-      "effort": "S"
+     "id": "2.4",
+     "title": "Guards off reaches AIJH-like breweries/wells/armories, score >= awr_v3",
+     "status": "todo"
     }
-  ],
-  "user_actions": [
-    "Click through the lobby once: AIJH Hard -> Beowulf -> Dummy, and start a game against Beowulf"
-  ]
+   ]
+  },
+  {
+   "id": "3",
+   "title": "PPO that actually improves",
+   "steps": [
+    {
+     "id": "3.0",
+     "title": "Port s25py PpoPlayer onto the AIJH-based Beowulf",
+     "status": "done",
+     "note": "C++ actor: training-mode Beowulf samples + records decisions (GameEnvironment.run_episode); Python learner unchanged"
+    },
+    {
+     "id": "3.1",
+     "title": "Unconnectable placements < 5 % (mask unreachable candidates)",
+     "status": "todo"
+    },
+    {
+     "id": "3.2",
+     "title": "Single-map PPO (Bergruft, 100k GF) beats its init",
+     "status": "running",
+     "note": "Bergruft, 100 iterations x 32 games at 100k GF"
+    },
+    {
+     "id": "3.3",
+     "title": "Self-play league (older checkpoints + AIJH)",
+     "status": "todo"
+    },
+    {
+     "id": "3.4",
+     "title": "Multi-map PPO (6 + 2 maps), select by held-out land ratio",
+     "status": "todo"
+    }
+   ]
+  },
+  {
+   "id": "4",
+   "title": "Mergeable upstream",
+   "steps": [
+    {
+     "id": "4.1",
+     "title": "Remove 30 MB tarball + scratch files from history, clean commit series",
+     "status": "todo"
+    },
+    {
+     "id": "4.2",
+     "title": "s25py/pybind11 optional (RTTR_BUILD_BEOWULF_TOOLS=OFF by default)",
+     "status": "todo"
+    },
+    {
+     "id": "4.3",
+     "title": "Split shared-engine fixes into small upstream PRs with tests",
+     "status": "todo"
+    },
+    {
+     "id": "4.4",
+     "title": "Versioned model files with fallback, provenance documented",
+     "status": "todo"
+    },
+    {
+     "id": "4.5",
+     "title": "Map sweep over all non-sea maps (no crash, builds), clang-format, CI",
+     "status": "todo",
+     "note": "known engine crash: GameObject destroyed while in kill list (Suempfe seed 5005, aijh vs aijh+bomodel, ~71k GF)"
+    },
+    {
+     "id": "4.6",
+     "title": "Draft upstream PR / discussion issue",
+     "status": "todo"
+    }
+   ]
+  },
+  {
+   "id": "5",
+   "title": "More learned decisions (later, after building decisions are on par with AIJH)",
+   "steps": [
+    {
+     "id": "5.1",
+     "title": "Decision interface: every decision point pluggable (rules vs. model), observation + action + reward per point",
+     "status": "todo"
+    },
+    {
+     "id": "5.2",
+     "title": "Learned attacks: whether/where/how many soldiers; reward per attack (buildings won, soldiers lost)",
+     "status": "todo"
+    },
+    {
+     "id": "5.3",
+     "title": "Learned coin distribution / soldier promotion",
+     "status": "todo"
+    },
+    {
+     "id": "5.4",
+     "title": "Learned economy settings (tools, distribution, transport, military settings)",
+     "status": "todo"
+    },
+    {
+     "id": "5.5",
+     "title": "Explore ant colony optimization for the road network (offline vs. current road builder)",
+     "status": "todo",
+     "note": "much later"
+    }
+   ]
+  }
+ ],
+ "backlog": [
+  {
+   "title": "Feature set V6: fix and extend the network inputs (IL retrain + protocol)",
+   "why": "Audit of 250k BO decisions / 220k BL candidates: warehouse distance always 1 and animals always 0 (bugs); 44 of 196 BO inputs constant; game time saturates at 100k GF; many inputs saturated (linear scaling); no road-connection or spot-size input for placement; no soldier demand/supply inputs. V6 (commit 39d70c35c) fixes these; job f6-il retrains IL on the same replays and runs the protocol vs. v5c (bo_v5+bl_v4).",
+   "effort": "M",
+   "status": "running"
+  },
+  {
+   "title": "Measure installable changes on two seed sets (384 games)",
+   "why": "seed sets 5000 vs 9000 differ by up to 0.1 held-out land for the same model; the AWR 'gain' (0.96 held-out) was noise",
+   "effort": "S",
+   "status": "adopted"
+  },
+  {
+   "title": "PPO on a single map (Bergruft) beats its own initial model",
+   "why": "v2 (KL 0.1, lambda 0.95, lr 3e-5, 32 games x 60 it on Bergruft) beat its init; iteration 30 installed. Two seed sets, 384 games each: train score 0.33->0.41, land 0.80->0.86; held-out score 0.43->0.46, land 0.83->0.93. v1 (KL 0.005) and v3 (BL only) did not improve; v2 overshoots after it 30 (land back to 0.74 at it 60).",
+   "effort": "M",
+   "status": "done"
+  },
+  {
+   "title": "Continue multi-map PPO from ppomm_i60 (round 2, KL reference = ppomm_i60)",
+   "why": "round 2 plateaued: land across 6 maps 0.90 (init) -> 0.84, 0.81, 0.89, 0.85, 0.92, 0.88; within noise, not installed. More PPO with the same reward/opponent does not help; next lever is military (ratio ~0.7) or self-play.",
+   "effort": "M",
+   "status": "done"
+  },
+  {
+   "title": "Placement speed: remove frame spikes",
+   "why": "Exact optimisations (identical games on all 8 protocol maps): cached road-segment/usable checks in the candidate search, per-node visibility/building facts and walkability in the candidate features, no std::set in the quarry feature. DUELL Beowulf vs Beowulf: AI time -32 %, worst frame 88 -> 53 ms, frames > 20 ms 219 -> 119. Remaining: candidate search (~10 ms max) and ~1100 ms network per game; next step would change decisions (road check only for the best candidates) or spread work over frames.",
+   "effort": "S",
+   "status": "partly done"
+  },
+  {
+   "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
+   "why": "ppomm_i60 installed: train score 0.41->0.48 (land 0.86->0.95), held-out 0.46->0.50 (land 0.93->0.98), two seed sets, no seed set worse. Roughly on par with AIJH now; military ratio still ~0.8.",
+   "effort": "M",
+   "status": "done"
+  },
+  {
+   "title": "Military placement: the location model often has no candidate where AIJH has a valid spot",
+   "why": "8 games: barracks 157 AIJH spots / 108 model candidates (44 none), guardhouse 100/59 (30 none). Using AIJH's spot then (--beowulf-nocandidate-fallback) did not help (land 0.76/0.81 and 0.79/0.79, more outright losses). Next: widen the military candidate search (interior military buildings as centers?) or let RL decide.",
+   "effort": "M"
+  },
+  {
+   "title": "Per-map weakness: Bergruft and Yy lost 22 of 24 at the time limit (DUELL, EISBERGE, Vulkan2, Suempfe ~even)",
+   "why": "Bergruft: ahead at 20k GF (land 1030/904), even at 50k, far behind at 100k (2967/4075): late expansion stalls (guardhouses 1.8/8.8, watchtowers 5.1/8.2, barracks 8.8/13.5) and more than twice the catapults (3.2/1.3). Yy: behind from the start (832/992 at 20k).",
+   "effort": "M"
+  },
+  {
+   "title": "Self-play league (older Beowulf versions + AIJH) and strategy fingerprints on the dashboard",
+   "why": "where new strategies can emerge; fingerprints make them visible",
+   "effort": "M"
+  },
+  {
+   "title": "Load models from the installed game data, versioned, with fallback",
+   "why": "models are found via the source directory, which an installed game doesn't have",
+   "effort": "M"
+  },
+  {
+   "title": "Engine crash: GameObject destroyed while in the kill list",
+   "why": "valid game commands must never crash the game (seen once with model-driven AIJH)",
+   "effort": "M"
+  },
+  {
+   "title": "Candidate coverage: the 1024 cap keeps only the points nearest to each center",
+   "why": "good spots further out may never be candidates in large territories",
+   "effort": "S"
+  },
+  {
+   "title": "Remove Beowulf's old infrastructure code after the PPO port; rewrite AGENTS.md",
+   "why": "dead code and outdated docs hurt mergeability",
+   "effort": "M"
+  },
+  {
+   "title": "Multi-map PPO and map generalization incl. sea maps",
+   "why": "goal: strong on unknown maps",
+   "effort": "L"
+  },
+  {
+   "title": "Upstream topics: Lua SetAI, network compatibility of the new AI type, optional tools build, history cleanup, draft PR",
+   "why": "mergeability; needs maintainer input",
+   "effort": "L"
+  },
+  {
+   "title": "Phase 5: learned attacks, coin distribution, economy settings; ant colony optimization for roads",
+   "why": "long-term scope",
+   "effort": "XL"
+  },
+  {
+   "title": "PPO rollouts: don't wait for the slowest game (start the next episodes while stragglers finish)",
+   "why": "at 250k GF one long game keeps an iteration waiting: CPU mostly idle at the end of each iteration (iteration 3 took 202 s instead of 110 s). Host has 32 GB, Windows itself uses ~12 GB, so more workers via a larger WSL cap is not an option.",
+   "effort": "S"
+  }
+ ],
+ "user_actions": [
+  "Click through the lobby once: AIJH Hard -> Beowulf -> Dummy, and start a game against Beowulf"
+ ]
 }
