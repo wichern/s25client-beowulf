@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T23:41:28+00:00",
+ "updated": "2026-12-02T23:48:53+00:00",
  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
  "targets": {
   "score": 0.5,
@@ -306,9 +306,9 @@
   },
   {
    "title": "Feature set V7 (production, trends, build memory, blocked spots, suppliers)",
-   "why": "Offline clearly better than V6 (BO build top1 0.414->0.441, BL top1 0.336->0.356) but not in play (2 seed sets): train score 0.36 vs 0.37, held-out 0.38 vs 0.45, land 0.80/0.92 vs 0.83/0.92. Better imitation != stronger play. Running f67-mix: bo_f6+bl_f7 and bo_f7+bl_f6 to find which half helps/hurts.",
+   "why": "Offline clearly better than V6 (BO build top1 0.414->0.441, BL top1 0.336->0.356) but not in play (2 seed sets): train score 0.36 vs 0.37, held-out 0.38 vs 0.45, land 0.80/0.92 vs 0.83/0.92. Better imitation != stronger play. Running f67-mix: bo_f6+bl_f7 and bo_f7+bl_f6 to find which half helps/hurts. Mix (pooled 384 games): bo_f6+bl_f7 0.34/0.35, land 0.79/0.87 (BL v7 hurts); bo_f7+bl_f6 0.38/0.40, land 0.83/0.85 (BO v7 neutral within noise). IL variants differ by <= ~0.07, held-out CI about +-0.1.",
    "effort": "M",
-   "status": "running"
+   "status": "done"
   },
   {
    "title": "PPO (multi-map, ppomm settings) from the V6 IL models",

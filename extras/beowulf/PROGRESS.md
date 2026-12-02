@@ -581,3 +581,16 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Imitates AIJH clearly better but doesn't play better. Suspects: the build memory (at runtime it
   reflects Beowulf's own, different history, so imitation errors compound) and noise in the
   held-out score (96 games). Running `f67-mix` (bo_f6+bl_f7, bo_f7+bl_f6) to separate the halves.
+- **Mixed halves** (`f67-mix`; pooled over both seed sets, 288 train / 96 held-out games):
+
+  | variant | train score | held-out | land train / held-out | military |
+  | --- | --- | --- | --- | --- |
+  | v6 + v6 | 0.37 | 0.45 | 0.82 / 0.91 | 0.93 / 0.78 |
+  | BO v6 + BL v7 | 0.34 | 0.35 | 0.79 / 0.87 | 0.88 / 0.75 |
+  | BO v7 + BL v6 | 0.38 | 0.40 | 0.83 / 0.85 | 0.90 / 0.80 |
+  | v7 + v7 | 0.35 | 0.38 | 0.79 / 0.92 | 0.86 / 0.82 |
+
+  The V7 *placement* inputs are what costs strength (better AIJH imitation, worse play); the V7
+  BuildOrder inputs are neutral within noise, so the build-memory compounding suspicion isn't
+  confirmed. All IL variants are within ~0.07 of each other (held-out CI ≈ ±0.1); IL alone doesn't
+  separate them well.
