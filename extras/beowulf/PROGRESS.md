@@ -453,3 +453,17 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 - Runtime land ratio across all 6 maps (48 games per evaluation): 0.82 (init), 0.87, 0.82, 0.84,
   0.85, 0.88, 0.90. It rises slowly; there's no overshoot as in v2.
 - Next: frozen protocol for iteration 60, on both seed sets (job `eval-ppomm`).
+- **Result** (frozen protocol, both seed sets, 384 games per model):
+
+  | Model | Train score | Train land | Held-out score | Held-out land |
+  |---|---|---|---|---|
+  | ppo2_i30 (previously installed) | 0.41 | 0.86 | 0.46 | 0.93 |
+  | ppomm_i60 | **0.48** | **0.95** | **0.50** | **0.98** |
+
+  - No seed set is worse: train 0.42/0.53, held-out 0.52/0.48.
+  - **Installed.** Beowulf is now roughly on par with AIJH at 100k GF; the held-out CI is
+    0.40–0.60.
+  - Strongest maps: STEFFEN5 (land 1.55), Suempfe (1.06), DUELL (0.99). Weakest: Bergruft (0.79)
+    and Yy (0.81).
+  - Military is still at about 0.8 of AIJH's.
+- **Next:** a second multi-map PPO round from ppomm_i60, since the curve was still rising.

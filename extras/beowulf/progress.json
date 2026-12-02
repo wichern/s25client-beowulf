@@ -1,12 +1,12 @@
 {
-  "updated": "2026-11-30T10:53:00+00:00",
+  "updated": "2026-12-02T17:23:10+00:00",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "ppo2_i30_beowulf",
+  "best_variant": "ppomm_i60_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -311,10 +311,16 @@
       "status": "done"
     },
     {
-      "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
-      "why": "single-map PPO generalised (gains on STEFFEN5, Eigen2, Yy) but lost on Vulkan2/Suempfe; train on all train maps, stop before overshooting",
+      "title": "Continue multi-map PPO from ppomm_i60 (round 2, KL reference = ppomm_i60)",
+      "why": "evaluation curve was still rising at iteration 60 (0.82 -> 0.90), no overshoot",
       "effort": "M",
       "status": "running"
+    },
+    {
+      "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
+      "why": "ppomm_i60 installed: train score 0.41->0.48 (land 0.86->0.95), held-out 0.46->0.50 (land 0.93->0.98), two seed sets, no seed set worse. Roughly on par with AIJH now; military ratio still ~0.8.",
+      "effort": "M",
+      "status": "done"
     },
     {
       "title": "Military placement: the location model often has no candidate where AIJH has a valid spot",
