@@ -552,3 +552,15 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   WSL into the OOM killer.
 - **Running:** `f6-il` – V6 datasets from the same 576 AIJH replays, IL with the bo_v5/bl_v4
   hyperparameters, then the protocol on both seed sets. Baseline: `v5c` (bo_v5 + bl_v4).
+- **Result `f6-il`** (35 min; protocol on both seed sets, 384 games per variant):
+
+  | variant | train score | held-out | land train / held-out | military train / held-out |
+  | --- | --- | --- | --- | --- |
+  | IL v5 (`v5c`: bo_v5 + bl_v4) | 0.34 | 0.43 | 0.80 / 0.83 | 0.83 / 0.79 |
+  | **IL v6 (`f6il`: bo_f6 + bl_f6)** | **0.37** | **0.45** | **0.83 / 0.92** | **0.94 / 0.78** |
+  | installed PPO on v5 (`ppomm_i60`) | 0.48 | 0.50 | 0.95 / 0.99 | 0.82 / 0.80 |
+
+  Offline the location model gains most (val top-1 0.298 → 0.336, top-3 0.50 → 0.55); the
+  BuildOrder model a little (build top-1 0.402 → 0.414). V6 is better than V5 at the same training,
+  on both seed sets, but IL alone doesn't reach the PPO-trained model. Not installed. Next: PPO from
+  the V6 IL models.

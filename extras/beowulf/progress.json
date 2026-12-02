@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T22:20:12+00:00",
+ "updated": "2026-12-02T22:55:48+00:00",
  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
  "targets": {
   "score": 0.5,
@@ -300,9 +300,15 @@
  "backlog": [
   {
    "title": "Feature set V6: fix and extend the network inputs (IL retrain + protocol)",
-   "why": "Audit of 250k BO decisions / 220k BL candidates: warehouse distance always 1 and animals always 0 (bugs); 44 of 196 BO inputs constant; game time saturates at 100k GF; many inputs saturated (linear scaling); no road-connection or spot-size input for placement; no soldier demand/supply inputs. V6 (commit 39d70c35c) fixes these; job f6-il retrains IL on the same replays and runs the protocol vs. v5c (bo_v5+bl_v4).",
+   "why": "Audit of 250k BO decisions / 220k BL candidates: warehouse distance always 1 and animals always 0 (bugs); 44 of 196 BO inputs constant; game time saturates at 100k GF; many inputs saturated (linear scaling); no road-connection or spot-size input for placement; no soldier demand/supply inputs. V6 (commit 39d70c35c) fixes these; job f6-il retrains IL on the same replays and runs the protocol vs. v5c (bo_v5+bl_v4). Result (2 seed sets, 384 games each): IL v6 vs IL v5 train score 0.37 vs 0.34, held-out 0.45 vs 0.43; land 0.83/0.92 vs 0.80/0.83; military train 0.94 vs 0.83. Offline: BL val top1 0.298->0.336, BO build top1 0.402->0.414. Still below installed PPO (ppomm_i60: 0.48/0.50, land 0.95/0.99).",
    "effort": "M",
-   "status": "running"
+   "status": "done"
+  },
+  {
+   "title": "PPO (multi-map, ppomm settings) from the V6 IL models",
+   "why": "V6 IL beats V5 IL on both seed sets; the installed model is PPO on V5 (+0.14 train score over its IL init). train_ppo.py still has the V5 dimensions hard-coded.",
+   "effort": "M",
+   "status": "next"
   },
   {
    "title": "Measure installable changes on two seed sets (384 games)",
