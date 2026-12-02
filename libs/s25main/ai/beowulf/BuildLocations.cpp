@@ -8,6 +8,7 @@
 #include "ai/beowulf/RoadBuilder.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
+#include "helpers/MaxEnumValue.h"
 #include "pathfinding/PathConditionRoad.h"
 #include "world/GameWorldBase.h"
 #include <algorithm>
@@ -57,7 +58,34 @@ void BuildLocations::calculateForPlayer(BuildingQuality minBq, bool forMilitary)
     const auto centers = getSearchCenters(gwb_, playerId_);
 
     // 1. Per center: all points of sufficient BQ within its radius, in BFS order (cheap, no road check).
+    // The search areas of the centers overlap a lot (neighbouring border military buildings), so whether
+    // a road segment is possible and whether a point is usable are evaluated once per call and cached;
+    // both don't depend on the center.
     RoadBuilder roads(gwb_);
+    enum : uint8_t
+    {
+        Unknown = 0,
+        No,
+        Yes
+    };
+    std::vector<uint8_t> edgeCache(
+      static_cast<size_t>(gwb_.getSize().x) * gwb_.getSize().y * helpers::NumEnumValues_v<Direction>, Unknown);
+    std::vector<uint8_t> pointCache(static_cast<size_t>(gwb_.getSize().x) * gwb_.getSize().y, Unknown);
+    const auto roadPossible = [&](const MapPoint& pt, Direction dir) {
+        uint8_t& cached = edgeCache[gwb_.getIdx(pt) * helpers::NumEnumValues_v<Direction> + static_cast<unsigned>(dir)];
+        if(cached == Unknown)
+            cached = (roads.hasRoad(pt, dir) || roads.isRoadPossible(pt, dir)) ? Yes : No;
+        return cached == Yes;
+    };
+    const auto usable = [&](const MapPoint& pt) {
+        uint8_t& cached = pointCache[gwb_.getIdx(pt)];
+        if(cached == Unknown)
+            cached = (!gwb_.isInsideComputerBarrier(pt) && canUseBq(gwb_.getBQ(pt, playerId_), minBq)
+                      && !(forMilitary && gwb_.isMilitaryBuildingNearNode(pt, playerId_))) ?
+                       Yes :
+                       No;
+        return cached == Yes;
+    };
     std::vector<std::vector<MapPoint>> pointsPerCenter;
     pointsPerCenter.reserve(centers.size());
     for(const auto& [center, radius] : centers)
@@ -66,12 +94,10 @@ void BuildLocations::calculateForPlayer(BuildingQuality minBq, bool forMilitary)
         breadthFirstSearch(
           map_, center,
           [&, center = center, radius = radius](const MapPoint& pt, Direction dir) {
-              return gwb_.calcDistance(center, pt) <= radius
-                     && (roads.hasRoad(pt, dir) || roads.isRoadPossible(pt, dir));
+              return gwb_.calcDistance(center, pt) <= radius && roadPossible(pt, dir);
           },
           [&](const MapPoint& pt) {
-              if(!gwb_.isInsideComputerBarrier(pt) && canUseBq(gwb_.getBQ(pt, playerId_), minBq)
-                 && !(forMilitary && gwb_.isMilitaryBuildingNearNode(pt, playerId_)))
+              if(usable(pt))
                   points.push_back(pt);
           });
     }

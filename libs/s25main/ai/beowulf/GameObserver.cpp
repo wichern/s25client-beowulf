@@ -21,8 +21,9 @@
 #include "figures/nofForester.h"
 #include "figures/nofPassiveSoldier.h"
 #include "helpers/EnumRange.h"
-#include "nodeObjs/noGranite.h"
+#include "helpers/MaxEnumValue.h"
 #include "pathfinding/PathConditionHuman.h"
+#include "nodeObjs/noGranite.h"
 #include "gameTypes/BuildingQuality.h"
 #include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
@@ -36,9 +37,9 @@
 #include "gameTypes/StatisticTypes.h"
 #include "gameData/MilitaryConsts.h"
 #include <algorithm>
-#include <set>
 #include <array>
 #include <cmath>
+#include <set>
 
 namespace {
 std::vector<BuildingType> getBuildingsExpectingGood(GoodType good)
@@ -399,7 +400,8 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
     for(const MapPoint& nb : pointsInRadius)
     {
         const MapNode& node = world.getNode(nb);
-        if(world.calcVisiblityWithAllies(nb, playerId_) == Visibility::FogOfWar)
+        const uint8_t info = getNodeInfo(nb);
+        if(info & NodeFogged)
             foggedCount++;
         if(node.owner == playerOwner)
             ownedTerritory++;
@@ -410,19 +412,15 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
         } else
             distanceToBorder = std::min(distanceToBorder, world.calcDistance(pt, nb));
 
-        const auto* building = world.getSpecObj<noBuilding>(nb);
-        if(building)
+        if(info & (NodeMilitaryBuilding | NodeEnemyCatapult))
         {
             const unsigned distance = world.calcDistance(pt, nb);
-            if(BuildingProperties::isMilitary(building->getBuildingType()))
+            if(info & NodeMilitaryBuilding)
                 distanceToNearestMilitary = std::min(distanceToNearestMilitary, distance);
-            if(building->getPlayer() != playerId_)
-            {
-                if(BuildingProperties::isMilitary(building->getBuildingType()))
-                    distanceToNearestEnemyMilitary = std::min(distanceToNearestEnemyMilitary, distance);
-                else if(building->getBuildingType() == BuildingType::Catapult)
-                    distanceToNearestEnemyCatapult = std::min(distanceToNearestEnemyCatapult, distance);
-            }
+            if(info & NodeEnemyMilitaryBuilding)
+                distanceToNearestEnemyMilitary = std::min(distanceToNearestEnemyMilitary, distance);
+            else if(info & NodeEnemyCatapult)
+                distanceToNearestEnemyCatapult = std::min(distanceToNearestEnemyCatapult, distance);
         }
     }
     result.candidates.push_back(normalize(foggedCount, 0, pointsInRadius.size()));
@@ -439,30 +437,32 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
 unsigned GameObserver::availableStones(const MapPoint& pt, unsigned radius) const
 {
     const auto& world = world_;
-    PathConditionHuman walkable(world);
-    std::set<MapPoint, MapPointComp> nearReachable; // points next to a reachable point
+    // Stone piles block walking, so look at the neighbours of every reachable point; each pile once.
+    if(stoneSeen_.empty())
+        stoneSeen_.resize(static_cast<size_t>(world.getSize().x) * world.getSize().y, 0);
+    ++stoneSeenStamp_;
+    unsigned amount = 0;
     depthFirstSearch(
       world, pt,
       [&](const MapPoint& pt2, Direction dir) {
           if(world.calcDistance(pt, pt2) > radius)
               return false;
-          return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+          return isWalkableEdge(pt2, dir);
       },
       [&](const MapPoint& pt2) {
-          // Stone piles block walking, so look at the neighbours of every reachable point.
           for(const Direction dir : helpers::EnumRange<Direction>{})
           {
               const MapPoint nb = world.getNeighbour(pt2, dir);
-              if(world.calcDistance(pt, nb) <= radius)
-                  nearReachable.insert(nb);
+              if(world.calcDistance(pt, nb) > radius)
+                  continue;
+              unsigned& seen = stoneSeen_[world.getIdx(nb)];
+              if(seen == stoneSeenStamp_)
+                  continue;
+              seen = stoneSeenStamp_;
+              if(const auto* granite = dynamic_cast<const noGranite*>(world.getNO(nb)))
+                  amount += granite->getSize() + 1;
           }
       });
-    unsigned amount = 0;
-    for(const MapPoint& stonePt : nearReachable)
-    {
-        if(const auto* granite = dynamic_cast<const noGranite*>(world.getNO(stonePt)))
-            amount += granite->getSize() + 1;
-    }
     return amount;
 }
 
@@ -476,6 +476,47 @@ unsigned GameObserver::freeSpace(const MapPoint& pt, unsigned radius) const
             ++amount;
     }
     return amount;
+}
+
+bool GameObserver::isWalkableEdge(const MapPoint& pt, Direction dir) const
+{
+    if(walkableEdges_.empty())
+        walkableEdges_.resize(
+          static_cast<size_t>(world_.getSize().x) * world_.getSize().y * helpers::NumEnumValues_v<Direction>, 0);
+    uint8_t& cached =
+      walkableEdges_[world_.getIdx(pt) * helpers::NumEnumValues_v<Direction> + static_cast<unsigned>(dir)];
+    if(cached == 0)
+    {
+        const PathConditionHuman walkable(world_);
+        cached = (walkable.isNodeOk(pt) && walkable.isEdgeOk(pt, dir)) ? 2 : 1;
+    }
+    return cached == 2;
+}
+
+uint8_t GameObserver::getNodeInfo(const MapPoint& pt) const
+{
+    if(nodeInfo_.empty())
+        nodeInfo_.resize(static_cast<size_t>(world_.getSize().x) * world_.getSize().y, 0);
+    uint8_t& info = nodeInfo_[world_.getIdx(pt)];
+    if(info & NodeInfoKnown)
+        return info;
+    info = NodeInfoKnown;
+    if(world_.calcVisiblityWithAllies(pt, playerId_) == Visibility::FogOfWar)
+        info |= NodeFogged;
+    if(const auto* building = world_.getSpecObj<noBuilding>(pt))
+    {
+        const bool military = BuildingProperties::isMilitary(building->getBuildingType());
+        if(military)
+            info |= NodeMilitaryBuilding;
+        if(building->getPlayer() != playerId_)
+        {
+            if(military)
+                info |= NodeEnemyMilitaryBuilding;
+            else if(building->getBuildingType() == BuildingType::Catapult)
+                info |= NodeEnemyCatapult;
+        }
+    }
+    return info;
 }
 
 float GameObserver::militaryLandGain(const MapPoint& pt, BuildingType type) const
@@ -533,7 +574,8 @@ unsigned GameObserver::availableResources(const MapPoint& pt, BuildingType type)
     switch(type)
     {
         case BuildingType::Woodcutter:
-            return availableWalkableResources(pt, ResourceType::Nothing, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Woodcutter));
+            return availableWalkableResources(pt, ResourceType::Nothing,
+                                              nofFarmhand::getWorkRadius(world_.getGGS(), Job::Woodcutter));
         case BuildingType::Fishery:
             // Fish live in the water, which isn't walkable: count all points in the radius.
             return availableResources(pt, ResourceType::Fish, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Fisher));
@@ -541,17 +583,16 @@ unsigned GameObserver::availableResources(const MapPoint& pt, BuildingType type)
             // Surface stone piles; ResourceType::Granite is the underground resource of granite mines.
             return availableStones(pt, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Stonemason));
         case BuildingType::GraniteMine: return availableResources(pt, ResourceType::Granite, 2);
-        case BuildingType::Forester:
-            return freeSpace(pt, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Forester));
+        case BuildingType::Forester: return freeSpace(pt, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Forester));
         case BuildingType::IronMine: return availableResources(pt, ResourceType::Iron, 2);
         case BuildingType::GoldMine: return availableResources(pt, ResourceType::Gold, 2);
         case BuildingType::CoalMine: return availableResources(pt, ResourceType::Coal, 2);
         case BuildingType::Well: return availableResources(pt, ResourceType::Water, 2);
         case BuildingType::Vineyard:
-            return availableResources(pt, ResourceType::Nothing, nofFarmhand::getWorkRadius(world_.getGGS(), Job::Winegrower));
+            return availableResources(pt, ResourceType::Nothing,
+                                      nofFarmhand::getWorkRadius(world_.getGGS(), Job::Winegrower));
         case BuildingType::Farm:
         {
-            PathConditionHuman walkable(world);
             unsigned radius = nofFarmhand::getWorkRadius(world_.getGGS(), Job::Farmer);
             unsigned amount = 0;
             depthFirstSearch(
@@ -559,7 +600,7 @@ unsigned GameObserver::availableResources(const MapPoint& pt, BuildingType type)
               [&](const MapPoint& pt2, Direction dir) {
                   if(world.calcDistance(pt, pt2) > radius)
                       return false;
-                  return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+                  return isWalkableEdge(pt2, dir);
               },
               [&](const MapPoint& pt2) {
                   if(world.getNode(pt2).owner != playerOwner)
@@ -592,7 +633,6 @@ unsigned GameObserver::availableResources(const MapPoint& pt, ResourceType type,
 unsigned GameObserver::availableWalkableResources(const MapPoint& pt, ResourceType type, unsigned radius) const
 {
     const auto& world = world_;
-    PathConditionHuman walkable(world);
     unsigned amount = 0;
 
     depthFirstSearch(
@@ -600,7 +640,7 @@ unsigned GameObserver::availableWalkableResources(const MapPoint& pt, ResourceTy
       [&](const MapPoint& pt2, Direction dir) {
           if(world.calcDistance(pt, pt2) > radius)
               return false;
-          return walkable.isNodeOk(pt2) && walkable.isEdgeOk(pt2, dir);
+          return isWalkableEdge(pt2, dir);
       },
       [&](const MapPoint& pt2) {
           if(type == ResourceType::Nothing)

@@ -317,9 +317,10 @@
       "status": "done"
     },
     {
-      "title": "Placement speed: check road connectivity only for the best-scored candidates (and cache candidates per GF)",
-      "why": "Beowulf vs Beowulf on DUELL, 100k GF: one placement takes ~11 ms on average, up to ~80 ms (AIJH's worst frame ~25 ms); 50-94 frames > 20 ms per player and game. Breakdown: candidate search with a road check per candidate 59 %, candidate features 31 %, network 10 %; BuildOrder network negligible (~1 s per game). In the real game the AI runs in the main thread, so these spikes are visible micro-stutters.",
-      "effort": "S"
+      "title": "Placement speed: remove frame spikes",
+      "why": "Exact optimisations (identical games on all 8 protocol maps): cached road-segment/usable checks in the candidate search, per-node visibility/building facts and walkability in the candidate features, no std::set in the quarry feature. DUELL Beowulf vs Beowulf: AI time -32 %, worst frame 88 -> 53 ms, frames > 20 ms 219 -> 119. Remaining: candidate search (~10 ms max) and ~1100 ms network per game; next step would change decisions (road check only for the best candidates) or spread work over frames.",
+      "effort": "S",
+      "status": "partly done"
     },
     {
       "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",

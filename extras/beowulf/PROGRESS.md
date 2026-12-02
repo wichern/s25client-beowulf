@@ -513,3 +513,17 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   - candidate features: 31 %;
   - network: 10 %.
 - The BuildOrder network takes about 1 s per game in total.
+- **Speed-up, without changing any decision** (8 games, one per protocol map, bit-for-bit
+  identical to the originals). Three changes:
+  - `BuildLocations::calculateForPlayer`: the road-segment and usable-point checks are cached
+    per call. The search areas of about 18 centers per call overlap heavily.
+  - `GameObserver`: per-node visibility and building facts and walkability are cached per
+    observation.
+  - The quarry feature (`availableStones`, which alone took 1.9 s of 2.4 s of feature time per
+    game) uses stamps instead of a `std::set`.
+- **Results** (old and new version running at the same time under the same load):
+
+  | Map | AI time per game | Worst frame | Frames > 20 ms |
+  |---|---|---|---|
+  | DUELL | 18.0 → 12.3 s | 88 → 53 ms | 219 → 119 |
+  | Bergruft | 9.9 → 7.8 s | 75 → 40 ms | 66 → 28 |

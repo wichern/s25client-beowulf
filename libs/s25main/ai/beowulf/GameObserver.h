@@ -7,6 +7,7 @@
 #include "ai/beowulf/Observation.h"
 
 #include "gameTypes/BuildingType.h"
+#include "gameTypes/Direction.h"
 #include "gameTypes/MapCoordinates.h"
 #include "gameTypes/Resource.h"
 
@@ -113,9 +114,27 @@ private:
     /// the land it would conquer (0 for non-military types).
     float militaryLandGain(const MapPoint& pt, BuildingType type) const;
 
+    /// Per-node facts used by the candidate features, computed on first use. Candidates lie close to
+    /// each other, so their surroundings overlap a lot; this observer only lives for one observation.
+    enum NodeInfoBits : uint8_t
+    {
+        NodeInfoKnown = 1 << 0,
+        NodeFogged = 1 << 1,
+        NodeMilitaryBuilding = 1 << 2,
+        NodeEnemyMilitaryBuilding = 1 << 3,
+        NodeEnemyCatapult = 1 << 4,
+    };
+    uint8_t getNodeInfo(const MapPoint& pt) const;
+    /// PathConditionHuman: can a person walk from pt in dir (cached per observation, see nodeInfo_).
+    bool isWalkableEdge(const MapPoint& pt, Direction dir) const;
+
     const GameWorld& world_;
     uint8_t playerId_;
     unsigned gf_;
+    mutable std::vector<uint8_t> nodeInfo_;
+    mutable std::vector<uint8_t> walkableEdges_; // 0 = unknown, 1 = no, 2 = yes
+    mutable std::vector<unsigned> stoneSeen_;    // availableStones: point already counted in this call
+    mutable unsigned stoneSeenStamp_ = 0;
 };
 
 } // namespace beowulf

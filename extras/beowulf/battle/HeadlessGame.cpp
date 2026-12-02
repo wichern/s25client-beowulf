@@ -346,8 +346,7 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
     {
         const GamePlayer& player = world_.getPlayer(i);
         out << "    {\"id\": " << i << ", \"name\": \"" << jsonEscape(player.name) << "\", \"ai\": \""
-            << aiTypeName(player.aiInfo.type)
-            << "\", \"defeated\": " << (player.isDefeated() ? "true" : "false")
+            << aiTypeName(player.aiInfo.type) << "\", \"defeated\": " << (player.isDefeated() ? "true" : "false")
             << ", \"stats\": {";
         bool first = true;
         for(const auto stat : helpers::enumRange<StatisticType>())

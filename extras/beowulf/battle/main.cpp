@@ -14,13 +14,13 @@
 #include "ai/beowulf/Beowulf.h"
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/random.h"
-#include "gameData/BuildingConsts.h"
-#include "helpers/EnumRange.h"
 #include "files.h"
+#include "helpers/EnumRange.h"
 #include "random/Random.h"
+#include "gameData/BuildingConsts.h"
 #include "s25util/StringConversion.h"
-#include "s25util/strAlgos.h"
 #include "s25util/System.h"
+#include "s25util/strAlgos.h"
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/args.hpp>
@@ -261,9 +261,10 @@ int main(int argc, char** argv)
                     bnw::cerr << "Invalid --beowulf-buildlocation-scope value" << std::endl;
                     return 1;
                 }
-                beowulfAI->setBuildLocationScope(scope == "military" ? beowulf::Beowulf::PlacementScope::Military :
-                                                 scope == "economy"  ? beowulf::Beowulf::PlacementScope::Economy :
-                                                                       beowulf::Beowulf::PlacementScope::All);
+                beowulfAI->setBuildLocationScope(scope == "military" ?
+                                                   beowulf::Beowulf::PlacementScope::Military :
+                                                   scope == "economy" ? beowulf::Beowulf::PlacementScope::Economy :
+                                                                        beowulf::Beowulf::PlacementScope::All);
                 beowulfAI->setExpansionGuardEnabled(expansionGuard == "on");
                 beowulfAI->setSupplyGuardEnabled(supplyGuard == "on");
                 if(options.count("beowulf-buildorder-model")
@@ -288,11 +289,12 @@ int main(int argc, char** argv)
         game.run(maxGF);
         const auto printTiming = [](const std::string& label, const HeadlessGame::FrameTiming& t) {
             bnw::cout << "  TIMING " << label << ": total " << static_cast<unsigned>(t.totalMs) << " ms, mean "
-                      << (t.frames ? t.totalMs / t.frames : 0.) << " ms/GF, max " << t.maxMs << " ms, GFs > 1/5/20 ms: "
-                      << t.over1ms << "/" << t.over5ms << "/" << t.over20ms << std::endl;
+                      << (t.frames ? t.totalMs / t.frames : 0.) << " ms/GF, max " << t.maxMs
+                      << " ms, GFs > 1/5/20 ms: " << t.over1ms << "/" << t.over5ms << "/" << t.over20ms << std::endl;
         };
         for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
-            printTiming("player " + std::to_string(playerId) + " (" + options["ai"].as<std::vector<std::string>>().at(playerId) + ")",
+            printTiming("player " + std::to_string(playerId) + " ("
+                          + options["ai"].as<std::vector<std::string>>().at(playerId) + ")",
                         game.getAITiming(playerId));
         printTiming("game logic", game.getGameTiming());
         for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
@@ -307,17 +309,18 @@ int main(int argc, char** argv)
                 for(const auto type : helpers::enumRange<BuildingType>())
                 {
                     if(bo.granted()[type])
-                        bnw::cout << " " << BUILDING_NAMES[type] << " " << bo.granted()[type] << "/"
-                                  << bo.spent()[type] << (bo.refunded()[type] ? " (refunded " + std::to_string(bo.refunded()[type]) + ")" : "") << ",";
+                        bnw::cout << " " << BUILDING_NAMES[type] << " " << bo.granted()[type] << "/" << bo.spent()[type]
+                                  << (bo.refunded()[type] ? " (refunded " + std::to_string(bo.refunded()[type]) + ")" :
+                                                            "")
+                                  << ",";
                 }
                 bnw::cout << std::endl;
             }
             if(beowulfAI->usesBuildLocationModel())
             {
                 const auto& pl = beowulfAI->getPlacement();
-                bnw::cout << "Beowulf player " << playerId << " placements: " << pl.numSelected()
-                          << " by the model, " << pl.numFallbacks() << " without a model spot (not built)"
-                          << std::endl;
+                bnw::cout << "Beowulf player " << playerId << " placements: " << pl.numSelected() << " by the model, "
+                          << pl.numFallbacks() << " without a model spot (not built)" << std::endl;
                 // Per type: tokens granted / spent and what happened to AIJH's feasible spots.
                 const auto& bo = beowulfAI->getBuildOrder();
                 for(const auto type : helpers::enumRange<BuildingType>())
@@ -325,7 +328,8 @@ int main(int argc, char** argv)
                     const auto& c = pl.perType()[type];
                     if(bo.granted()[type] || c.selected + c.noCandidates + c.notScored + c.allPending)
                         bnw::cout << "  TYPESTAT " << BUILDING_NAMES[type] << " granted " << bo.granted()[type]
-                                  << " spent " << bo.spent()[type] << " expired " << bo.expired()[type] << " infeasible " << bo.infeasible()[type] << " aijh_spots "
+                                  << " spent " << bo.spent()[type] << " expired " << bo.expired()[type]
+                                  << " infeasible " << bo.infeasible()[type] << " aijh_spots "
                                   << (c.selected + c.noCandidates + c.notScored + c.allPending) << " model_spot "
                                   << c.selected << " no_candidate " << c.noCandidates << std::endl;
                 }
