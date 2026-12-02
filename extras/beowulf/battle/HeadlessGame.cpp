@@ -124,10 +124,16 @@ void HeadlessGame::run(unsigned maxGF)
             }
         }
 
-        for(auto& player : players_)
-            player->runGF(em_.getCurrentGF(), isnfw);
+        for(unsigned i = 0; i < players_.size(); ++i)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            players_[i]->runGF(em_.getCurrentGF(), isnfw);
+            aiTiming_[i].add(std::chrono::steady_clock::now() - t0);
+        }
 
+        const auto tGame = std::chrono::steady_clock::now();
         game_.runGF();
+        gameTiming_.add(std::chrono::steady_clock::now() - tGame);
 
         updateStats(em_.getCurrentGF());
 

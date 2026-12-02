@@ -496,3 +496,20 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   - So it is more decisive in both directions, but no better overall.
 - **Next:** PPO on 6 maps at 250k GF from ppo2_i30. Metric weights are country 2 and military 2
   (country was 3, military 1), 24 games per iteration.
+
+### 2026-12-02: AI computing time per game frame
+`beowulf-battle` now prints `TIMING` lines: the time per AI player and for the game logic per GF
+(mean, max, and the number of frames over 1, 5 and 20 ms). Results on DUELL, 100k GF:
+
+| Match | Mean per GF | Max per GF | GFs > 20 ms |
+|---|---|---|---|
+| AIJH vs AIJH | 0.008–0.018 ms | 5–18 ms | 0 |
+| Beowulf vs AIJH (Beowulf) | 0.023 ms | 20 ms | 0 |
+| Beowulf vs Beowulf | 0.05–0.07 ms | 56–80 ms | 49–94 |
+
+- On average this is negligible: < 0.1 % of a 50 ms GF.
+- The spikes come from `ModelPlacement::select`, about 11 ms per placement. Breakdown:
+  - candidate search with a road check for each candidate: 59 %;
+  - candidate features: 31 %;
+  - network: 10 %.
+- The BuildOrder network takes about 1 s per game in total.

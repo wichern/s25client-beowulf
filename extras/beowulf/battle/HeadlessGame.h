@@ -11,6 +11,8 @@
 #include "ai/AIPlayer.h"
 #include "gameTypes/AIInfo.h"
 #include <boost/filesystem.hpp>
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <limits>
 #include <map>
@@ -70,6 +72,30 @@ private:
     GameWorld& world_;
     EventManager& em_;
     std::vector<std::unique_ptr<AIPlayer>> players_;
+
+public:
+    /// Wall time spent per game frame (AI players' runGF and the game logic), see printTiming.
+    struct FrameTiming
+    {
+        double totalMs = 0, maxMs = 0;
+        unsigned frames = 0, over1ms = 0, over5ms = 0, over20ms = 0;
+        void add(std::chrono::steady_clock::duration d)
+        {
+            const double ms = std::chrono::duration<double, std::milli>(d).count();
+            totalMs += ms;
+            maxMs = std::max(maxMs, ms);
+            ++frames;
+            over1ms += ms > 1;
+            over5ms += ms > 5;
+            over20ms += ms > 20;
+        }
+    };
+    const FrameTiming& getAITiming(unsigned playerId) const { return aiTiming_.at(playerId); }
+    const FrameTiming& getGameTiming() const { return gameTiming_; }
+
+private:
+    std::array<FrameTiming, MAX_PLAYERS> aiTiming_{};
+    FrameTiming gameTiming_;
 
     Replay replay_;
     boost::filesystem::path replayPath_;

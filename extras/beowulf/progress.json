@@ -317,6 +317,11 @@
       "status": "done"
     },
     {
+      "title": "Placement speed: check road connectivity only for the best-scored candidates (and cache candidates per GF)",
+      "why": "Beowulf vs Beowulf on DUELL, 100k GF: one placement takes ~11 ms on average, up to ~80 ms (AIJH's worst frame ~25 ms); 50-94 frames > 20 ms per player and game. Breakdown: candidate search with a road check per candidate 59 %, candidate features 31 %, network 10 %; BuildOrder network negligible (~1 s per game). In the real game the AI runs in the main thread, so these spikes are visible micro-stutters.",
+      "effort": "S"
+    },
+    {
       "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",
       "why": "ppomm_i60 installed: train score 0.41->0.48 (land 0.86->0.95), held-out 0.46->0.50 (land 0.93->0.98), two seed sets, no seed set worse. Roughly on par with AIJH now; military ratio still ~0.8.",
       "effort": "M",

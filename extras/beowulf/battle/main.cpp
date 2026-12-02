@@ -286,6 +286,15 @@ int main(int argc, char** argv)
 
         const unsigned maxGF = options["maxGF"].as<unsigned>();
         game.run(maxGF);
+        const auto printTiming = [](const std::string& label, const HeadlessGame::FrameTiming& t) {
+            bnw::cout << "  TIMING " << label << ": total " << static_cast<unsigned>(t.totalMs) << " ms, mean "
+                      << (t.frames ? t.totalMs / t.frames : 0.) << " ms/GF, max " << t.maxMs << " ms, GFs > 1/5/20 ms: "
+                      << t.over1ms << "/" << t.over5ms << "/" << t.over20ms << std::endl;
+        };
+        for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
+            printTiming("player " + std::to_string(playerId) + " (" + options["ai"].as<std::vector<std::string>>().at(playerId) + ")",
+                        game.getAITiming(playerId));
+        printTiming("game logic", game.getGameTiming());
         for(unsigned playerId = 0; playerId < ais.size(); ++playerId)
         {
             const auto* beowulfAI = dynamic_cast<const beowulf::Beowulf*>(&game.getAIPlayer(playerId));
