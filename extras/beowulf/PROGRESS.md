@@ -473,3 +473,26 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   That's within the noise, so nothing was installed and no protocol test was run.
 - With the same reward and the same opponent, PPO has stopped improving. The next levers are the
   military weakness (about 0.7 of AIJH) and different opponents (self-play league).
+
+### 2026-12-02: Military gap analysis, long games, and PPO at 250k GF
+- **Military placement is not the cause.** About 80 % of AIJH's military "spots" aren't buildable:
+  another military building is too close, and AIJH's own job fails there too. 360 of the 367
+  valid AIJH spots are in Beowulf's candidate list, so the old "no_candidate" statistic was
+  misleading.
+- **The cause is that PPO learned a shortcut that only pays off at 100k GF.** Mean counts at game
+  end, over 384 games:
+
+  | Model | Guardhouses | Fortresses | Mills | Bread | Generals |
+  |---|---|---|---|---|---|
+  | v5c | 3.3 | 4.1 | 4.6 | 32 | 19.7 |
+  | ppo2_i30 | 16.0 | 1.7 | 3.3 | 27 | 15.8 |
+  | ppomm_i60 | 17.1 | 1.6 | 0.7 | 5 | 15.4 |
+  | AIJH | ~7 | ~5.4 | ~4.2 | ~56 | ~21 |
+
+  - Iron ore piles up: 30 against 15 for AIJH.
+- **Long games** (400k GF, 64 games), v5c → ppomm_i60:
+  - score 0.30 → 0.34; land 0.52 → 0.48; military 0.67 → 0.46;
+  - outright wins for Beowulf 2 → 9, for AIJH 21 → 24.
+  - So it is more decisive in both directions, but no better overall.
+- **Next:** PPO on 6 maps at 250k GF from ppo2_i30. Metric weights are country 2 and military 2
+  (country was 3, military 1), 24 games per iteration.
