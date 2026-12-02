@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "ai/beowulf/BuildHistory.h"
 #include "ai/beowulf/Observation.h"
 
 #include "gameTypes/BuildingType.h"
@@ -33,6 +34,13 @@ class GameObserver
     static constexpr unsigned MaxRecruits = 200;
     static constexpr unsigned MaxEnemyMilitary = 100;
     static constexpr unsigned MaxFlagDistance = 10;
+    // V7
+    static constexpr unsigned TrendSteps = 10; // statistic steps (30 s each) for production and trends
+    static constexpr unsigned MaxProducedGoods = 300;
+    static constexpr unsigned MaxGfSinceOrder = 20000;
+    static constexpr unsigned MaxLostSpotSize = 20;
+    /// Sum over the spots within this radius of the building qualities a building would remove.
+    static constexpr unsigned BlockedSpotsRadius = 2;
 
     static constexpr unsigned MaxEarlyGameDurationGf =
       100000; // after this GF, we consider the game to be in the "late" phase
@@ -84,6 +92,9 @@ public:
                  FeatureVersion featureVersion = FeatureVersion::V5);
 
     FeatureVersion getFeatureVersion() const { return featureVersion_; }
+    /// Build history of the observed player (V7 "time since last order"); without one every type counts
+    /// as never ordered.
+    void setBuildHistory(const BuildHistory* history) { buildHistory_ = history; }
     virtual ~GameObserver() = default;
 
     // Create an observation we can use to determine the best build location for a given building type.
@@ -105,6 +116,8 @@ private:
     void fillPlayerMilitary(Observation& result) const;
     void fillPlayerEconomy(Observation& result) const;
     void fillPlayerTerritory(Observation& result) const;
+    /// V7: production of the last minutes, land/military trends, time since the last order per type.
+    void fillPlayerTrends(Observation& result) const;
 
     void fillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const;
 
@@ -160,6 +173,7 @@ private:
     uint8_t playerId_;
     unsigned gf_;
     FeatureVersion featureVersion_;
+    const BuildHistory* buildHistory_ = nullptr;
     mutable std::unique_ptr<Positions> positions_;
     mutable std::vector<uint8_t> nodeInfo_;
     mutable std::vector<uint8_t> walkableEdges_; // 0 = unknown, 1 = no, 2 = yes

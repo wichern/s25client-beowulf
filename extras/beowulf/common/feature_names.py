@@ -150,10 +150,25 @@ def _economy_names(version: int) -> List[str]:
     return names + ["idle_buildings", "idle_mines"] if version >= 6 else names
 
 
+# GamePlayer::increaseMerchandiseStatistic categories (NUM_STAT_MERCHANDISE_TYPES).
+MERCHANDISE_STATS: List[str] = ["Wood", "Boards", "Stones", "Food", "Water", "Beer", "Coal", "IronOre", "Gold",
+                                "Iron", "Coins", "Tools", "Weapons", "Boats"]
+
+
+def _trend_names(version: int) -> List[str]:
+    """V7: GameObserver::fillPlayerTrends."""
+    if version < 7:
+        return []
+    return ([f"produced_5min[{m}]" for m in MERCHANDISE_STATS]
+            + ["trend_land_own", "trend_land_enemy", "trend_military_own", "trend_military_enemy"]
+            + [f"gf_since_order[{b}]" for b in VALID_BUILDING_TYPES])
+
+
 def build_order_names(version: int = 5) -> List[str]:
     """BuildOrder global features of the given FeatureVersion."""
     return (_generic_names(version) + _inventory_names(version) + player_buildings_names()
-            + player_territory_names() + _military_names(version) + _economy_names(version))
+            + player_territory_names() + _military_names(version) + _economy_names(version)
+            + _trend_names(version))
 
 
 def build_location_global_names(version: int = 5) -> List[str]:
@@ -170,4 +185,4 @@ def build_location_candidate_names(version: int = 5) -> List[str]:
         "distance_to_border", "distance_to_nearest_enemy_military",
         "distance_to_nearest_enemy_catapult", "distance_to_nearest_own_military", "military_land_gain",
         "distance_to_own_flag", "wasted_spot_size",
-    ]
+    ] + (["blocked_spot_size", "needs_input", "distance_to_suppliers"] if version >= 7 else [])

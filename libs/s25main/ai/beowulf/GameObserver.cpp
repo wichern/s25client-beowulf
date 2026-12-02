@@ -9,6 +9,7 @@
 #include "addons/const_addons.h"
 #include "ai/AIInterface.h"
 #include "ai/AIPlayer.h"
+#include "ai/beowulf/BQCalculatorPreview.h"
 #include "ai/beowulf/BuildLocations.h"
 #include "ai/beowulf/Helper.h"
 #include "buildings/noBuilding.h"
@@ -50,6 +51,16 @@ std::vector<BuildingType> getBuildingsExpectingGood(GoodType good)
     std::vector<BuildingType> result;
     for(BuildingType bt : helpers::enumRange<BuildingType>())
         if(helpers::contains(BLD_WORK_DESC[bt].waresNeeded, good))
+            result.push_back(bt);
+    return result;
+}
+
+std::vector<BuildingType> getBuildingsProducingGood(GoodType good)
+{
+    std::vector<BuildingType> result;
+    for(BuildingType bt : helpers::enumRange<BuildingType>())
+        if(holds_alternative<GoodType>(BLD_WORK_DESC[bt].producedWare)
+           && get<GoodType>(BLD_WORK_DESC[bt].producedWare) == good)
             result.push_back(bt);
     return result;
 }
@@ -119,6 +130,8 @@ Observation GameObserver::observeBuildOrder() const
     fillPlayerTerritory(result);
     fillPlayerMilitary(result);
     fillPlayerEconomy(result);
+    if(featureVersion_ >= FeatureVersion::V7)
+        fillPlayerTrends(result);
 
     result.numCandidates = 0;
     result.candidateFeatureDim = 0;
@@ -609,6 +622,103 @@ void GameObserver::fillBuildLocationsCandidateStateV6(Observation& result, const
     const unsigned neededRank = sizeRank(BUILDING_SIZE[type]);
     result.candidates.push_back(
       spotRank > neededRank && neededRank > 0 ? static_cast<float>(spotRank - neededRank) / 2.f : 0.f);
+    if(featureVersion_ < FeatureVersion::V7)
+        return;
+
+    // V7: building qualities the building would take from the spots around it (compact building). Mine
+    // spots don't count (rank 0).
+    {
+        const BuildingQuality ownBq = BUILDING_SIZE[type];
+        const BQCalculatorPreview bqc(world, pt, ownBq == BuildingQuality::Mine ? BuildingQuality::Hut : ownBq);
+        unsigned lost = 0;
+        for(const MapPoint& nb : world.getPointsInRadius(pt, BlockedSpotsRadius))
+        {
+            if(nb == pt)
+                continue;
+            const unsigned before = sizeRank(world.getBQ(nb, playerId_));
+            if(before == 0)
+                continue;
+            const unsigned after =
+              std::min(before, sizeRank(bqc(nb, [&](const MapPoint& pos) { return world.isOnRoad(pos); })));
+            lost += before - after;
+        }
+        result.candidates.push_back(normalizeLog(lost, MaxLostSpotSize));
+    }
+
+    // V7: distance to the suppliers of the input wares (mean over the wares; warehouses supply all).
+    const auto& waresNeeded = BLD_WORK_DESC[type].waresNeeded;
+    if(waresNeeded.empty())
+    {
+        result.candidates.push_back(0.f);
+        result.candidates.push_back(1.f);
+    } else
+    {
+        float sum = 0.f;
+        for(unsigned i = 0; i < waresNeeded.size(); ++i)
+        {
+            const GoodType good = waresNeeded[i];
+            const unsigned distance = std::min(distanceToNearest(pt, playerId_, getBuildingsProducingGood(good)),
+                                               distanceToNearestOf(pt, positions.ownWarehouses));
+            sum += normalizeLog(distance, MaxDistanceV6);
+        }
+        result.candidates.push_back(1.f);
+        result.candidates.push_back(sum / static_cast<float>(waresNeeded.size()));
+    }
+}
+
+void GameObserver::fillPlayerTrends(Observation& result) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+    // The 15-minute statistic holds one entry per 30 s step; entries before the game start are 0.
+    const auto valueBefore = [](const GamePlayer::Statistic& stat, StatisticType type, unsigned steps) {
+        return stat.data[type][(stat.currentIndex + NUM_STAT_STEPS - steps) % NUM_STAT_STEPS];
+    };
+    const GamePlayer::Statistic& own = player.getStatistic(StatisticTime::T15Minutes);
+
+    // Goods produced in the last TrendSteps steps, per statistic category (wood, boards, stones, food,
+    // water, beer, coal, iron ore, gold, iron, coins, tools, weapons, boats).
+    for(unsigned i = 0; i < NUM_STAT_MERCHANDISE_TYPES; ++i)
+    {
+        unsigned produced = 0;
+        for(unsigned step = 0; step < TrendSteps; ++step)
+            produced += own.merchandiseData[i][(own.currentIndex + NUM_STAT_STEPS - step) % NUM_STAT_STEPS];
+        result.global.push_back(normalizeLog(produced, MaxProducedGoods));
+    }
+
+    // Relative change of land and military over the last TrendSteps steps, own and of the strongest enemy.
+    const auto trend = [&](const GamePlayer::Statistic& stat, StatisticType type) {
+        const float now = static_cast<float>(valueBefore(stat, type, 0));
+        const float before = static_cast<float>(valueBefore(stat, type, TrendSteps));
+        return std::clamp((now - before) / std::max(before, 10.f), -1.f, 1.f);
+    };
+    const GamePlayer* strongestEnemy = nullptr;
+    for(unsigned otherId = 0; otherId < world.getNumPlayers(); ++otherId)
+    {
+        const GamePlayer& other = world.getPlayer(otherId);
+        if(otherId == playerId_ || !other.isUsed() || other.isDefeated() || player.isAlly(otherId))
+            continue;
+        if(!strongestEnemy
+           || other.getStatisticCurrentValue(StatisticType::Country)
+                > strongestEnemy->getStatisticCurrentValue(StatisticType::Country))
+            strongestEnemy = &other;
+    }
+    for(const StatisticType type : {StatisticType::Country, StatisticType::Military})
+    {
+        result.global.push_back(trend(own, type));
+        result.global.push_back(strongestEnemy ? trend(strongestEnemy->getStatistic(StatisticTime::T15Minutes), type) :
+                                                 0.f);
+    }
+
+    // Time since the last building site of each type (1 = never / long ago).
+    for(const auto bt : helpers::enumRange<BuildingType>())
+    {
+        if(!BuildingProperties::isValid(bt))
+            continue;
+        const unsigned last = buildHistory_ ? buildHistory_->lastSiteGf(bt) : BuildHistory::Never;
+        result.global.push_back(last == BuildHistory::Never || last > gf_ ? 1.f :
+                                                                            normalizeLog(gf_ - last, MaxGfSinceOrder));
+    }
 }
 
 const GameObserver::Positions& GameObserver::getPositions() const

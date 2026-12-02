@@ -3,43 +3,43 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "ai/beowulf/Beowulf.h"
+#include "EventManager.h"
 #include "RttrConfig.h"
 #include "ai/AIInterface.h"
 #include "ai/random.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
 #include "notifications/BuildingNote.h"
-#include "EventManager.h"
 #include "world/GameWorld.h"
 #include "gameData/BuildingProperties.h"
 
 namespace beowulf {
 
 namespace {
-/// The buildings AIJH's planner also places around military buildings, not only around warehouses
-/// (the resource gatherers at the start of AIPlayerJH::planNewBuildings' list).
-bool isPlacedAroundMilitary(BuildingType type)
-{
-    switch(type)
+    /// The buildings AIJH's planner also places around military buildings, not only around warehouses
+    /// (the resource gatherers at the start of AIPlayerJH::planNewBuildings' list).
+    bool isPlacedAroundMilitary(BuildingType type)
     {
-        case BuildingType::HarborBuilding:
-        case BuildingType::Shipyard:
-        case BuildingType::Sawmill:
-        case BuildingType::Forester:
-        case BuildingType::Farm:
-        case BuildingType::Fishery:
-        case BuildingType::Woodcutter:
-        case BuildingType::Quarry:
-        case BuildingType::GoldMine:
-        case BuildingType::IronMine:
-        case BuildingType::CoalMine:
-        case BuildingType::GraniteMine:
-        case BuildingType::Hunter:
-        case BuildingType::Charburner:
-        case BuildingType::Storehouse: return true;
-        default: return false;
+        switch(type)
+        {
+            case BuildingType::HarborBuilding:
+            case BuildingType::Shipyard:
+            case BuildingType::Sawmill:
+            case BuildingType::Forester:
+            case BuildingType::Farm:
+            case BuildingType::Fishery:
+            case BuildingType::Woodcutter:
+            case BuildingType::Quarry:
+            case BuildingType::GoldMine:
+            case BuildingType::IronMine:
+            case BuildingType::CoalMine:
+            case BuildingType::GraniteMine:
+            case BuildingType::Hunter:
+            case BuildingType::Charburner:
+            case BuildingType::Storehouse: return true;
+            default: return false;
+        }
     }
-}
 } // namespace
 
 Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const AI::Level level)
@@ -47,9 +47,12 @@ Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const A
 {
     buildOrder_.load(getDefaultBuildOrderModelPath());
     placement_.load(getDefaultBuildLocationModelPath());
+    buildOrder_.setBuildHistory(&buildHistory_);
     subBuildingNotes_ = gwb.getNotifications().subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
         if(note.player != playerId)
             return;
+        if(note.type == BuildingNote::BuildingSiteAdded)
+            buildHistory_.onSiteAdded(note.bld, getWorld().getEvMgr().getCurrentGF());
         const auto it = orderedSites_.find(note.pos);
         if(it == orderedSites_.end())
             return;

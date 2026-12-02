@@ -6,10 +6,10 @@
 
 #include "ai/aijh/AIPlayerJH.h"
 #include "ai/beowulf/ExpansionGuard.h"
+#include "ai/beowulf/Helper.h"
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/ModelPlacement.h"
 #include "ai/beowulf/SupplyGuard.h"
-#include "ai/beowulf/Helper.h"
 #include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
@@ -84,6 +84,7 @@ public:
     bool usesBuildLocationModel() const { return useBuildLocationModel_ && placement_.isLoaded(); }
     /// Diagnostics: build tokens and placements so far.
     const ModelBuildOrder& getBuildOrder() const { return buildOrder_; }
+    const BuildHistory& getBuildHistory() const { return buildHistory_; }
     const ModelPlacement& getPlacement() const { return placement_; }
 
 protected:
@@ -107,6 +108,7 @@ private:
     Subscription subBuildingNotes_;
 
     ModelBuildOrder buildOrder_;
+    BuildHistory buildHistory_;
     ModelPlacement placement_;
     bool useBuildOrderModel_ = true;
     bool useBuildLocationModel_ = true;

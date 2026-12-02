@@ -90,6 +90,7 @@ public:
             if(!player.isUsed() || player.isDefeated())
                 continue;
             beowulf::GameObserver observer(world, playerId, curGF, featureVersion_);
+            observer.setBuildHistory(&buildHistory(playerId));
             pending.obs = observer.observeBuildOrder();
             pending.gf = curGF;
         }
@@ -129,6 +130,7 @@ public:
         } else
         {
             beowulf::GameObserver observer(game_->world_, playerId, curGF, featureVersion_);
+            observer.setBuildHistory(&buildHistory(playerId));
             pc.buildOrderObs = observer.observeBuildOrder();
             pc.buildOrderGf = curGF;
         }
@@ -176,7 +178,8 @@ public:
 
     void onBuildingNote(const BuildingNote& note, unsigned curGF) override
     {
-        RTTR_UNUSED(curGF);
+        if(note.type == BuildingNote::BuildingSiteAdded)
+            buildHistory(note.player).onSiteAdded(note.bld, curGF);
         if(pendingCommand_ && note.type == BuildingNote::BuildingSiteAdded && note.player == pendingCommand_->player
            && note.pos == pendingCommand_->point)
             pendingCommand_->succeeded = true;
@@ -295,6 +298,14 @@ private:
 
     DatasetWriter& datasetWriter_;
     beowulf::FeatureVersion featureVersion_;
+    /// Per player, like beowulf::Beowulf's (V7 "time since last order").
+    std::vector<beowulf::BuildHistory> buildHistories_;
+    beowulf::BuildHistory& buildHistory(unsigned playerId)
+    {
+        if(playerId >= buildHistories_.size())
+            buildHistories_.resize(playerId + 1);
+        return buildHistories_[playerId];
+    }
 };
 
 int main(int argc, char** argv)

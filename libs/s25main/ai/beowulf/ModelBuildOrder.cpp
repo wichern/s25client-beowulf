@@ -32,7 +32,8 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
     if(gf % decisionIntervalGf_ != 0 || !model_.isLoaded())
         return newTypes;
 
-    const GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    observer.setBuildHistory(buildHistory_);
     Observation obs = observer.observeBuildOrder();
     const std::vector<float> scores = model_.score(obs);
     if(scores.empty())

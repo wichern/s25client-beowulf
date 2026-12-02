@@ -365,6 +365,11 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
     // The value input is a BuildOrder observation in the BuildOrder model's layout.
     const beowulf::FeatureVersion valueFeatureVersion = beowulfAI->getBuildOrder().getFeatureVersion();
+    const auto observeValueGlobal = [&](unsigned gf) {
+        beowulf::GameObserver observer(world, me, gf, valueFeatureVersion);
+        observer.setBuildHistory(&beowulfAI->getBuildHistory());
+        return observer.observeBuildOrder().global;
+    };
 
     EpisodeRecord record;
     beowulf::EconomyMetricsTracker metricsTracker(static_cast<unsigned>(playerInfos.size()));
@@ -382,10 +387,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             step.action = decision.action;
             step.buildingType = step.kind == 1 ? static_cast<int>(decision.buildingType) : -1;
             // The value input of every step is the BuildOrder global of the current state.
-            step.valueGlobal =
-              step.kind == 0 ?
-                step.global :
-                beowulf::GameObserver(world, me, decision.gf, valueFeatureVersion).observeBuildOrder().global;
+            step.valueGlobal = step.kind == 0 ? step.global : observeValueGlobal(decision.gf);
             metricsTracker.update(world);
             step.metrics = metricsTracker.get(world, me);
             record.steps.push_back(std::move(step));
@@ -424,7 +426,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     record.gf = em.getCurrentGF();
     metricsTracker.update(world);
     record.finalMetrics = metricsTracker.get(world, me);
-    record.finalGlobal = beowulf::GameObserver(world, me, record.gf, valueFeatureVersion).observeBuildOrder().global;
+    record.finalGlobal = observeValueGlobal(record.gf);
     for(unsigned id = 0; id < world.getNumPlayers(); ++id)
     {
         if(id != me)
