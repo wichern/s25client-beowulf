@@ -446,3 +446,10 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   (0.77 → 1.02).
 - **Losses:** Vulkan2 (score 0.44 → 0.27) and Suempfe (land 0.90 → 0.83).
 - **Next:** PPO on all 6 training maps, starting from ppo2_i30, with the same settings.
+
+### 2026-12-02: Multi-map PPO (6 training maps, from ppo2_i30)
+- 60 iterations × 36 games; the run was interrupted once by a shutdown and resumed from its
+  checkpoint.
+- Runtime land ratio across all 6 maps (48 games per evaluation): 0.82 (init), 0.87, 0.82, 0.84,
+  0.85, 0.88, 0.90. It rises slowly; there's no overshoot as in v2.
+- Next: frozen protocol for iteration 60, on both seed sets (job `eval-ppomm`).
