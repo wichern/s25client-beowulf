@@ -141,6 +141,7 @@ void DatasetWriter::finishBuildLocation(const boost::filesystem::path& output_di
     j["settings"] = settingsToJson(settings);
     j["metadata"]["num_samples"] = numSamples;
     j["metadata"]["global_size"] = globalSize;
+    j["metadata"]["feature_version"] = featureVersion_;
     j["metadata"]["candidate_feature_dim"] = candidateFeatureDim;
     j["metadata"]["max_candidates"] = maxCandidates;
     // Decisions without a sample (chosen point not among the candidates), indexed by BuildingType.
@@ -208,6 +209,7 @@ void DatasetWriter::finishBuildOrder(const boost::filesystem::path& output_direc
     j["settings"] = settingsToJson(settings);
     j["metadata"]["num_samples"] = numSamples;
     j["metadata"]["global_size"] = globalSize;
+    j["metadata"]["feature_version"] = featureVersion_;
     j["metadata"]["num_classes"] = beowulf::BuildOrderNoOpIndex + 1;
     j["metadata"]["noop_label"] = beowulf::BuildOrderNoOpIndex;
     j["metadata"]["decision_interval_gf"] = beowulf::BuildOrderDecisionIntervalGf;

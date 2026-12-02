@@ -55,6 +55,8 @@ public:
     ~DatasetWriter() = default;
 
     void begin();
+    /// Observation layout (beowulf::FeatureVersion), stored in the .json metadata.
+    void setFeatureVersion(unsigned featureVersion) { featureVersion_ = featureVersion; }
     void addBuildLocationSample(BuildingType type, const beowulf::Observation& obs, unsigned chosenCandidateIndex,
                                 unsigned gf, unsigned playerId);
     /// Record one step of the metrics time series: 'metrics' holds numPlayers * NumEconomyMetrics
@@ -112,5 +114,6 @@ private:
     helpers::EnumArray<unsigned, BuildingType> droppedBuildLocationSamples_{};
 
     void writeMetrics(const std::string& npzFile) const;
+    unsigned featureVersion_ = 5;
     void addMetricsMetadata(nlohmann::json& j) const;
 };

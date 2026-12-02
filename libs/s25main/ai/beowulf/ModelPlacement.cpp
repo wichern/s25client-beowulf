@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "ai/beowulf/ModelPlacement.h"
+#include "EventManager.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/random.h"
-#include "EventManager.h"
 #include "world/GameWorld.h"
 #include <algorithm>
 #include <numeric>
@@ -15,11 +15,11 @@ namespace beowulf {
 std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned char playerId, BuildingType type)
 {
     const unsigned gf = world.getEvMgr().getCurrentGF();
-    recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
-                                 [gf](const auto& entry) { return entry.second + PendingGf < gf; }),
-                  recent_.end());
+    recent_.erase(
+      std::remove_if(recent_.begin(), recent_.end(), [gf](const auto& entry) { return entry.second + PendingGf < gf; }),
+      recent_.end());
 
-    const GameObserver observer(world, playerId, gf);
+    const GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
     std::vector<MapPoint> candidatePoints;
     const Observation obs = observer.observeBuildLocations(type, &candidatePoints);
     if(candidatePoints.empty())

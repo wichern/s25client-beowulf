@@ -61,8 +61,9 @@ const char* aiTypeName(AI::Type type)
 class ReplaySimulatorBuildLocationObserver : public ReplaySimulator
 {
 public:
-    ReplaySimulatorBuildLocationObserver(const bfs::path& replayPath, DatasetWriter& datasetWriter)
-        : ReplaySimulator(replayPath), datasetWriter_(datasetWriter)
+    ReplaySimulatorBuildLocationObserver(const bfs::path& replayPath, DatasetWriter& datasetWriter,
+                                         beowulf::FeatureVersion featureVersion)
+        : ReplaySimulator(replayPath), datasetWriter_(datasetWriter), featureVersion_(featureVersion)
     {}
 
     // Build-order samples mirror Beowulf's decision loop: every BuildOrderDecisionIntervalGf GFs, each
@@ -88,7 +89,7 @@ public:
             const GamePlayer& player = world.getPlayer(playerId);
             if(!player.isUsed() || player.isDefeated())
                 continue;
-            beowulf::GameObserver observer(world, playerId, curGF);
+            beowulf::GameObserver observer(world, playerId, curGF, featureVersion_);
             pending.obs = observer.observeBuildOrder();
             pending.gf = curGF;
         }
@@ -127,14 +128,14 @@ public:
             pc.inInterval = true;
         } else
         {
-            beowulf::GameObserver observer(game_->world_, playerId, curGF);
+            beowulf::GameObserver observer(game_->world_, playerId, curGF, featureVersion_);
             pc.buildOrderObs = observer.observeBuildOrder();
             pc.buildOrderGf = curGF;
         }
 
         // Same candidate search as Beowulf (around all warehouses and border military buildings),
         // independent of the chosen point.
-        beowulf::GameObserver observer(game_->world_, playerId, curGF);
+        beowulf::GameObserver observer(game_->world_, playerId, curGF, featureVersion_);
         std::vector<MapPoint> buildLocationPoints;
         pc.locationObs = observer.observeBuildLocations(pc.type, &buildLocationPoints);
         const auto it = std::find(buildLocationPoints.begin(), buildLocationPoints.end(), pc.point);
@@ -293,6 +294,7 @@ private:
     };
 
     DatasetWriter& datasetWriter_;
+    beowulf::FeatureVersion featureVersion_;
 };
 
 int main(int argc, char** argv)
@@ -302,6 +304,7 @@ int main(int argc, char** argv)
 
     std::string replayPath;
     std::string outDirArg;
+    unsigned featureVersion = static_cast<unsigned>(beowulf::FeatureVersion::V5);
 
     po::options_description desc("Allowed options");
     // clang-format off
@@ -312,6 +315,8 @@ int main(int argc, char** argv)
         ("out-dir", po::value<std::string>(&outDirArg),
          "Directory to create build_location_dataset/ and build_order_dataset/ in "
          "(default: RTTR's prefix/working directory)")
+        ("feature-version", po::value<unsigned>(&featureVersion)->default_value(featureVersion),
+         "Observation layout (beowulf::FeatureVersion: 5 or 6)")
         ;
     // clang-format on
 
@@ -358,8 +363,15 @@ int main(int argc, char** argv)
 
         RTTRCONFIG.init();
 
+        if(!beowulf::isSupportedFeatureVersion(featureVersion))
+        {
+            bnw::cerr << "Unsupported --feature-version " << featureVersion << '\n';
+            return 1;
+        }
         DatasetWriter datasetWriter;
-        ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.expandPath(replayPath), datasetWriter);
+        datasetWriter.setFeatureVersion(featureVersion);
+        ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.expandPath(replayPath), datasetWriter,
+                                                       static_cast<beowulf::FeatureVersion>(featureVersion));
 
         datasetWriter.begin();
         simulator.run();

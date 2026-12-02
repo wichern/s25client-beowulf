@@ -121,3 +121,53 @@ def build_location_candidate_feature_names() -> List[str]:
         "distance_to_border", "distance_to_nearest_enemy_military",
         "distance_to_nearest_enemy_catapult", "distance_to_nearest_military", "military_land_gain",
     ]
+
+
+# --- FeatureVersion V6 (GameObserver with beowulf::FeatureVersion::V6) ---------------------------------
+# Same blocks as V5 with fixes (see GameObserver.cpp); the functions below take the version.
+SHIELD_GOODS = {"ShieldRomans", "ShieldVikings", "ShieldAfricans", "ShieldJapanese"}
+
+
+def _generic_names(version: int) -> List[str]:
+    names = generic_global_state_names()
+    return names + ["gf_progress_long"] if version >= 6 else names
+
+
+def _inventory_names(version: int) -> List[str]:
+    if version < 6:
+        return player_inventory_names()
+    goods = [f"inventory_good[{name}]" for name in GOOD_TYPES if name not in SHIELD_GOODS]
+    return goods + ["inventory_good[Shields]"] + [f"inventory_job[{name}]" for name in JOB_TYPES]
+
+
+def _military_names(version: int) -> List[str]:
+    names = player_military_names()
+    return names + ["missing_troops", "possible_recruits", "enemy_military_visible"] if version >= 6 else names
+
+
+def _economy_names(version: int) -> List[str]:
+    names = player_economy_names()
+    return names + ["idle_buildings", "idle_mines"] if version >= 6 else names
+
+
+def build_order_names(version: int = 5) -> List[str]:
+    """BuildOrder global features of the given FeatureVersion."""
+    return (_generic_names(version) + _inventory_names(version) + player_buildings_names()
+            + player_territory_names() + _military_names(version) + _economy_names(version))
+
+
+def build_location_global_names(version: int = 5) -> List[str]:
+    return _generic_names(version) + _inventory_names(version) + ["build_locations_sum", "build_locations_size"]
+
+
+def build_location_candidate_names(version: int = 5) -> List[str]:
+    if version < 6:
+        return build_location_candidate_feature_names()
+    return [
+        "distance_to_hq", "distance_to_nearest_same_type", "has_consumer", "distance_to_nearest_consumer",
+        "distance_to_nearest_warehouse", "distance_to_nearest_farm", "available_resources",
+        "fogged_count", "owned_territory", "enemy_territory", "distance_to_enemy",
+        "distance_to_border", "distance_to_nearest_enemy_military",
+        "distance_to_nearest_enemy_catapult", "distance_to_nearest_own_military", "military_land_gain",
+        "distance_to_own_flag", "wasted_spot_size",
+    ]

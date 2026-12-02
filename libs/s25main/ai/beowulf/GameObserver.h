@@ -12,6 +12,7 @@
 #include "gameTypes/Resource.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 class GameWorld;
@@ -21,6 +22,18 @@ namespace beowulf {
 // Collects the current game state for a given player and GF and provides it in a format that can be used by the AI
 class GameObserver
 {
+    // V6 caps. Distances and counts are normalized logarithmically (normalizeLog), so the near range
+    // keeps its resolution while far values still differ (V5 saturated many of them).
+    static constexpr unsigned MaxGameDurationGf = 400000;
+    static constexpr unsigned MaxDistanceV6 = 128;
+    static constexpr unsigned MaxTerritoryObjectCountV6 = 3000;
+    static constexpr unsigned MaxTerritoryResourceAmountV6 = 30000;
+    static constexpr unsigned MaxBuildLocationsPerQualityV6 = 3000;
+    static constexpr unsigned MaxMissingTroops = 200;
+    static constexpr unsigned MaxRecruits = 200;
+    static constexpr unsigned MaxEnemyMilitary = 100;
+    static constexpr unsigned MaxFlagDistance = 10;
+
     static constexpr unsigned MaxEarlyGameDurationGf =
       100000; // after this GF, we consider the game to be in the "late" phase
     static constexpr unsigned MaxDistanceToHQ =
@@ -67,7 +80,10 @@ class GameObserver
     static constexpr unsigned EnemyMilitaryNearbyDistance = 20;
 
 public:
-    GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf);
+    GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf,
+                 FeatureVersion featureVersion = FeatureVersion::V5);
+
+    FeatureVersion getFeatureVersion() const { return featureVersion_; }
     virtual ~GameObserver() = default;
 
     // Create an observation we can use to determine the best build location for a given building type.
@@ -102,6 +118,17 @@ private:
 
     unsigned distanceToNearest(const MapPoint& pt, uint8_t playerId,
                                const std::vector<BuildingType>& buildingTypes) const;
+    /// V6: unlike distanceToNearest, also covers warehouses and military buildings.
+    unsigned distanceToNearestOf(const MapPoint& pt, const std::vector<MapPoint>& positions) const;
+    /// V6 candidate features (appended after the V5 ones).
+    void fillBuildLocationsCandidateStateV6(Observation& result, const MapPoint& pt, BuildingType type) const;
+    /// Positions collected once per observer (V6): own warehouses and military buildings, visible enemy
+    /// military buildings and catapults.
+    struct Positions
+    {
+        std::vector<MapPoint> ownWarehouses, ownMilitary, enemyMilitary, enemyCatapults;
+    };
+    const Positions& getPositions() const;
 
     unsigned availableResources(const MapPoint& pt, BuildingType type) const;
     unsigned availableResources(const MapPoint& pt, ResourceType type, unsigned radius) const;
@@ -123,6 +150,7 @@ private:
         NodeMilitaryBuilding = 1 << 2,
         NodeEnemyMilitaryBuilding = 1 << 3,
         NodeEnemyCatapult = 1 << 4,
+        NodeOwnFlag = 1 << 5,
     };
     uint8_t getNodeInfo(const MapPoint& pt) const;
     /// PathConditionHuman: can a person walk from pt in dir (cached per observation, see nodeInfo_).
@@ -131,6 +159,8 @@ private:
     const GameWorld& world_;
     uint8_t playerId_;
     unsigned gf_;
+    FeatureVersion featureVersion_;
+    mutable std::unique_ptr<Positions> positions_;
     mutable std::vector<uint8_t> nodeInfo_;
     mutable std::vector<uint8_t> walkableEdges_; // 0 = unknown, 1 = no, 2 = yes
     mutable std::vector<unsigned> stoneSeen_;    // availableStones: point already counted in this call

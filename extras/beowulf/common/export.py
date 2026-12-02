@@ -64,12 +64,23 @@ def load_model(model, path_prefix: str, global_dim: int, candidate_dim: int):
             model.embed.weight.copy_(torch.from_numpy(np.load(path_prefix + ".npz")["embed"]))
 
 
-def _write_bin(model, path: str, global_dim: int, candidate_dim: int):
+def _write_header(f, magic: bytes, feature_version: int):
+    """Magic and format version. Version 1 (no feature_version field) is kept for V5 models, so their
+    files stay byte-identical; version 2 adds the observation layout (beowulf::FeatureVersion)."""
+    f.write(magic)
+    if feature_version == 5:
+        f.write(struct.pack("<I", 1))
+    else:
+        f.write(struct.pack("<II", 2, int(feature_version)))
+
+
+def _write_bin(model, path: str, global_dim: int, candidate_dim: int, feature_version: int = 5):
     """Dependency-free little-endian model format for the C++ inference (BuildLocationModel).
 
     Layout (all little-endian):
         char[4]  magic = "BWLF"
-        uint32   version = 1
+        uint32   version = 1 (V5 features) or 2
+        [uint32  feature_version, only in version 2]
         uint32   flags        (bit0 = use_embed)
         uint32   global_dim
         uint32   candidate_dim
@@ -86,8 +97,7 @@ def _write_bin(model, path: str, global_dim: int, candidate_dim: int):
     num_bt = int(model.embed.num_embeddings) if use_embed else 0
 
     with open(path, "wb") as f:
-        f.write(b"BWLF")
-        f.write(struct.pack("<I", 1))
+        _write_header(f, b"BWLF", feature_version)
         f.write(struct.pack("<I", 1 if use_embed else 0))
         f.write(struct.pack("<I", int(global_dim)))
         f.write(struct.pack("<I", int(candidate_dim)))
@@ -107,7 +117,7 @@ def _write_bin(model, path: str, global_dim: int, candidate_dim: int):
 
 
 def export_model(model, path_prefix: str, global_dim: int, candidate_dim: int,
-                 extra_meta: Optional[dict] = None):
+                 extra_meta: Optional[dict] = None, feature_version: int = 5):
     """Export the model to <prefix>.npz, <prefix>.json and <prefix>.bin.
 
     - .npz/.json: for Python-side inspection and the numpy reference forward.
@@ -137,13 +147,14 @@ def export_model(model, path_prefix: str, global_dim: int, candidate_dim: int,
         "use_embed": bool(model.use_embed),
         "embed_dim": int(model.embed.embedding_dim) if model.use_embed else 0,
         "input_order": "global++candidate" + ("++embed" if model.use_embed else ""),
+        "feature_version": int(feature_version),
     }
     if extra_meta:
         meta.update(extra_meta)
     with open(path_prefix + ".json", "w") as f:
         json.dump(meta, f, indent=2)
 
-    _write_bin(model, path_prefix + ".bin", global_dim, candidate_dim)
+    _write_bin(model, path_prefix + ".bin", global_dim, candidate_dim, feature_version)
 
 
 def numpy_forward(npz_path, meta_path, global_feats, candidates, building_type=None):
@@ -169,12 +180,13 @@ def numpy_forward(npz_path, meta_path, global_feats, candidates, building_type=N
     return x.reshape(-1)
 
 
-def _write_buildorder_bin(model, path: str, global_dim: int, num_building_types: int):
+def _write_buildorder_bin(model, path: str, global_dim: int, num_building_types: int, feature_version: int = 5):
     """Dependency-free little-endian model format for the C++ inference (BuildOrderModel).
 
     Layout (all little-endian):
         char[4]  magic = "BWBO"
-        uint32   version = 1
+        uint32   version = 1 (V5 features) or 2
+        [uint32  feature_version, only in version 2]
         uint32   global_dim
         uint32   num_building_types
         uint32   num_layers L
@@ -184,8 +196,7 @@ def _write_buildorder_bin(model, path: str, global_dim: int, num_building_types:
     linears = _linear_layers(model)
 
     with open(path, "wb") as f:
-        f.write(b"BWBO")
-        f.write(struct.pack("<I", 1))
+        _write_header(f, b"BWBO", feature_version)
         f.write(struct.pack("<I", int(global_dim)))
         f.write(struct.pack("<I", int(num_building_types)))
         f.write(struct.pack("<I", len(linears)))
@@ -199,7 +210,7 @@ def _write_buildorder_bin(model, path: str, global_dim: int, num_building_types:
 
 
 def export_buildorder_model(model, path_prefix: str, global_dim: int, num_building_types: int,
-                            extra_meta: Optional[dict] = None):
+                            extra_meta: Optional[dict] = None, feature_version: int = 5):
     """Export a BuildOrderClassifier to <prefix>.npz, <prefix>.json and <prefix>.bin.
 
     - .npz/.json: for Python-side inspection and the numpy reference forward.
@@ -226,13 +237,14 @@ def export_buildorder_model(model, path_prefix: str, global_dim: int, num_buildi
         "layers": arch,
         "activation": "relu",
         "input_order": "global",
+        "feature_version": int(feature_version),
     }
     if extra_meta:
         meta.update(extra_meta)
     with open(path_prefix + ".json", "w") as f:
         json.dump(meta, f, indent=2)
 
-    _write_buildorder_bin(model, path_prefix + ".bin", global_dim, num_building_types)
+    _write_buildorder_bin(model, path_prefix + ".bin", global_dim, num_building_types, feature_version)
 
 
 def numpy_forward_buildorder(npz_path, meta_path, global_feats):

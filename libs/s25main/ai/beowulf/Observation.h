@@ -4,10 +4,22 @@
 
 #pragma once
 
-#include <vector>
 #include <cstdint>
+#include <vector>
 
 namespace beowulf {
+
+/// Layout of the observation vectors produced by GameObserver. Every model file states the layout it
+/// was trained with (model files of format version 1 predate this field and use V5).
+enum class FeatureVersion : uint32_t
+{
+    V5 = 5,
+    V6 = 6,
+};
+constexpr bool isSupportedFeatureVersion(uint32_t version)
+{
+    return version == static_cast<uint32_t>(FeatureVersion::V5) || version == static_cast<uint32_t>(FeatureVersion::V6);
+}
 
 /// @brief Observation structure for the game environment.
 struct Observation

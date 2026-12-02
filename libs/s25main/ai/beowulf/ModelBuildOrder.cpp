@@ -5,8 +5,8 @@
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/random.h"
-#include "gameData/BuildingProperties.h"
 #include "world/GameWorld.h"
+#include "gameData/BuildingProperties.h"
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -32,7 +32,7 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
     if(gf % decisionIntervalGf_ != 0 || !model_.isLoaded())
         return newTypes;
 
-    const GameObserver observer(world, playerId, gf);
+    const GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
     Observation obs = observer.observeBuildOrder();
     const std::vector<float> scores = model_.score(obs);
     if(scores.empty())

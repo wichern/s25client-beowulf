@@ -6,9 +6,9 @@
 
 #include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DecisionRecord.h"
-#include "gameTypes/BuildingType.h"
 #include "helpers/EnumArray.h"
 #include "helpers/OptionalEnum.h"
+#include "gameTypes/BuildingType.h"
 #include <boost/filesystem/path.hpp>
 #include <functional>
 #include <vector>
@@ -32,6 +32,7 @@ public:
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
+    FeatureVersion getFeatureVersion() const { return model_.getFeatureVersion(); }
 
     /// Temperature for sampling the first type from softmax(scores / T); 0 (default) = best-ranked.
     void setTemperature(float temperature) { temperature_ = temperature; }

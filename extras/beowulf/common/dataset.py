@@ -119,6 +119,15 @@ class BuildLocationDataset(Dataset):
                 self.candidates[idx], self.chosen[idx], float(self.weights[idx]))
 
 
+def read_feature_version(data_dir: str) -> int:
+    """Observation layout (beowulf::FeatureVersion) of the datasets; files written before the field
+    existed are version 5."""
+    paths = discover_npz(data_dir)
+    with open(_meta_path(paths[0])) as f:
+        meta = json.load(f)["metadata"]
+    return int(meta.get("feature_version", 5))
+
+
 def read_buildorder_schema(data_dir: str) -> int:
     """global_size G from the first dataset's metadata."""
     paths = discover_npz(data_dir)

@@ -61,6 +61,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--replay-data-extraction", type=Path, default=None,
                          help="Path to the replay-data-extraction binary (auto-detected under "
                               "build_Release/build/build_Debug if omitted)")
+    parser.add_argument("--feature-version", type=int, default=5,
+                        help="Observation layout passed to replay-data-extraction (5 or 6, default: 5)")
     parser.add_argument("--pattern", default="*.replay", help="Glob pattern for replay files (default: *.replay)")
     parser.add_argument("--skip-existing", action="store_true",
                          help="Resume: skip replays that were already extracted successfully into --out-dir "
@@ -75,7 +77,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, extractor_bin: Path, replay: Path, out_dir: Path) -> int:
+def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, extractor_bin: Path, replay: Path, out_dir: Path,
+               feature_version: int = 5) -> int:
     """Process a single replay in a free worker slot, streaming replay-data-extraction's output line-by-line to
     update that slot's progress bar (parsed from the percentage replay-data-extraction already prints) and to a
     per-replay log file (full console output can't be shown directly since several replays are
@@ -85,7 +88,7 @@ def run_replay(slot_pool: "queue.Queue[int]", ui: ProgressUI, extractor_bin: Pat
     try:
         ui.start_slot(slot, replay.name)
         with open(log_path, "w") as log_file, subprocess.Popen(
-            [str(extractor_bin), str(replay), "--out-dir", str(out_dir)],
+            [str(extractor_bin), str(replay), "--out-dir", str(out_dir), "--feature-version", str(feature_version)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1
         ) as proc:
             for line in proc.stdout:
@@ -157,7 +160,8 @@ def main() -> int:
 
     def work() -> None:
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
-            futures = {executor.submit(run_replay, slot_pool, ui, extractor_bin, replay, args.out_dir): replay
+            futures = {executor.submit(run_replay, slot_pool, ui, extractor_bin, replay, args.out_dir,
+                                       args.feature_version): replay
                        for replay in replays}
             for future in as_completed(futures):
                 if future.result() != 0:

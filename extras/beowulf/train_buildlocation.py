@@ -20,7 +20,7 @@ from torch.utils.data import DataLoader
 # Scripts live in subfolders; make the shared `common` package importable when run directly.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common.dataset import BuildLocationDataset, collate, discover_npz, read_schema
+from common.dataset import BuildLocationDataset, collate, discover_npz, read_feature_version, read_schema
 from common.export import export_model, load_model
 from common.model import CandidateScorer
 from common.returns import add_awr_cli_args, awr_config_from_args, fit_normalization
@@ -244,6 +244,7 @@ def main():
     device = torch.device("cuda" if args.device == "gpu" else args.device)
 
     g_dim, c_dim = read_schema(args.data_dir)
+    feature_version = read_feature_version(args.data_dir)
     train_loader, val_loader = build_loaders(args)
 
     model = CandidateScorer(g_dim, c_dim, tuple(args.hidden),
@@ -282,7 +283,8 @@ def main():
                 best, best_epoch = selection, epoch
                 export_model(model, args.out, g_dim, c_dim, extra_meta={
                     "num_building_types": args.num_building_types,
-                    "val_top1": va[1], "val_top3": va[2], "epoch": epoch, "weight_by": args.weight_by})
+                    "val_top1": va[1], "val_top3": va[2], "epoch": epoch, "weight_by": args.weight_by},
+                    feature_version=feature_version)
                 print(f"  saved best -> {args.out}.npz/.json/.bin (val top1 {va[1]:.3f})")
             train_checkpoint.save(args.out, model, opt, epoch, best, best_epoch, vars(args))
             plot.update(epoch, tr, va)

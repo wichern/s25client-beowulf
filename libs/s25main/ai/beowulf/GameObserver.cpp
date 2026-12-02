@@ -23,13 +23,16 @@
 #include "helpers/EnumRange.h"
 #include "helpers/MaxEnumValue.h"
 #include "pathfinding/PathConditionHuman.h"
+#include "nodeObjs/noFlag.h"
 #include "nodeObjs/noGranite.h"
 #include "gameTypes/BuildingQuality.h"
+#include "gameTypes/GO_Type.h"
 #include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
 #include "gameData/GameConsts.h"
 #include "gameData/JobConsts.h"
 #include "gameData/MapConsts.h"
+#include "gameData/ShieldConsts.h"
 
 #include "GamePlayer.h"
 #include "world/GameWorld.h"
@@ -54,8 +57,8 @@ std::vector<BuildingType> getBuildingsExpectingGood(GoodType good)
 
 namespace beowulf {
 
-GameObserver::GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf)
-    : world_(world), playerId_(playerId), gf_(gf)
+GameObserver::GameObserver(const GameWorld& world, uint8_t playerId, unsigned gf, FeatureVersion featureVersion)
+    : world_(world), playerId_(playerId), gf_(gf), featureVersion_(featureVersion)
 {}
 
 Observation GameObserver::observeBuildLocations(BuildingType type, std::vector<MapPoint>* buildLocationPoints) const
@@ -87,7 +90,10 @@ Observation GameObserver::observeBuildLocations(BuildingType type, std::vector<M
     result.numCandidates = 0;
     for(const MapPoint& pt : points)
     {
-        fillBuildLocationsCandidateState(result, pt, type);
+        if(featureVersion_ == FeatureVersion::V5)
+            fillBuildLocationsCandidateState(result, pt, type);
+        else
+            fillBuildLocationsCandidateStateV6(result, pt, type);
         result.numCandidates++;
     }
 
@@ -127,7 +133,14 @@ void GameObserver::fillGenericGlobalState(Observation& result) const
     result.global.push_back(normalize(gf_, 0, MaxEarlyGameDurationGf));
     result.global.push_back(normalize(world.getWidth(), 0, MAX_MAP_SIZE));
     result.global.push_back(normalize(world.getHeight(), 0, MAX_MAP_SIZE));
-    result.global.push_back(normalize(world.getNumPlayers(), 0, world.getNumPlayers()));
+    if(featureVersion_ == FeatureVersion::V5)
+        result.global.push_back(normalize(world.getNumPlayers(), 0, world.getNumPlayers()));
+    else
+    {
+        // V5's num_players was always 1 (normalized by itself) and the time saturated at 100k GF.
+        result.global.push_back(normalize(world.getNumPlayers(), 0, MAX_PLAYERS));
+        result.global.push_back(normalize(gf_, 0, MaxGameDurationGf));
+    }
 }
 
 void GameObserver::fillPlayerInventory(Observation& result) const
@@ -136,8 +149,24 @@ void GameObserver::fillPlayerInventory(Observation& result) const
     const GamePlayer& player = world.getPlayer(playerId_);
 
     const auto& inv = player.getInventory();
-    for(auto good : helpers::enumRange<GoodType>())
-        result.global.push_back(normalizeLog(inv[good], MaxInventoryGoods));
+    if(featureVersion_ == FeatureVersion::V5)
+    {
+        for(auto good : helpers::enumRange<GoodType>())
+            result.global.push_back(normalizeLog(inv[good], MaxInventoryGoods));
+    } else
+    {
+        // V6: one shield count for all nations (each nation stores its own shield type), so a model
+        // trained with Romans sees the same input for every nation.
+        unsigned shields = 0;
+        for(auto good : helpers::enumRange<GoodType>())
+        {
+            if(convertShields(good) == GoodType::ShieldRomans)
+                shields += inv[good];
+            else
+                result.global.push_back(normalizeLog(inv[good], MaxInventoryGoods));
+        }
+        result.global.push_back(normalizeLog(shields, MaxInventoryGoods));
+    }
     for(auto job : helpers::enumRange<Job>())
         result.global.push_back(normalizeLog(inv[job], MaxInventoryJobs));
 }
@@ -217,6 +246,22 @@ void GameObserver::fillPlayerMilitary(Observation& result) const
     // Own share of the land compared to the strongest enemy (0.5 = equal)
     result.global.push_back(ownLand + maxEnemyLand == 0 ? 0.5f :
                                                           static_cast<float>(ownLand) / (ownLand + maxEnemyLand));
+    if(featureVersion_ == FeatureVersion::V5)
+        return;
+
+    // V6: soldier demand and supply. Missing troops = free places in own military buildings;
+    // recruits = soldiers the warehouses could make from beer, swords and shields right now.
+    unsigned missingTroops = 0;
+    for(const nobMilitary* bld : buildings.getMilitaryBuildings())
+        missingTroops += bld->getMaxTroopsCt() - std::min(bld->getMaxTroopsCt(), bld->getNumTroops());
+    unsigned shields = 0;
+    for(const GoodType shield : SHIELD_TYPES)
+        shields = std::max(shields, inv[shield]); // SHIELD_TYPES lists Japanese shields twice
+    const unsigned recruits = std::min({inv[GoodType::Beer], inv[GoodType::Sword], shields});
+    // All visible enemy military buildings (V5 only counts those near own buildings).
+    result.global.push_back(normalizeLog(missingTroops, MaxMissingTroops));
+    result.global.push_back(normalizeLog(recruits, MaxRecruits));
+    result.global.push_back(normalizeLog(static_cast<unsigned>(getPositions().enemyMilitary.size()), MaxEnemyMilitary));
 }
 
 void GameObserver::fillPlayerEconomy(Observation& result) const
@@ -262,6 +307,28 @@ void GameObserver::fillPlayerEconomy(Observation& result) const
     result.global.push_back(normalizeLog(missingTool, MaxUnoccupiedBuildings));
     result.global.push_back(normalizeLog(unoccupiedMilitary, MaxUnoccupiedBuildings));
     result.global.push_back(numOccupied == 0 ? 0.f : normalize(productivitySum / numOccupied, 0, 100));
+    if(featureVersion_ == FeatureVersion::V5)
+        return;
+
+    // V6: occupied buildings that produce nothing (missing input wares), in total and for mines (food).
+    unsigned idle = 0;
+    unsigned idleMines = 0;
+    for(const auto bt : helpers::enumRange<BuildingType>())
+    {
+        if(!BuildingProperties::isValid(bt) || !BuildingProperties::isUsual(bt))
+            continue;
+        for(const nobUsual* bld : buildings.getBuildings(bt))
+        {
+            if(bld->hasWorker() && bld->getProductivity() == 0)
+            {
+                ++idle;
+                if(BuildingProperties::isMine(bt))
+                    ++idleMines;
+            }
+        }
+    }
+    result.global.push_back(normalizeLog(idle, MaxUnoccupiedBuildings));
+    result.global.push_back(normalizeLog(idleMines, MaxUnoccupiedBuildings));
 }
 
 void GameObserver::fillPlayerTerritory(Observation& result) const
@@ -315,6 +382,15 @@ void GameObserver::fillPlayerTerritory(Observation& result) const
                 else if(obj->getType() == NodalObjectType::Animal)
                     ++animals;
             }
+            // Animals are figures, not nodal objects: V5 always counted 0.
+            if(featureVersion_ != FeatureVersion::V5)
+            {
+                for(const auto& figure : world.getFigures(pt))
+                {
+                    if(figure.getGOT() == GO_Type::Animal)
+                        ++animals;
+                }
+            }
 
             switch(world.getBQ(pt, playerId_))
             {
@@ -330,6 +406,17 @@ void GameObserver::fillPlayerTerritory(Observation& result) const
             distanceToNearestEnemy = std::min(distanceToNearestEnemy, world.calcDistance(hqPos, pt));
     }
 
+    if(featureVersion_ != FeatureVersion::V5)
+    {
+        for(const unsigned count : {trees, animals})
+            result.global.push_back(normalizeLog(count, MaxTerritoryObjectCountV6));
+        for(const unsigned amount : {iron, gold, coal, granite, water, fish})
+            result.global.push_back(normalizeLog(amount, MaxTerritoryResourceAmountV6));
+        for(const unsigned count : {bqFlag, bqMine, bqHut, bqHouse, bqCastle, bqHarbor})
+            result.global.push_back(normalizeLog(count, MaxBuildLocationsPerQualityV6));
+        result.global.push_back(normalizeLog(distanceToNearestEnemy, MaxDistanceV6));
+        return;
+    }
     result.global.push_back(normalize(trees, 0, MaxTerritoryObjectCount));
     result.global.push_back(normalize(animals, 0, MaxTerritoryObjectCount));
     result.global.push_back(normalize(iron, 0, MaxTerritoryResourceAmount));
@@ -434,6 +521,136 @@ void GameObserver::fillBuildLocationsCandidateState(Observation& result, const M
     result.candidates.push_back(militaryLandGain(pt, type));
 }
 
+void GameObserver::fillBuildLocationsCandidateStateV6(Observation& result, const MapPoint& pt, BuildingType type) const
+{
+    const auto& world = world_;
+    const GamePlayer& player = world.getPlayer(playerId_);
+    const uint8_t playerOwner = static_cast<uint8_t>(playerId_ + 1);
+    const Positions& positions = getPositions();
+
+    result.candidates.push_back(normalizeLog(world.calcDistance(pt, player.getHQPos()), MaxDistanceV6));
+    result.candidates.push_back(normalizeLog(distanceToNearest(pt, playerId_, {type}), MaxDistanceV6));
+
+    // Consumers of the produced ware: a flag whether there is such a ware, then the distance (V5 used -1
+    // for "no ware" in the same feature).
+    if(holds_alternative<GoodType>(BLD_WORK_DESC[type].producedWare))
+    {
+        const GoodType producedGood = get<GoodType>(BLD_WORK_DESC[type].producedWare);
+        result.candidates.push_back(1.f);
+        result.candidates.push_back(
+          normalizeLog(distanceToNearest(pt, playerId_, getBuildingsExpectingGood(producedGood)), MaxDistanceV6));
+    } else
+    {
+        result.candidates.push_back(0.f);
+        result.candidates.push_back(1.f);
+    }
+
+    // V5's distanceToNearest skipped warehouses (not "usual" buildings), so this was always 1.
+    result.candidates.push_back(normalizeLog(distanceToNearestOf(pt, positions.ownWarehouses), MaxDistanceV6));
+    result.candidates.push_back(normalizeLog(distanceToNearest(pt, playerId_, {BuildingType::Farm}), MaxDistanceV6));
+    result.candidates.push_back(normalizeLog(availableResources(pt, type), 2 * MaxResources));
+
+    unsigned foggedCount = 0;
+    unsigned enemyTerritory = 0;
+    unsigned ownedTerritory = 0;
+    unsigned distanceToEnemy = std::numeric_limits<unsigned>::max();
+    unsigned distanceToBorder = std::numeric_limits<unsigned>::max();
+    unsigned distanceToFlag = std::numeric_limits<unsigned>::max();
+    const MapPoint flagPt = world.getNeighbour(pt, Direction::SouthEast);
+    const auto& pointsInRadius = world.getPointsInRadius(pt, 10);
+    for(const MapPoint& nb : pointsInRadius)
+    {
+        const MapNode& node = world.getNode(nb);
+        const uint8_t info = getNodeInfo(nb);
+        if(info & NodeFogged)
+            foggedCount++;
+        if(node.owner == playerOwner)
+            ownedTerritory++;
+        else if(node.owner != 0)
+        {
+            enemyTerritory++;
+            distanceToEnemy = std::min(distanceToEnemy, world.calcDistance(pt, nb));
+        } else
+            distanceToBorder = std::min(distanceToBorder, world.calcDistance(pt, nb));
+        if(info & NodeOwnFlag)
+            distanceToFlag = std::min(distanceToFlag, world.calcDistance(flagPt, nb));
+    }
+    // Distances within the scanned radius; "none in the radius" maps to 1.
+    const auto radiusDistance = [](unsigned distance) {
+        return distance > 10 ? 1.f : static_cast<float>(distance) / 11.f;
+    };
+    result.candidates.push_back(normalize(foggedCount, 0, pointsInRadius.size()));
+    result.candidates.push_back(normalize(ownedTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(normalize(enemyTerritory, 0, pointsInRadius.size()));
+    result.candidates.push_back(radiusDistance(distanceToEnemy));
+    result.candidates.push_back(radiusDistance(distanceToBorder));
+    result.candidates.push_back(normalizeLog(distanceToNearestOf(pt, positions.enemyMilitary), MaxDistanceV6));
+    result.candidates.push_back(normalizeLog(distanceToNearestOf(pt, positions.enemyCatapults), MaxDistanceV6));
+    result.candidates.push_back(normalizeLog(distanceToNearestOf(pt, positions.ownMilitary), MaxDistanceV6));
+    result.candidates.push_back(militaryLandGain(pt, type));
+
+    // Road connection: distance from the building's flag to the nearest own flag (0 = the flag exists).
+    result.candidates.push_back(distanceToFlag > MaxFlagDistance ?
+                                  1.f :
+                                  static_cast<float>(distanceToFlag) / static_cast<float>(MaxFlagDistance + 1));
+
+    // Spot size wasted: quality of the spot above what the building needs (a hut on a castle spot).
+    const auto sizeRank = [](BuildingQuality bq) -> unsigned {
+        switch(bq)
+        {
+            case BuildingQuality::Hut: return 1;
+            case BuildingQuality::House: return 2;
+            case BuildingQuality::Castle:
+            case BuildingQuality::Harbor: return 3;
+            default: return 0;
+        }
+    };
+    const unsigned spotRank = sizeRank(world.getBQ(pt, playerId_));
+    const unsigned neededRank = sizeRank(BUILDING_SIZE[type]);
+    result.candidates.push_back(
+      spotRank > neededRank && neededRank > 0 ? static_cast<float>(spotRank - neededRank) / 2.f : 0.f);
+}
+
+const GameObserver::Positions& GameObserver::getPositions() const
+{
+    if(positions_)
+        return *positions_;
+    positions_ = std::make_unique<Positions>();
+    const GamePlayer& player = world_.getPlayer(playerId_);
+    for(const nobBaseWarehouse* wh : player.getBuildingRegister().getStorehouses())
+        positions_->ownWarehouses.push_back(wh->getPos());
+    for(const nobMilitary* bld : player.getBuildingRegister().getMilitaryBuildings())
+        positions_->ownMilitary.push_back(bld->getPos());
+    for(unsigned otherId = 0; otherId < world_.getNumPlayers(); ++otherId)
+    {
+        const GamePlayer& other = world_.getPlayer(otherId);
+        if(otherId == playerId_ || !other.isUsed() || player.isAlly(otherId))
+            continue;
+        const auto isVisible = [&](const MapPoint& pos) {
+            return world_.calcVisiblityWithAllies(pos, playerId_) != Visibility::Invisible;
+        };
+        for(const nobMilitary* bld : other.getBuildingRegister().getMilitaryBuildings())
+        {
+            if(isVisible(bld->getPos()))
+                positions_->enemyMilitary.push_back(bld->getPos());
+        }
+        for(const nobUsual* bld : other.getBuildingRegister().getBuildings(BuildingType::Catapult))
+        {
+            if(isVisible(bld->getPos()))
+                positions_->enemyCatapults.push_back(bld->getPos());
+        }
+    }
+    return *positions_;
+}
+
+unsigned GameObserver::distanceToNearestOf(const MapPoint& pt, const std::vector<MapPoint>& positions) const
+{
+    unsigned distance = std::numeric_limits<unsigned>::max();
+    for(const MapPoint& pos : positions)
+        distance = std::min(distance, world_.calcDistance(pt, pos));
+    return distance;
+}
+
 unsigned GameObserver::availableStones(const MapPoint& pt, unsigned radius) const
 {
     const auto& world = world_;
@@ -503,6 +720,11 @@ uint8_t GameObserver::getNodeInfo(const MapPoint& pt) const
     info = NodeInfoKnown;
     if(world_.calcVisiblityWithAllies(pt, playerId_) == Visibility::FogOfWar)
         info |= NodeFogged;
+    if(const auto* flag = world_.getSpecObj<noFlag>(pt))
+    {
+        if(flag->getPlayer() == playerId_)
+            info |= NodeOwnFlag;
+    }
     if(const auto* building = world_.getSpecObj<noBuilding>(pt))
     {
         const bool military = BuildingProperties::isMilitary(building->getBuildingType());

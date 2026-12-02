@@ -39,6 +39,8 @@ public:
     bool load(const boost::filesystem::path& file);
 
     bool isLoaded() const { return loaded_; }
+    /// Observation layout the model was trained with.
+    FeatureVersion getFeatureVersion() const { return featureVersion_; }
 
     unsigned getGlobalDim() const { return globalDim_; }
     unsigned getNumBuildingTypes() const { return numBuildingTypes_; }
@@ -74,6 +76,7 @@ private:
     };
 
     bool loaded_ = false;
+    FeatureVersion featureVersion_ = FeatureVersion::V5;
     unsigned globalDim_ = 0;
     unsigned numBuildingTypes_ = 0;
     std::vector<Layer> layers_;

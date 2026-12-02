@@ -16,7 +16,8 @@ namespace beowulf {
 
 namespace {
     constexpr std::array<char, 4> ModelMagic = {'B', 'W', 'L', 'F'};
-    constexpr uint32_t ModelVersion = 1;
+    constexpr uint32_t MinModelVersion = 1;
+    constexpr uint32_t ModelVersion = 2;
 } // namespace
 
 bool BuildLocationModel::load(const boost::filesystem::path& file)
@@ -35,10 +36,17 @@ bool BuildLocationModel::load(const boost::filesystem::path& file)
     if(!fs.readRaw(magic.data(), magic.size()) || magic != ModelMagic)
         return false;
 
-    uint32_t version = 0, flags = 0, gDim = 0, cDim = 0, eDim = 0, numBt = 0, numLayers = 0;
-    fs >> version >> flags >> gDim >> cDim >> eDim >> numBt >> numLayers;
-    if(!fs || version != ModelVersion || numLayers == 0)
+    uint32_t version = 0, featureVersion = static_cast<uint32_t>(FeatureVersion::V5);
+    fs >> version;
+    // Version 2 adds the observation layout (FeatureVersion) right after the version.
+    if(version == 2)
+        fs >> featureVersion;
+    uint32_t flags = 0, gDim = 0, cDim = 0, eDim = 0, numBt = 0, numLayers = 0;
+    fs >> flags >> gDim >> cDim >> eDim >> numBt >> numLayers;
+    if(!fs || version < MinModelVersion || version > ModelVersion || !isSupportedFeatureVersion(featureVersion)
+       || numLayers == 0)
         return false;
+    featureVersion_ = static_cast<FeatureVersion>(featureVersion);
 
     useEmbed_ = (flags & 0x1u) != 0;
     globalDim_ = gDim;

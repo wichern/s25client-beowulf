@@ -18,7 +18,8 @@ namespace beowulf {
 
 namespace {
     constexpr std::array<char, 4> ModelMagic = {'B', 'W', 'B', 'O'};
-    constexpr uint32_t ModelVersion = 1;
+    constexpr uint32_t MinModelVersion = 1;
+    constexpr uint32_t ModelVersion = 2;
 } // namespace
 
 bool BuildOrderModel::load(const boost::filesystem::path& file)
@@ -36,10 +37,17 @@ bool BuildOrderModel::load(const boost::filesystem::path& file)
     if(!fs.readRaw(magic.data(), magic.size()) || magic != ModelMagic)
         return false;
 
-    uint32_t version = 0, gDim = 0, numBt = 0, numLayers = 0;
-    fs >> version >> gDim >> numBt >> numLayers;
-    if(!fs || version != ModelVersion || numLayers == 0)
+    uint32_t version = 0, featureVersion = static_cast<uint32_t>(FeatureVersion::V5);
+    fs >> version;
+    // Version 2 adds the observation layout (FeatureVersion) right after the version.
+    if(version == 2)
+        fs >> featureVersion;
+    uint32_t gDim = 0, numBt = 0, numLayers = 0;
+    fs >> gDim >> numBt >> numLayers;
+    if(!fs || version < MinModelVersion || version > ModelVersion || !isSupportedFeatureVersion(featureVersion)
+       || numLayers == 0)
         return false;
+    featureVersion_ = static_cast<FeatureVersion>(featureVersion);
 
     globalDim_ = gDim;
     numBuildingTypes_ = numBt;
@@ -123,8 +131,7 @@ std::vector<BuildingType> BuildOrderModel::rankBuildingTypes(const std::vector<f
 
     std::vector<unsigned> indices(scores.size());
     std::iota(indices.begin(), indices.end(), 0u);
-    std::sort(indices.begin(), indices.end(),
-              [&scores](unsigned a, unsigned b) { return scores[a] > scores[b]; });
+    std::sort(indices.begin(), indices.end(), [&scores](unsigned a, unsigned b) { return scores[a] > scores[b]; });
 
     std::vector<BuildingType> result;
     result.reserve(indices.size());

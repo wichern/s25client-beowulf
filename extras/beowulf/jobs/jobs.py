@@ -32,6 +32,7 @@ import argparse
 import json
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import threading
@@ -47,6 +48,9 @@ STALE_S = 3 * HEARTBEAT_S
 STOP_GRACE_S = 600
 DASHBOARD_EVERY_S = 60  # give PPO time to finish its iteration and write the checkpoint
 
+
+# Default memory cap per job (WSL has ~15 GB; leave room for the desktop and other jobs).
+DEFAULT_MEM_MAX = "10G"
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -125,6 +129,16 @@ def supervise(job_dir: Path) -> int:
     cmd = job["cmd"]
     if subprocess.run(["which", "ionice"], stdout=subprocess.DEVNULL, check=False).returncode == 0:
         cmd = ["ionice", "-c3"] + cmd
+    # Memory cap for the whole job (all its processes), so it can't push the shared PC / WSL into
+    # swapping or the OOM killer: the job's own processes get killed instead. Older job.json files
+    # have no "mem_max" and get the default.
+    mem_max = job.get("mem_max", DEFAULT_MEM_MAX)
+    if mem_max and mem_max != "0" and shutil.which("systemd-run"):
+        probe = subprocess.run(["systemd-run", "--user", "--scope", "-q", "true"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if probe.returncode == 0:
+            cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem_max}",
+                   "-p", "MemorySwapMax=0"] + cmd
     with open(job_dir / "log", "ab") as log:
         log.write(f"\n===== [{now()}] run {status['runs']}: {' '.join(job['cmd'])}\n".encode())
         log.flush()
@@ -202,7 +216,8 @@ def cmd_run(args: argparse.Namespace) -> None:
     job_dir.mkdir(parents=True, exist_ok=True)
     env = dict(kv.split("=", 1) for kv in args.env)
     write_json_atomic(job_dir / "job.json", {"name": args.name, "cmd": args.cmd, "cwd": os.getcwd(),
-                                             "env": env, "workers": args.workers, "created": now()})
+                                             "env": env, "workers": args.workers, "mem_max": args.mem_max,
+                                             "created": now()})
     launch(job_dir)
 
 
@@ -303,6 +318,8 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=None, help="exported as JOBS for the command")
     p.add_argument("-e", "--env", action="append", default=[], metavar="KEY=VAL")
     p.add_argument("--replace", action="store_true", help="overwrite an existing job's definition")
+    p.add_argument("--mem-max", default=DEFAULT_MEM_MAX,
+                   help=f"memory cap of the whole job, systemd syntax (default {DEFAULT_MEM_MAX}; 0 = none)")
     p.set_defaults(func=cmd_run)
     p = sub.add_parser("resume", help="restart jobs that aren't done")
     p.add_argument("names", nargs="*")

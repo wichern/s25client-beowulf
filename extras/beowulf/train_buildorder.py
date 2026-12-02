@@ -32,7 +32,8 @@ import torch
 # Scripts live in subfolders; make the shared `common` package importable when run directly.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common.dataset import BuildOrderDataset, discover_npz, read_buildorder_classes, read_buildorder_schema
+from common.dataset import (BuildOrderDataset, discover_npz, read_buildorder_classes, read_buildorder_schema,
+                            read_feature_version)
 from common.export import export_buildorder_model, load_buildorder_model
 from common.model import BuildOrderClassifier
 from common.returns import add_awr_cli_args, awr_config_from_args, fit_normalization
@@ -289,6 +290,7 @@ def main():
     device = torch.device("cuda" if args.device == "gpu" else args.device)
 
     g_dim = read_buildorder_schema(args.data_dir)
+    feature_version = read_feature_version(args.data_dir)
     num_classes, noop_label = read_buildorder_classes(args.data_dir)
     if args.num_building_types is None:
         args.num_building_types = num_classes
@@ -335,7 +337,8 @@ def main():
                 best, best_epoch = selection, epoch
                 export_buildorder_model(model, args.out, g_dim, args.num_building_types, extra_meta={
                     "val_loss": va[0], "val_top1": va[1], "val_top3": va[2], "val_bld_top1": va[3],
-                    "noop_label": noop_label, "epoch": epoch, "weight_by": args.weight_by})
+                    "noop_label": noop_label, "epoch": epoch, "weight_by": args.weight_by},
+                    feature_version=feature_version)
                 print(f"  saved best -> {args.out}.npz/.json/.bin (val loss {va[0]:.4f}, bld1 {va[3]:.3f})")
             train_checkpoint.save(args.out, model, opt, epoch, best, best_epoch, vars(args))
             plot.update(epoch, tr, va)
