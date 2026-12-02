@@ -371,10 +371,14 @@
       "title": "Phase 5: learned attacks, coin distribution, economy settings; ant colony optimization for roads",
       "why": "long-term scope",
       "effort": "XL"
+    },
+    {
+      "title": "PPO rollouts: don't wait for the slowest game (start the next episodes while stragglers finish)",
+      "why": "at 250k GF one long game keeps an iteration waiting: CPU mostly idle at the end of each iteration (iteration 3 took 202 s instead of 110 s). Host has 32 GB, Windows itself uses ~12 GB, so more workers via a larger WSL cap is not an option.",
+      "effort": "S"
     }
   ],
   "user_actions": [
-    "Raise the WSL memory cap (%UserProfile%\\.wslconfig, memory=26GB) and restart WSL",
     "Click through the lobby once: AIJH Hard -> Beowulf -> Dummy, and start a game against Beowulf"
   ]
 }
