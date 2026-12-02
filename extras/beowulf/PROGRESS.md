@@ -564,3 +564,20 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   BuildOrder model a little (build top-1 0.402 → 0.414). V6 is better than V5 at the same training,
   on both seed sets, but IL alone doesn't reach the PPO-trained model. Not installed. Next: PPO from
   the V6 IL models.
+
+### 2026-12-03: feature set V7
+- **V7** (commit 80259e8ed) adds to V6: goods produced in the last 5 min (14 statistic categories),
+  land/military trends (own and strongest enemy), time since the last site of each type (a
+  `BuildHistory` from `BuildingSiteAdded` notes, identical in game and extraction); per candidate
+  the building quality taken from the spots within radius 2 (`BQCalculatorPreview`) and the
+  distance to the suppliers of the input wares. V5/V6 games replay bit-for-bit.
+- **Result `f7-il`** (same replays and hyperparameters, 2 seed sets):
+
+  | variant | BO build top-1 | BL top-1 / top-3 | train score | held-out | land train / held-out | military |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | IL v6 | 0.414 | 0.336 / 0.549 | 0.37 | 0.45 | 0.83 / 0.92 | 0.94 / 0.78 |
+  | IL v7 | 0.441 | 0.356 / 0.569 | 0.36 | 0.38 | 0.80 / 0.92 | 0.86 / 0.82 |
+
+  Imitates AIJH clearly better but doesn't play better. Suspects: the build memory (at runtime it
+  reflects Beowulf's own, different history, so imitation errors compound) and noise in the
+  held-out score (96 games). Running `f67-mix` (bo_f6+bl_f7, bo_f7+bl_f6) to separate the halves.
