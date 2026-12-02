@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-02T17:23:10+00:00",
+  "updated": "2026-12-02T18:04:16+00:00",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
@@ -312,9 +312,9 @@
     },
     {
       "title": "Continue multi-map PPO from ppomm_i60 (round 2, KL reference = ppomm_i60)",
-      "why": "evaluation curve was still rising at iteration 60 (0.82 -> 0.90), no overshoot",
+      "why": "round 2 plateaued: land across 6 maps 0.90 (init) -> 0.84, 0.81, 0.89, 0.85, 0.92, 0.88; within noise, not installed. More PPO with the same reward/opponent does not help; next lever is military (ratio ~0.7) or self-play.",
       "effort": "M",
-      "status": "running"
+      "status": "done"
     },
     {
       "title": "Multi-map PPO (6 train maps) from ppo2_i30, checkpoint chosen by evaluation",

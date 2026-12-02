@@ -467,3 +467,9 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
     and Yy (0.81).
   - Military is still at about 0.8 of AIJH's.
 - **Next:** a second multi-map PPO round from ppomm_i60, since the curve was still rising.
+
+### 2026-12-02: Multi-map PPO round 2 (from ppomm_i60): plateau
+- Land ratio across the 6 maps, by evaluation: 0.90 (init), 0.84, 0.81, 0.89, 0.85, 0.92, 0.88.
+  That's within the noise, so nothing was installed and no protocol test was run.
+- With the same reward and the same opponent, PPO has stopped improving. The next levers are the
+  military weakness (about 0.7 of AIJH) and different opponents (self-play league).
