@@ -6,7 +6,9 @@
 #include "PointOutput.h"
 #include "ai/AIInterface.h"
 #include "ai/beowulf/Beowulf.h"
+#include "ai/beowulf/BuildLocationModel.h"
 #include "ai/beowulf/BuildLocations.h"
+#include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
 #include "ai/beowulf/EconomyManager.h"
 #include "ai/beowulf/GameObserver.h"
@@ -737,6 +739,58 @@ BOOST_FIXTURE_TEST_CASE(FeaturesAreNormalized, BiggerWorldWithGCExecution)
     BOOST_TEST_REQUIRE(buildLocations.numCandidates > 0u);
     for(const float value : buildLocations.candidates)
         BOOST_TEST(((value >= 0.f && value <= 1.f) || value == -1.f));
+}
+
+// Feature sets V6/V7: sizes as in extras/beowulf/common/feature_names.py; all values in [0, 1] except the V7
+// trends (relative changes in [-1, 1]).
+BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7, BiggerWorldWithGCExecution)
+{
+    BOOST_REQUIRE(BuildingFactory::createBuilding(world, BuildingType::Barracks, hqPos + MapPoint(4, 0), curPlayer,
+                                                  Nation::Romans));
+    BOOST_REQUIRE(BuildingFactory::createBuilding(world, BuildingType::Woodcutter, hqPos + MapPoint(-4, 0), curPlayer,
+                                                  Nation::Romans));
+    beowulf::BuildHistory history;
+    history.onSiteAdded(BuildingType::Woodcutter, 1000);
+
+    struct Expected
+    {
+        beowulf::FeatureVersion version;
+        size_t buildOrder, buildLocationGlobal, candidate;
+    };
+    for(const Expected expected :
+        {Expected{beowulf::FeatureVersion::V6, 199, 82, 18}, Expected{beowulf::FeatureVersion::V7, 256, 82, 21}})
+    {
+        beowulf::GameObserver observer(world, curPlayer, 1234, expected.version);
+        observer.setBuildHistory(&history);
+        const beowulf::Observation buildOrder = observer.observeBuildOrder();
+        BOOST_TEST(buildOrder.global.size() == expected.buildOrder);
+        for(const float value : buildOrder.global)
+            BOOST_TEST((value >= -1.f && value <= 1.f));
+
+        const beowulf::Observation buildLocations = observer.observeBuildLocations(BuildingType::Sawmill);
+        BOOST_TEST(buildLocations.global.size() == expected.buildLocationGlobal);
+        BOOST_TEST_REQUIRE(buildLocations.numCandidates > 0u);
+        BOOST_TEST(buildLocations.candidateFeatureDim == expected.candidate);
+        for(const float value : buildLocations.candidates)
+            BOOST_TEST((value >= 0.f && value <= 1.f));
+    }
+}
+
+// The bundled models load and their feature layout matches what the observer produces for them.
+BOOST_FIXTURE_TEST_CASE(BundledModelsMatchObserver, BiggerWorldWithGCExecution)
+{
+    beowulf::BuildOrderModel buildOrder;
+    BOOST_TEST_REQUIRE(buildOrder.load(beowulf::Beowulf::getDefaultBuildOrderModelPath()));
+    beowulf::BuildLocationModel buildLocation;
+    BOOST_TEST_REQUIRE(buildLocation.load(beowulf::Beowulf::getDefaultBuildLocationModelPath()));
+
+    const beowulf::GameObserver boObserver(world, curPlayer, 1234, buildOrder.getFeatureVersion());
+    BOOST_TEST(buildOrder.score(boObserver.observeBuildOrder()).size() == buildOrder.getNumBuildingTypes());
+
+    const beowulf::GameObserver blObserver(world, curPlayer, 1234, buildLocation.getFeatureVersion());
+    const beowulf::Observation obs = blObserver.observeBuildLocations(BuildingType::Woodcutter);
+    BOOST_TEST_REQUIRE(obs.numCandidates > 0u);
+    BOOST_TEST(buildLocation.score(obs, BuildingType::Woodcutter).size() == obs.numCandidates);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

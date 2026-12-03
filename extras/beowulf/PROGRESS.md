@@ -646,3 +646,8 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   It 60 keeps clearly more military in long games (0.46 → 0.62) and a bit more land, but AIJH still
   wins about 40 % of the long games outright; score and losses are unchanged within noise. It 45's
   strong held-out 100k result doesn't carry over.
+- **Installed `ppof7mil` iteration 60** (BuildOrder V7, BuildLocation V6) as the bundled models
+  (copy in `.tmp/models/ppof7mil_i60`). In 100k games on par with the previous model on the
+  training maps and better on the held-out maps (land 1.06, military 1.02); in 400k games clearly
+  more military (0.62 vs. 0.46). New tests: V6/V7 observation sizes and ranges, and that the bundled
+  models' layout matches the observer.

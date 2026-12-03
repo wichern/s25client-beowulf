@@ -1,12 +1,12 @@
 {
- "updated": "2026-12-03T17:54:58+00:00",
+ "updated": "2026-12-03T18:02:25+00:00",
  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
  "targets": {
   "score": 0.5,
   "land_ratio": 1.0,
   "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
  },
- "best_variant": "ppomm_i60_beowulf",
+ "best_variant": "ppof7mil_i60_beowulf",
  "upstream_base": "upstream/master",
  "phases": [
   {
@@ -303,6 +303,12 @@
    "why": "ppo-f7mil (BO v7 + BL v6, ppomm settings, 60 it). Protocol pooled (train/held-out): it30 score 0.44/0.49 land 0.92/0.98 mil 0.89/0.94; it45 0.42/0.57, land 0.89/1.17, mil 0.80/1.13; it60 0.49/0.47, land 0.97/1.06, mil 0.81/1.02. Installed ppomm_i60: 0.48/0.50, land 0.95/0.98, mil 0.82/0.80. Without the term (ppof7 it30): mil 0.77/0.88. Military holds better, held-out improves, train on par. Next: 400k long-game protocol (where AIJH attacks) before installing. Long protocol (64 games, 400k GF): it60 score 0.31, land 0.52, mil 0.62, decisive W/L 10/26; it45 0.22, 0.44, 0.48, 7/31; installed ppomm_i60 0.34, 0.48, 0.46, 9/24. Long-game military clearly up (0.46 -> 0.62), score/losses unchanged within noise.",
    "effort": "M",
    "status": "done"
+  },
+  {
+   "title": "PPO at 250k GF with the relative military term, from ppof7mil_i60",
+   "why": "The installed model still loses ~40 % of the 400k games outright; 100k games hardly contain attacks, so PPO never learns to defend. The earlier 250k run had no relative military term.",
+   "effort": "M",
+   "status": "next"
   },
   {
    "title": "Feature set V6: fix and extend the network inputs (IL retrain + protocol)",
