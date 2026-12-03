@@ -594,3 +594,21 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   BuildOrder inputs are neutral within noise, so the build-memory compounding suspicion isn't
   confirmed. All IL variants are within ~0.07 of each other (held-out CI ≈ ±0.1); IL alone doesn't
   separate them well.
+
+### 2026-12-03: PPO on BO v7 + BL v6
+- `train_ppo.py` takes the input layout from the initial models (commit c21d3d41b), so BuildOrder and
+  BuildLocation can use different feature sets.
+- `ppo-f7`: multi-map PPO with the ppomm settings, straight from the IL models (bo_f7 + bl_f6),
+  60 iterations in 40 min. In-run eval (48 games): land 0.81 → 0.95 at iteration 40, then back to
+  0.85; military 0.84 → 0.66.
+- Protocol (pooled over both seed sets):
+
+  | variant | train score | held-out | land train / held-out | military |
+  | --- | --- | --- | --- | --- |
+  | installed `ppomm_i60` (v5) | 0.48 | 0.50 | 0.95 / 0.99 | 0.82 / 0.80 |
+  | `ppof7` iteration 30 | 0.42 | 0.47 | 0.89 / 1.05 | 0.77 / 0.89 |
+  | `ppof7` iteration 40 | 0.38 | 0.36 | 0.85 / 0.79 | 0.69 / 0.70 |
+
+  Not installed. Iteration 30 differs a lot between the seed sets (held-out 0.56 vs 0.38); the
+  in-run eval picked the wrong checkpoint (iteration 40). The richer inputs haven't turned into a
+  stronger policy, and PPO again trades military for land.

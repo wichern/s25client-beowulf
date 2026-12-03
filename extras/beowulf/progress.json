@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T23:48:53+00:00",
+ "updated": "2026-12-03T16:41:28+00:00",
  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
  "targets": {
   "score": 0.5,
@@ -311,10 +311,10 @@
    "status": "done"
   },
   {
-   "title": "PPO (multi-map, ppomm settings) from the V6 IL models",
-   "why": "V6 IL beats V5 IL on both seed sets; the installed model is PPO on V5 (+0.14 train score over its IL init). train_ppo.py still has the V5 dimensions hard-coded.",
+   "title": "PPO (multi-map, ppomm settings) from BO v7 + BL v6 IL",
+   "why": "ppo-f7 (60 it x 36 games, 40 min). In-run eval (48 games) peaked at it 40 (land 0.95) but the protocol (2 seed sets, 384 games each) disagrees: it30 train/held-out score 0.42/0.47, land 0.89/1.05, military 0.77/0.89; it40 0.38/0.36, land 0.85/0.79, military 0.69/0.70. Installed ppomm_i60: 0.48/0.50, land 0.95/0.99. Not installed. The 48-game in-run eval is too noisy to pick checkpoints; PPO again trades military for land.",
    "effort": "M",
-   "status": "next"
+   "status": "done"
   },
   {
    "title": "Measure installable changes on two seed sets (384 games)",
