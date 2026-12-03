@@ -390,6 +390,14 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             step.valueGlobal = step.kind == 0 ? step.global : observeValueGlobal(decision.gf);
             metricsTracker.update(world);
             step.metrics = metricsTracker.get(world, me);
+            for(unsigned id = 0; id < world.getNumPlayers(); ++id)
+            {
+                if(id != me)
+                {
+                    step.opponentMetrics = metricsTracker.get(world, id);
+                    break;
+                }
+            }
             record.steps.push_back(std::move(step));
         });
     }

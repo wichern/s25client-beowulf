@@ -96,11 +96,12 @@ struct RecordedStep
     std::vector<float> candidates; ///< BuildLocation: flat [numCandidates * candidateFeatureDim]
     unsigned numCandidates = 0;
     unsigned candidateFeatureDim = 0;
-    std::vector<float> actionMask; ///< BuildOrder: 41 entries (last = noOp)
-    int action = -1;               ///< BuildOrder: class index (40 = noOp); BuildLocation: candidate index
-    int buildingType = -1;         ///< BuildLocation: the type being placed
-    std::vector<float> valueGlobal; ///< BuildOrder global (196) of the state, for the value net
-    std::vector<float> metrics;     ///< economy metrics of the player at this GF
+    std::vector<float> actionMask;      ///< BuildOrder: 41 entries (last = noOp)
+    int action = -1;                    ///< BuildOrder: class index (40 = noOp); BuildLocation: candidate index
+    int buildingType = -1;              ///< BuildLocation: the type being placed
+    std::vector<float> valueGlobal;     ///< BuildOrder global (196) of the state, for the value net
+    std::vector<float> metrics;         ///< economy metrics of the player at this GF
+    std::vector<float> opponentMetrics; ///< economy metrics of the (first) opponent at this GF
 };
 
 /// A whole episode played by a training-mode Beowulf (GameEnvironment::runEpisode).

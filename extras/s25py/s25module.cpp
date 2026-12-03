@@ -181,7 +181,8 @@ PYBIND11_MODULE(s25py, m)
       .def_readonly("action", &RecordedStep::action)
       .def_readonly("buildingType", &RecordedStep::buildingType)
       .def_readonly("value_global", &RecordedStep::valueGlobal)
-      .def_readonly("metrics", &RecordedStep::metrics);
+      .def_readonly("metrics", &RecordedStep::metrics)
+      .def_readonly("opponent_metrics", &RecordedStep::opponentMetrics);
 
     py::class_<EpisodeRecord>(m, "EpisodeRecord")
       .def(py::init<>())

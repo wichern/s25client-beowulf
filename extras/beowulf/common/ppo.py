@@ -119,9 +119,20 @@ def value_forward(value_net: ValueMLP, global_feats: torch.Tensor, ctx: torch.Te
     return value_net.mlp(torch.cat([global_feats, ctx], dim=-1)).squeeze(-1)
 
 
+def relative_military_phi(own: np.ndarray, opponent: Optional[np.ndarray], coef: float) -> float:
+    """Extra potential coef * log((own + c) / (opponent + c)) of the military metric (rank-weighted
+    soldiers), clipped to +-2: the absolute military in Phi lets PPO trade soldiers for land as long as
+    nobody fights; relative to the opponent, falling behind costs."""
+    if not coef or opponent is None or len(opponent) == 0:
+        return 0.0
+    from .metrics import METRIC_NAMES
+    m = METRIC_NAMES.index("military")
+    return float(coef * np.clip(np.log((own[m] + 10.0) / (opponent[m] + 10.0)), -2.0, 2.0))
+
+
 def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
                   norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
-                  terminal_coef: float) -> Tuple[float, float]:
+                  terminal_coef: float, phi_extra: float = 0.0) -> Tuple[float, float]:
     """r_t = discount_t * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward, with
     discount_t = discount_for(gamma, gf_t, gf_{t+1}).
 
@@ -130,7 +141,7 @@ def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward
     decision). Returns (reward, Phi(s_{t+1})) so the caller can feed the latter back in as the
     next step's `prev_phi`.
     """
-    phi_next = phi_single(metrics, gf, norm_stats, weight_vec)
+    phi_next = phi_single(metrics, gf, norm_stats, weight_vec) + phi_extra
     reward = discount * phi_next - prev_phi + terminal_coef * terminal_reward
     return reward, phi_next
 
@@ -495,16 +506,22 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
     metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rec.steps]
     final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
-    prev_phi = phi_single(metrics[0], rec.steps[0].gf, norm_stats, weight_vec) if steps else \
+    rel_coef = task.get("relative_military_coef", 0.0)
+    opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rec.steps]
+    opp_final = np.asarray(rec.opponent_metrics, dtype=np.float32)
+    prev_phi = (phi_single(metrics[0], rec.steps[0].gf, norm_stats, weight_vec)
+                + relative_military_phi(metrics[0], opp_metrics[0], rel_coef)) if steps else \
         phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
     for i, s in enumerate(steps):
         last = i + 1 == len(steps)
         next_gf = int(rec.gf) if last else int(rec.steps[i + 1].gf)
         next_metrics = final_metrics if last else metrics[i + 1]
+        next_opp = opp_final if last else opp_metrics[i + 1]
         s.discount = discount_for(gamma, s.gf, next_gf)
         s.next_gf = next_gf
         s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
-                                           norm_stats, weight_vec, s.discount, terminal_coef)
+                                           norm_stats, weight_vec, s.discount, terminal_coef,
+                                           relative_military_phi(next_metrics, next_opp, rel_coef))
     final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
 
     return EpisodeResult(

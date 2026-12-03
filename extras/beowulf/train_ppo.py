@@ -133,6 +133,8 @@ def parse_args():
                     help="Apply GAE lambda per 50 game frames like gamma (gametime, default) or per "
                          "decision (decision; the run1 behaviour -- with ~3000 decisions per episode "
                          "this only looks a few hundred GF ahead)")
+    ap.add_argument("--relative-military-coef", type=float, default=0.0,
+                    help="extra reward potential coef * log(own / opponent military), clipped to +-2 (0 = off)")
     ap.add_argument("--failed-site-penalty", type=float, default=0.0,
                     help="Reward penalty per building site that failed to be placed or was demolished "
                          "again because it couldn't be connected (default: 0 = off)")
@@ -258,6 +260,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "episode_index": episode_index,
         "policy_mode": policy_mode,
         "failed_site_penalty": args.failed_site_penalty,
+        "relative_military_coef": args.relative_military_coef,
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
     }
