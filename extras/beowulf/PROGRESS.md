@@ -651,3 +651,14 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   training maps and better on the held-out maps (land 1.06, military 1.02); in 400k games clearly
   more military (0.62 vs. 0.46). New tests: V6/V7 observation sizes and ranges, and that the bundled
   models' layout matches the observer.
+- **PPO at 250k GF with the relative military term** (from `ppof7mil_i60`, 60 iterations, not
+  installed). Pooled over both seed sets:
+
+  | variant | 100k train score / land | 100k held-out score / land | 400k score / land / military | decisive W / L |
+  | --- | --- | --- | --- | --- |
+  | installed `ppof7mil_i60` | 0.49 / 0.97 | 0.47 / 1.06 | 0.31 / 0.52 / 0.62 | 10 / 26 |
+  | `ppo250mil` it 30 | 0.41 / 0.90 | 0.40 / 0.89 | 0.19 / 0.32 / 0.33 | 4 / 30 |
+  | `ppo250mil` it 60 | 0.43 / 0.92 | 0.50 / 1.06 | 0.30 / 0.41 / 0.44 | 5 / 22 |
+
+  Training on longer games does not teach defence; the long games get worse on land and military.
+  Next: look at concrete 400k defeats to find which rule-based part loses them.
