@@ -612,3 +612,25 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Not installed. Iteration 30 differs a lot between the seed sets (held-out 0.56 vs 0.38); the
   in-run eval picked the wrong checkpoint (iteration 40). The richer inputs haven't turned into a
   stronger policy, and PPO again trades military for land.
+
+### 2026-12-03: relative military in the PPO reward
+- **Diagnosis:** PPO cuts the weapons/food chain for guardhouses. Share of build decisions, first 5
+  vs. last 20 iterations of `ppo-f7`: coal mine 8.3 → 4.2 %, iron mine 4.1 → 2.1 %, well 3.8 →
+  0.8 %, farm 4.6 → 2.9 %, guardhouse 5.2 → 13.9 %. Phi only has the *absolute* military, so
+  as long as nobody fights in 100k GF, land pays more than soldiers.
+- **Change** (commit b81fdb45d): `--relative-military-coef`: Phi += coef · log((own + 10) /
+  (opponent + 10)) of the military metric, clipped to ±2. s25py records the opponent's metrics with
+  every step.
+- **`ppo-f7mil`** (coef 5, otherwise like `ppo-f7`), protocol pooled over both seed sets:
+
+  | variant | train score | held-out | land train / held-out | military train / held-out |
+  | --- | --- | --- | --- | --- |
+  | installed `ppomm_i60` | 0.48 | 0.50 | 0.95 / 0.98 | 0.82 / 0.80 |
+  | `ppof7` it 30 (no term) | 0.42 | 0.47 | 0.89 / 1.05 | 0.77 / 0.88 |
+  | `ppof7mil` it 30 | 0.44 | 0.49 | 0.92 / 0.98 | 0.89 / 0.94 |
+  | `ppof7mil` it 45 | 0.42 | 0.57 | 0.89 / 1.17 | 0.80 / 1.13 |
+  | `ppof7mil` it 60 | 0.49 | 0.47 | 0.97 / 1.06 | 0.81 / 1.02 |
+
+  The military holds up better than without the term and the held-out maps improve; on the
+  training maps it's on par with the installed model. Score differences are within noise. The
+  real test for the military is the 400k long-game protocol.

@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-03T16:41:28+00:00",
+ "updated": "2026-12-03T17:41:13+00:00",
  "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
  "targets": {
   "score": 0.5,
@@ -298,6 +298,12 @@
   }
  ],
  "backlog": [
+  {
+   "title": "Relative military in the PPO reward (--relative-military-coef 5)",
+   "why": "ppo-f7mil (BO v7 + BL v6, ppomm settings, 60 it). Protocol pooled (train/held-out): it30 score 0.44/0.49 land 0.92/0.98 mil 0.89/0.94; it45 0.42/0.57, land 0.89/1.17, mil 0.80/1.13; it60 0.49/0.47, land 0.97/1.06, mil 0.81/1.02. Installed ppomm_i60: 0.48/0.50, land 0.95/0.98, mil 0.82/0.80. Without the term (ppof7 it30): mil 0.77/0.88. Military holds better, held-out improves, train on par. Next: 400k long-game protocol (where AIJH attacks) before installing.",
+   "effort": "M",
+   "status": "running"
+  },
   {
    "title": "Feature set V6: fix and extend the network inputs (IL retrain + protocol)",
    "why": "Audit of 250k BO decisions / 220k BL candidates: warehouse distance always 1 and animals always 0 (bugs); 44 of 196 BO inputs constant; game time saturates at 100k GF; many inputs saturated (linear scaling); no road-connection or spot-size input for placement; no soldier demand/supply inputs. V6 (commit 39d70c35c) fixes these; job f6-il retrains IL on the same replays and runs the protocol vs. v5c (bo_v5+bl_v4). Result (2 seed sets, 384 games each): IL v6 vs IL v5 train score 0.37 vs 0.34, held-out 0.45 vs 0.43; land 0.83/0.92 vs 0.80/0.83; military train 0.94 vs 0.83. Offline: BL val top1 0.298->0.336, BO build top1 0.402->0.414. Still below installed PPO (ppomm_i60: 0.48/0.50, land 0.95/0.99).",
