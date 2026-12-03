@@ -43,7 +43,7 @@ from common.dataset import discover_npz
 from common.export import export_buildorder_model, export_model, load_buildorder_model, load_model
 from common.metrics import METRIC_NAMES
 from common.ppo import (
-    BUILDLOCATION_GLOBAL_DIM, BUILDORDER_GLOBAL_DIM, CANDIDATE_FEATURE_DIM, NUM_BUILDORDER_CLASSES,
+    LAYOUT, NUM_BUILDORDER_CLASSES, layout_from_models, set_layout,
     POLICY_MODES, VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, flatten_episodes, ppo_update,
 )
 from common.returns import AWRConfig, fit_normalization, load_norm_stats, metric_weight_vector, \
@@ -241,6 +241,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "bo_state": policy_states["bo"],
         "bl_state": policy_states["bl"],
         "value_state": policy_states["value"],
+        "layout": LAYOUT.as_dict(),
         "hidden_bo": tuple(args.hidden_bo),
         "hidden_bl": tuple(args.hidden_bl),
         "hidden_value": tuple(args.hidden_value),
@@ -402,16 +403,24 @@ def main():
     # --- Networks ---------------------------------------------------------------------------------
     device = torch.device(args.device)
     print(f"learner device: {device}")
+    # Input layout from the models (V5 models: the legacy fixed dimensions).
+    if args.eval_only:
+        layout = layout_from_models(os.path.join(args.eval_only[0], "buildorder_model"),
+                                    os.path.join(args.eval_only[0], "buildlocation_model"))
+    else:
+        layout = layout_from_models(args.init_buildorder, args.init_buildlocation)
+    set_layout(**layout)
+    print(f"feature layout: {layout}")
     bo_net, bl_net, value_net = build_networks(args.hidden_bo, args.hidden_bl, args.hidden_value)
 
     eval_csv_path = os.path.join(args.out_dir, "eval.csv")
     if args.eval_only:
         pool = RolloutPool(args.workers, args.build_dir, os.path.join(args.out_dir, "crashed_episodes.txt"))
         for model_dir in args.eval_only:
-            load_buildorder_model(bo_net, os.path.join(model_dir, "buildorder_model"), BUILDORDER_GLOBAL_DIM,
+            load_buildorder_model(bo_net, os.path.join(model_dir, "buildorder_model"), LAYOUT.bo_global,
                                   NUM_BUILDORDER_CLASSES)
-            load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), BUILDLOCATION_GLOBAL_DIM,
-                       CANDIDATE_FEATURE_DIM)
+            load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), LAYOUT.bl_global,
+                       LAYOUT.cand)
             # The value net is irrelevant for evaluation (only used for training targets).
             policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
                              "value": cpu_state_dict(value_net)}
@@ -438,8 +447,8 @@ def main():
         print(f"resumed from {args.resume} (iteration {ckpt['iteration']} -> continuing at "
               f"{start_iteration})")
     else:
-        load_buildorder_model(bo_net, args.init_buildorder, BUILDORDER_GLOBAL_DIM, NUM_BUILDORDER_CLASSES)
-        load_model(bl_net, args.init_buildlocation, BUILDLOCATION_GLOBAL_DIM, CANDIDATE_FEATURE_DIM)
+        load_buildorder_model(bo_net, args.init_buildorder, LAYOUT.bo_global, NUM_BUILDORDER_CLASSES)
+        load_model(bl_net, args.init_buildlocation, LAYOUT.bl_global, LAYOUT.cand)
         print(f"initialized BuildOrder from {args.init_buildorder}.npz, "
               f"BuildLocation from {args.init_buildlocation}.npz, value net freshly initialized")
         for net in (bo_net, bl_net, value_net):
@@ -599,14 +608,16 @@ def main():
                 export_dir = os.path.join(args.out_dir, f"iter_{iteration:04d}")
                 os.makedirs(export_dir, exist_ok=True)
                 export_buildorder_model(
-                    bo_net, os.path.join(export_dir, "buildorder_model"), BUILDORDER_GLOBAL_DIM,
+                    bo_net, os.path.join(export_dir, "buildorder_model"), LAYOUT.bo_global,
                     NUM_BUILDORDER_CLASSES,
-                    extra_meta={"noop_label": 40, "trained_by": "ppo", "iteration": iteration})
+                    extra_meta={"noop_label": 40, "trained_by": "ppo", "iteration": iteration},
+                    feature_version=LAYOUT.bo_version)
                 export_model(
-                    bl_net, os.path.join(export_dir, "buildlocation_model"), BUILDLOCATION_GLOBAL_DIM,
-                    CANDIDATE_FEATURE_DIM, extra_meta={"trained_by": "ppo", "iteration": iteration})
+                    bl_net, os.path.join(export_dir, "buildlocation_model"), LAYOUT.bl_global,
+                    LAYOUT.cand, extra_meta={"trained_by": "ppo", "iteration": iteration},
+                    feature_version=LAYOUT.bl_version)
                 export_value_model(
-                    value_net, os.path.join(export_dir, "value_model"), BUILDORDER_GLOBAL_DIM,
+                    value_net, os.path.join(export_dir, "value_model"), LAYOUT.bo_global,
                     VALUE_CONTEXT_DIM, extra_meta={"trained_by": "ppo", "iteration": iteration})
 
                 print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model)")

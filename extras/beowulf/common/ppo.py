@@ -43,9 +43,35 @@ from .value_model import ValueMLP, make_context_onehot
 # Feature dimensions are fixed by the engine/bridge (see extras/s25py/Readme.md); not derived at
 # runtime since the learner process must never construct a GameEnvironment (see module docstring
 # in train_ppo.py) and so can't read them from s25py directly.
-BUILDORDER_GLOBAL_DIM = 196
-BUILDLOCATION_GLOBAL_DIM = 84
-CANDIDATE_FEATURE_DIM = 15
+class FeatureLayout:
+    """Input dimensions and observation layouts (beowulf::FeatureVersion) of the two policies. Set once
+    per process from the initial models (set_layout), also in every rollout worker (via the task)."""
+
+    def __init__(self):
+        self.bo_global, self.bl_global, self.cand = 196, 84, 15  # FeatureVersion V5
+        self.bo_version, self.bl_version = 5, 5
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+LAYOUT = FeatureLayout()
+
+
+def set_layout(bo_global: int, bl_global: int, cand: int, bo_version: int, bl_version: int) -> None:
+    LAYOUT.bo_global, LAYOUT.bl_global, LAYOUT.cand = int(bo_global), int(bl_global), int(cand)
+    LAYOUT.bo_version, LAYOUT.bl_version = int(bo_version), int(bl_version)
+
+
+def layout_from_models(bo_prefix: str, bl_prefix: str) -> dict:
+    """Layout of exported models (<prefix>.json; models without "feature_version" are V5)."""
+    import json
+    with open(bo_prefix + ".json") as f:
+        bo = json.load(f)
+    with open(bl_prefix + ".json") as f:
+        bl = json.load(f)
+    return dict(bo_global=bo["global_dim"], bl_global=bl["global_dim"], cand=bl["candidate_dim"],
+                bo_version=bo.get("feature_version", 5), bl_version=bl.get("feature_version", 5))
 NUM_BUILDING_TYPES = 40
 NUM_BUILDORDER_CLASSES = NUM_BUILDING_TYPES + 1  # + NoOp
 VALUE_CONTEXT_DIM = NUM_BUILDING_TYPES + 1  # make_context_onehot: 0 = no commit, 1+type = BuildLocation
@@ -79,10 +105,10 @@ def lambda_factor(lam: float, gf: int, next_gf: int, mode: str) -> float:
 
 def build_networks(hidden_bo: Sequence[int], hidden_bl: Sequence[int], hidden_value: Sequence[int]
                    ) -> Tuple[BuildOrderClassifier, CandidateScorer, ValueMLP]:
-    bo_net = BuildOrderClassifier(BUILDORDER_GLOBAL_DIM, NUM_BUILDORDER_CLASSES, tuple(hidden_bo))
-    bl_net = CandidateScorer(BUILDLOCATION_GLOBAL_DIM, CANDIDATE_FEATURE_DIM, tuple(hidden_bl),
+    bo_net = BuildOrderClassifier(LAYOUT.bo_global, NUM_BUILDORDER_CLASSES, tuple(hidden_bo))
+    bl_net = CandidateScorer(LAYOUT.bl_global, LAYOUT.cand, tuple(hidden_bl),
                              num_building_types=0, building_embed_dim=0)
-    value_net = ValueMLP(BUILDORDER_GLOBAL_DIM, VALUE_CONTEXT_DIM, list(hidden_value))
+    value_net = ValueMLP(LAYOUT.bo_global, VALUE_CONTEXT_DIM, list(hidden_value))
     return bo_net, bl_net, value_net
 
 
@@ -115,7 +141,7 @@ class Step:
     kind: int  # 0 = BuildOrder, 1 = BuildLocation
     policy_global: np.ndarray  # [196] (BO) or [84] (BL)
     action_mask: Optional[np.ndarray]  # [41] bool, BO only
-    candidates: Optional[np.ndarray]  # [C, CANDIDATE_FEATURE_DIM], BL only
+    candidates: Optional[np.ndarray]  # [C, LAYOUT.cand], BL only
     building_type: int  # BL only (meaningless for BO)
     value_global: np.ndarray  # [196], always the BuildOrder global of the current state
     value_ctx: int  # -1 for BO steps, buildingType for BL steps
@@ -239,6 +265,8 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
     s25py = globals()["s25py"]
     env = _WORKER_ENV
 
+    if "layout" in task:
+        set_layout(**task["layout"])
     bo_net, bl_net, value_net = build_networks(task["hidden_bo"], task["hidden_bl"], task["hidden_value"])
     bo_net.load_state_dict(task["bo_state"])
     bl_net.load_state_dict(task["bl_state"])
@@ -389,6 +417,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     s25py = globals()["s25py"]
     env = _WORKER_ENV
 
+    if "layout" in task:
+        set_layout(**task["layout"])
     bo_net, bl_net, value_net = build_networks(task["hidden_bo"], task["hidden_bl"], task["hidden_value"])
     bo_net.load_state_dict(task["bo_state"])
     bl_net.load_state_dict(task["bl_state"])
@@ -399,8 +429,9 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         _POLICY_DIR = tempfile.mkdtemp(prefix="beowulf_ppo_policy_")
     bo_prefix = os.path.join(_POLICY_DIR, "buildorder_model")
     bl_prefix = os.path.join(_POLICY_DIR, "buildlocation_model")
-    export_buildorder_model(bo_net, bo_prefix, BUILDORDER_GLOBAL_DIM, NUM_BUILDORDER_CLASSES)
-    export_model(bl_net, bl_prefix, BUILDLOCATION_GLOBAL_DIM, CANDIDATE_FEATURE_DIM)
+    export_buildorder_model(bo_net, bo_prefix, LAYOUT.bo_global, NUM_BUILDORDER_CLASSES,
+                            feature_version=LAYOUT.bo_version)
+    export_model(bl_net, bl_prefix, LAYOUT.bl_global, LAYOUT.cand, feature_version=LAYOUT.bl_version)
 
     norm_stats = NormStats(gfs=task["norm_gfs"], mean=task["norm_mean"], std=task["norm_std"])
     weight_vec = task["weight_vec"]
@@ -662,7 +693,7 @@ def _stack_buildorder(steps: Sequence[FlatStep]) -> Tuple[torch.Tensor, torch.Te
 def _stack_buildlocation(steps: Sequence[FlatStep]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     max_c = max(s.candidates.shape[0] for s in steps)
     g = torch.from_numpy(np.stack([s.policy_global for s in steps]).astype(np.float32))
-    cand = np.zeros((len(steps), max_c, CANDIDATE_FEATURE_DIM), dtype=np.float32)
+    cand = np.zeros((len(steps), max_c, LAYOUT.cand), dtype=np.float32)
     mask = np.zeros((len(steps), max_c), dtype=bool)
     for i, s in enumerate(steps):
         c = s.candidates.shape[0]
