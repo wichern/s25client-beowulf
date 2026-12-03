@@ -634,3 +634,15 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   The military holds up better than without the term and the held-out maps improve; on the
   training maps it's on par with the installed model. Score differences are within noise. The
   real test for the military is the 400k long-game protocol.
+- **Long protocol** (64 games at 400k GF, 8 per map):
+
+  | variant | score | land | military | decisive wins / losses |
+  | --- | --- | --- | --- | --- |
+  | v5c (IL) | 0.30 | 0.52 | 0.67 | 2 / 21 |
+  | installed `ppomm_i60` | 0.34 | 0.48 | 0.46 | 9 / 24 |
+  | `ppof7mil` it 45 | 0.22 | 0.44 | 0.48 | 7 / 31 |
+  | `ppof7mil` it 60 | 0.31 | 0.52 | 0.62 | 10 / 26 |
+
+  It 60 keeps clearly more military in long games (0.46 → 0.62) and a bit more land, but AIJH still
+  wins about 40 % of the long games outright; score and losses are unchanged within noise. It 45's
+  strong held-out 100k result doesn't carry over.
