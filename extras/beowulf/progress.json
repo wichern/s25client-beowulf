@@ -457,9 +457,9 @@
     },
     {
       "title": "Fair information: observation features only from what the player has seen (fog of war, prospected resources); then scouting (scout hut / lookout tower) and geologists become learnable decisions",
-      "why": "User question 2026-12-04 (why no scouts?). Finding: Beowulf's GameObserver reads the true map for nearly all features (territory owner, terrain, trees, stones, underground resources, enemy buildings within radius 10, militaryLandGain); only 'enemy military nearby' and the fogged fraction respect visibility. AIJH is omniscient the same way and never scouts. So scouts would add no information and only cost resources. Only relevant for fairness against humans / upstream acceptance, not for beating AIJH; low priority.",
+      "why": "User question 2026-12-04 (why no scouts?). Finding: Beowulf's GameObserver reads the true map for nearly all features (territory owner, terrain, trees, stones, underground resources, enemy buildings within radius 10, militaryLandGain); only 'enemy military nearby' and the fogged fraction respect visibility. AIJH is omniscient the same way and never scouts. So scouts would add no information and only cost resources. Only relevant for fairness against humans / upstream acceptance, not for beating AIJH; low priority. User decision 2026-12-04: required for the final Beowulf (it must play fair in the end); do it after beating AIJH. New features should already be computable from visible/known information.",
       "effort": "L",
-      "status": "later"
+      "status": "later (required)"
     }
   ],
   "user_actions": [
