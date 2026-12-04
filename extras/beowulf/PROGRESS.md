@@ -662,12 +662,13 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 
   Training on longer games does not teach defence; the long games get worse on land and military.
   Next: look at concrete 400k defeats to find which rule-based part loses them.
-- **Why the long games are lost: no beer, because of a guard mismatch.** In 18 of 26 decisive
-  400k defeats of the installed model Beowulf never brews beer (ties: 5 of 28), so it stops
-  recruiting soldiers (military at 100k GF 59 vs. AIJH's 196) and is conquered from ~110k GF on.
-  `PpoPlayer` always applies ExpansionGuard and SupplyGuard during PPO training, so the policy never
-  had to choose brewery/well/farm itself; `beowulf-battle`, the protocol and the lobby run with
-  both guards off. Counter-test, installed model with both guards on (two seed sets pooled):
+- **Why the long games are lost: no beer.** In 18 of 26 decisive 400k defeats of the installed
+  model Beowulf never brews beer (ties: 5 of 28), so it stops recruiting soldiers (military at 100k
+  GF 59 vs. AIJH's 196) and is conquered from ~110k GF on. PPO (`actor=beowulf`) has always trained
+  with SupplyGuard and ExpansionGuard off, like the runtime, and never learned the beer chain itself.
+  (A first note blamed a train/runtime guard mismatch; that was wrong: only the legacy `PpoPlayer`
+  actor applies the guards, and it is not used.) Counter-test, installed model with both guards on
+  (two seed sets pooled):
 
   | variant | 100k train score / land | 100k held-out score / land | 400k score / land / military | decisive W / L |
   | --- | --- | --- | --- | --- |
