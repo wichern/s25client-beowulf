@@ -691,3 +691,9 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   `C · CE(policy, forced type)` on a buffer of teacher steps to the policy loss. Evaluation never uses
   the guard; with guards off the battle binary plays bit-identical games. Smoke test: ~75 teacher
   steps per 40k-GF episode, initial imitation loss 9.2 (the policy gave the guard's choices ~1e-4).
+- **Teacher run 1 failed** (bc 0.5): 100k score 0.07 / 0.10 (train / held-out, iteration 40), land
+  ~0.37; 400k decisive W/L 0/46. The teacher only ever says "build X", so the imitation loss taught
+  the policy to never pass: builds per episode rose from 286 to 9522 (Farm 25 %), the economy
+  drowned in sites. Fix: the imitation softmax excludes the noOp class (it shapes only *which* type
+  to build), bc 0.1. A 6-iteration smoke test with the guard always on keeps the noOp rate at
+  0.80–0.85. Rerun: job `ppo-teacher2`.

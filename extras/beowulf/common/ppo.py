@@ -790,8 +790,13 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
     teacher_t = None
     if teacher and cfg.bc_coef > 0:
+        # Conditional on building: the teacher only ever says "build X", so the noOp class is masked
+        # out of the imitation softmax. Otherwise imitation teaches the policy to never pass, and it
+        # floods the map with sites (teacher run 1: 286 -> 9522 builds per episode).
+        teacher_mask = np.stack([t[1] for t in teacher]).astype(bool)
+        teacher_mask[:, -1] = False
         teacher_t = (torch.from_numpy(np.stack([t[0] for t in teacher]).astype(np.float32)).to(dev),
-                     torch.from_numpy(np.stack([t[1] for t in teacher]).astype(bool)).to(dev),
+                     torch.from_numpy(teacher_mask).to(dev),
                      torch.tensor([t[2] for t in teacher], dtype=torch.long, device=dev))
     bc_sum, bc_count = 0.0, 0
 
