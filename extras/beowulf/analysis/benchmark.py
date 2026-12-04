@@ -49,7 +49,7 @@ from data.generate_replays import DEFAULT_MAP, find_binary, run_game, sanitize_m
 STAT_KEYS = ["country", "military", "gold", "buildings", "inhabitants", "productivity", "vanquished"]
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--beowulf-battle", type=Path, default=None,
                         help="Path to the beowulf-battle binary (auto-detected if omitted)")
@@ -112,7 +112,7 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: learned supply decision model (.bin) instead of the "
                              "bundled one, 'off', or 'bundled' (default; recorded so that make_replay.py can tell "
                              "games from before the supply model was bundled, which had none)")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def wilson_interval(successes: float, n: int, z: float = 1.96) -> tuple:
@@ -149,13 +149,17 @@ def write_json_atomic(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def play(args: argparse.Namespace, out_dir: Path) -> int:
+def find_battle_binary(args: argparse.Namespace):
     beowulf_battle = args.beowulf_battle or find_binary("beowulf-battle")
     if beowulf_battle is None or not beowulf_battle.exists():
         print("error: could not find the 'beowulf-battle' binary. Build it first "
               "(cmake --build <builddir> --target beowulf-battle) or pass --beowulf-battle <path>.", file=sys.stderr)
-        return 1
+        return None
+    return beowulf_battle
 
+
+def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) -> list:
+    """The (command, result path, max GF) of every game of this benchmark that still has to be played."""
     map_name = sanitize_map_name(args.map)
     jobs = []
     for i in range(args.count):
@@ -198,18 +202,22 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
         if args.beowulf_supply_model and args.beowulf_supply_model != "bundled":
             cmd += ["--beowulf-supply-model", args.beowulf_supply_model if args.beowulf_supply_model == "off"
                     else str(Path(args.beowulf_supply_model).resolve())]
-        jobs.append((cmd, result_path))
+        jobs.append((cmd, result_path, args.max_gf))
 
     if args.skip_existing:
-        todo = [(cmd, path) for cmd, path in jobs if not is_valid_result(path)]
+        todo = [job for job in jobs if not is_valid_result(job[1])]
         if len(todo) < len(jobs):
             print(f"Skipping {len(jobs) - len(todo)} game(s) with an existing result")
         jobs = todo
-        if not jobs:
-            return 0
+    return jobs
 
-    num_workers = max(1, min(args.jobs, len(jobs)))
-    print(f"Running {len(jobs)} game(s) {args.ai_a} vs. {args.ai_b} with {num_workers} worker(s) ...")
+
+def run_games(beowulf_battle: Path, jobs: list, num_jobs: int, label: str) -> int:
+    """Play the games (see make_games) with up to num_jobs in parallel. Returns the number of failed games."""
+    if not jobs:
+        return 0
+    num_workers = max(1, min(num_jobs, len(jobs)))
+    print(f"Running {len(jobs)} game(s) {label} with {num_workers} worker(s) ...", flush=True)
     slot_pool: "queue.Queue[int]" = queue.Queue()
     for slot in range(num_workers):
         slot_pool.put(slot)
@@ -219,8 +227,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
     def work() -> None:
         nonlocal failed
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
-            futures = [executor.submit(run_game, slot_pool, ui, beowulf_battle, cmd, path, args.max_gf)
-                       for cmd, path in jobs]
+            futures = [executor.submit(run_game, slot_pool, ui, beowulf_battle, cmd, path, max_gf)
+                       for cmd, path, max_gf in jobs]
             for future in as_completed(futures):
                 if future.result() != 0:
                     failed += 1
@@ -228,6 +236,26 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
     ui.run(work)
     if failed:
         print(f"warning: {failed} game(s) failed, they are excluded from the summary", file=sys.stderr)
+    return failed
+
+
+def check_out_dir(args: argparse.Namespace, out_dir: Path) -> bool:
+    if args.skip_existing and args.seed_start is None:
+        print("error: --skip-existing needs --seed-start (resumed games must keep their seeds)", file=sys.stderr)
+        return False
+    if not args.skip_existing and any(p.name not in ("summary.json", "benchmark_args.json")
+                                      for p in out_dir.glob("*.json")):
+        print(f"error: {out_dir} already contains results; use a new --out-dir, --skip-existing "
+              f"(resume) or --summarize-only", file=sys.stderr)
+        return False
+    return True
+
+
+def play(args: argparse.Namespace, out_dir: Path) -> int:
+    beowulf_battle = find_battle_binary(args)
+    if beowulf_battle is None:
+        return 1
+    run_games(beowulf_battle, make_games(args, out_dir, beowulf_battle), args.jobs, f"{args.ai_a} vs. {args.ai_b}")
     return 0
 
 
@@ -350,14 +378,7 @@ def main() -> int:
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     if not args.summarize_only:
-        if args.skip_existing and args.seed_start is None:
-            print("error: --skip-existing needs --seed-start (resumed games must keep their seeds)",
-                  file=sys.stderr)
-            return 1
-        if not args.skip_existing and any(p.name not in ("summary.json", "benchmark_args.json")
-                                          for p in out_dir.glob("*.json")):
-            print(f"error: {out_dir} already contains results; use a new --out-dir, --skip-existing "
-                  f"(resume) or --summarize-only", file=sys.stderr)
+        if not check_out_dir(args, out_dir):
             return 1
         # What was benchmarked, for the progress dashboard and later comparisons.
         write_json_atomic(out_dir / "benchmark_args.json",

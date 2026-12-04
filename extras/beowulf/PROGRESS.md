@@ -809,3 +809,11 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   to the deployed decoding was necessary (PPO no longer degrades the policy), but PPO on 100k
   shaped rewards still doesn't move the long-game result, where Beowulf loses land
   (land ≈ 0.65 at 400k vs. ≈ 1.0–1.4 at 100k).
+- **Evaluations in one shared game pool (`analysis/eval_batch.sh`, `analysis/run_pool.py`).** The
+  protocol played map by map: 8 (long) or 24 games, then waited for the slowest. Measured on the
+  `confirm-tau03` job (448 long games, 69 min): on average only 3.6 of 24 cores were busy, the
+  slowest game of a map took twice the median. `eval_batch.sh` takes several `eval_protocol.sh`
+  calls (one per line, optional `BENCH_SEED=...`) and plays all their games in one pool, longest
+  first; `eval_protocol.sh` with `EVAL_POOL_FILE` only queues its games. Same commands and seeds:
+  8 games of a pooled test batch are bit-identical to the earlier `supply3` / `s9_supply3` results.
+  Expected ~4-5x faster long evaluations at the same worker count.

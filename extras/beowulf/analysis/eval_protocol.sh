@@ -21,7 +21,9 @@
 # 24 at 100k, for the late game and whether time-limit leads turn into wins.
 #
 # Resumable (benchmark.py --skip-existing per map), so it's safe to run under jobs/jobs.py and to
-# stop/resume at any point. Concurrency: JOBS parallel games (default: all cores).
+# stop/resume at any point. Concurrency: JOBS parallel games (default: all cores). With EVAL_POOL_FILE
+# set, the games are only queued there (one benchmark per line) and played later by run_pool.py in a
+# pool shared with other variants -- use analysis/eval_batch.sh for that, it keeps all cores busy.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEOWULF_DIR="$(cd "$HERE/.." && pwd)"
@@ -82,9 +84,18 @@ cd "$BEOWULF_DIR"
 for map in "${TRAIN_MAPS[@]}" "${HOLDOUT_MAPS[@]}"; do
     name="$(basename "$map")"
     name="${name%.*}"
-    echo "=== [$(date +%T)] $variant: $name"
-    ./analysis/benchmark.py --beowulf-battle "$BUILD_DIR/bin/beowulf-battle" --map "$map" \
+    bench_args=(--beowulf-battle "$BUILD_DIR/bin/beowulf-battle" --map "$map" \
         --objective "$OBJECTIVE" --count "$BENCH_COUNT" --max-gf "$BENCH_GF" --seed-start "$BENCH_SEED" \
-        --jobs "$JOBS" --skip-existing --out-dir "$out/$name" "${extra[@]}"
+        --jobs "$JOBS" --skip-existing --out-dir "$out/$name" "${extra[@]}")
+    if [[ -n "${EVAL_POOL_FILE:-}" ]]; then
+        python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${bench_args[@]}" >> "$EVAL_POOL_FILE"
+        continue
+    fi
+    echo "=== [$(date +%T)] $variant: $name"
+    ./analysis/benchmark.py "${bench_args[@]}"
 done
+if [[ -n "${EVAL_POOL_FILE:-}" ]]; then
+    echo "=== $variant: queued in $EVAL_POOL_FILE"
+    exit 0
+fi
 echo "=== [$(date +%T)] $variant: done"
