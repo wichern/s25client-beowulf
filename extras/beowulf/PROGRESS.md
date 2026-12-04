@@ -736,3 +736,8 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   timer inputs. The guard's blocking of watchtowers/fortresses before the first military building
   is kept as a mask whenever a supply model is loaded. 5 DAgger rounds, agreement 0.84. Protocol
   running (job `supply-dagger3`).
+- **Supply v3 protocol** (installed BO/BL + learned supply decision, no guards, two seed sets
+  pooled): 100k score 0.49 / 0.59 (train / held-out), land 1.03 / 1.42, military 0.95 / 1.36 — the
+  same as both guards on (0.51 / 0.59, land 1.04 / 1.40, military 0.95 / 1.35). 400k score 0.41,
+  land 0.72, military 0.83, decisive W/L 9/18 (both guards: 0.47 / 0.83 / 1.02, 15/12; CIs overlap).
+  The rule-based guards are replaced by a learned decision at 100k; in long games a gap remains.
