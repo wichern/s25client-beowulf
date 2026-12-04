@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
@@ -299,10 +299,16 @@
   ],
   "backlog": [
     {
-      "title": "Diagnose the long-game losses: replay a few 400k defeats and find which rule-based part fails (border military placement, troop/coin settings, attack response)",
-      "why": "PPO at 100k and at 250k both leave ~40 % of 400k games lost outright; more PPO on BO/BL did not change that. Next decision (learned defence vs. fixing rules vs. reward) needs the concrete failure mode.",
+      "title": "Resolve the guard train/runtime mismatch: either enable the guards at runtime for PPO-trained models, or make them optional in PpoPlayer and train PPO without them",
+      "why": "Guards on at runtime is the strongest configuration so far (400k W/L 15/12, held-out 100k score 0.59). Enabling them is immediate but keeps a rule that forces the beer/weapons chain; training without guards keeps ML at the core but needs a new PPO run. Also: in-run PPO eval used the guards, which is why it disagreed with the protocol.",
       "effort": "S",
       "status": "next"
+    },
+    {
+      "title": "Diagnose the long-game losses: replay a few 400k defeats and find which rule-based part fails (border military placement, troop/coin settings, attack response)",
+      "why": "PPO at 100k and at 250k both leave ~40 % of 400k games lost outright; more PPO on BO/BL did not change that. Next decision (learned defence vs. fixing rules vs. reward) needs the concrete failure mode. Result: in 18 of 26 decisive 400k defeats Beowulf never brews beer (ties 5/28), so it stops recruiting soldiers (military 59 vs 196 at 100k GF). Cause is a train/runtime mismatch: extras/s25py/PpoPlayer.cpp always applies ExpansionGuard + SupplyGuard during PPO (rollouts and in-run eval), while beowulf-battle, the protocol and the lobby AI run with both guards off. Counter-test (job eval-guards, installed model with guards on, 2 seed sets): 100k train 0.51 land 1.04 mil 0.95, held-out 0.59 [0.49,0.69] land 1.40 mil 1.35; 400k score 0.47 land 0.83 mil 1.02 decisive W/L 15/12 (guards off: 0.49/0.97, 0.47/1.06, 0.31/0.52/0.62, 10/26). Replay: .tmp/noteworthy/20261204-long-loss-no-beer.",
+      "effort": "S",
+      "status": "done"
     },
     {
       "title": "Relative military in the PPO reward (--relative-military-coef 5)",
