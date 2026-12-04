@@ -317,6 +317,12 @@
       "status": "done"
     },
     {
+      "title": "Inland military buildings: replace AIJH's road cutting (milUpgradeOptim) by troop limits only, then measure; later make inland garrisons a learned decision",
+      "why": "User question 2026-12-04 (why does Beowulf disconnect military buildings?). Cause: Beowulf inherits AIJH::milUpgradeOptim. For buildings far from the border (FrontierDistance::Far) beyond the planned connected inland ones, it sends soldiers out down to 1 and then cuts the road (removeUnusedRoad), so no new soldiers come and they go to the frontier / the coin upgrade building. It reconnects when the frontier comes close again. AIJH's own TODO says SetTroopLimit alone would make the cutting unnecessary. Possible costs: delayed reinforcement when the front moves, carriers/roads rebuilt. Must stay unchanged for plain AIJH (Beowulf override only).",
+      "effort": "S",
+      "status": "later"
+    },
+    {
       "title": "Why PPO does not improve beyond its init (all runs since ppof7mil): in-run eval on training maps at 100k improves slightly, protocol held-out and long games get worse",
       "why": "Six PPO runs in a row (250k, teacher x2, supply) failed to beat their init on the protocol. Candidates: reward (shaped Phi on 100k training maps) vs. objective (domination score, long games), overfitting to 6 training maps, KL/lr too large, noisy in-run eval used to judge. Needs a diagnosis before more PPO compute. Diagnosis 2026-12-04: learner correct (synthetic test); PPO improves its own objective in the first round, plateaus in later rounds; train/deploy decoding mismatch: sampled T=1 policy is much worse than its deterministic decoding (IL init land 0.67 vs 0.88; after PPO 0.92 vs 0.96), so PPO mostly removes sampling noise the deployed decoding never had. Fixed: runtime-mode metrics tracker (in-run eval phi was wrong).",
       "effort": "M",
