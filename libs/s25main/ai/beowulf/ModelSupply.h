@@ -45,7 +45,9 @@ public:
     static constexpr unsigned NumTimerInputs = NumSupplyTypes + 2;
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
+    void unload() { model_ = BuildOrderModel(); }
     bool isLoaded() const { return model_.isLoaded(); }
+    const BuildOrderModel& getModel() const { return model_; }
     void setBuildHistory(const BuildHistory* history) { buildHistory_ = history; }
     void setSampling(bool sampling, DecisionListener listener)
     {

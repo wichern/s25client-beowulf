@@ -90,6 +90,12 @@ def main() -> int:
                  "beowulf_buildorder_model": "--beowulf-buildorder-model",
                  "beowulf_buildlocation_model": "--beowulf-buildlocation-model",
                  "beowulf_supply_model": "--beowulf-supply-model"}
+    # Benchmarks from before the supply model was bundled recorded no beowulf_supply_model and played
+    # without one; newer ones record "bundled" (= no flag).
+    if bargs.get("beowulf_supply_model") in (None, "None"):
+        bargs = dict(bargs, beowulf_supply_model="off")
+    elif bargs.get("beowulf_supply_model") == "bundled":
+        bargs = dict(bargs, beowulf_supply_model=None)
     for key, flag in flag_args.items():
         if bargs.get(key) not in (None, "None"):
             cmd += [flag, str(bargs[key])]

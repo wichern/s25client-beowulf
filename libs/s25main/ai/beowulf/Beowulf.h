@@ -44,6 +44,7 @@ public:
     bool loadBuildLocationModel(const boost::filesystem::path& file);
     static boost::filesystem::path getDefaultBuildOrderModelPath();
     static boost::filesystem::path getDefaultBuildLocationModelPath();
+    static boost::filesystem::path getDefaultSupplyModelPath();
 
     /// Use the models (default) or AIJH's rules for "what" / "where" (ablations).
     void setUseBuildOrderModel(bool use) { useBuildOrderModel_ = use; }
@@ -89,9 +90,10 @@ public:
     const BuildHistory& getBuildHistory() const { return buildHistory_; }
     const ModelPlacement& getPlacement() const { return placement_; }
     const ModelSupply& getSupply() const { return supply_; }
-    /// Optional learned supply decision (ModelSupply), made in addition to the BuildOrder decision.
-    /// Without it (default) Beowulf behaves as before.
+    /// Learned supply decision (ModelSupply), made in addition to the BuildOrder decision. The bundled
+    /// model is loaded by default; without one Beowulf makes no supply decisions.
     bool loadSupplyModel(const boost::filesystem::path& file) { return supply_.load(file); }
+    void unloadSupplyModel() { supply_.unload(); }
 
 protected:
     void onRunGF(unsigned gf) override;

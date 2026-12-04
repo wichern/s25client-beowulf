@@ -557,10 +557,27 @@ BOOST_FIXTURE_TEST_CASE(ExpansionGuardCanBeDisabled, BiggerWorldWithGCExecution)
 {
     auto ai = createAlwaysBuild(*this, BuildingType::Watchtower);
     ai->setExpansionGuardEnabled(false);
+    ai->unloadSupplyModel(); // its expansion phase masks watchtowers too
     runAI(*this, *ai, 4000, [&] { return !siteTypes(world, curPlayer).empty(); });
     const auto types = siteTypes(world, curPlayer);
     BOOST_TEST(types.count(BuildingType::Barracks) == 0u);
     BOOST_TEST(types.count(BuildingType::Watchtower) >= 1u);
+}
+
+// The bundled supply decision replaces the ExpansionGuard: before the first military building it
+// chooses a cheap one itself, and watchtowers/fortresses stay masked.
+BOOST_FIXTURE_TEST_CASE(SupplyModelBuildsCheapMilitaryFirst, BiggerWorldWithGCExecution)
+{
+    auto ai = createAlwaysBuild(*this, BuildingType::Watchtower);
+    BOOST_TEST_REQUIRE(ai->getSupply().isLoaded());
+    runAI(*this, *ai, 1000, [&] {
+        const auto types = siteTypes(world, curPlayer);
+        return types.count(BuildingType::Barracks) + types.count(BuildingType::Guardhouse) > 0u;
+    });
+    const auto types = siteTypes(world, curPlayer);
+    BOOST_TEST(types.count(BuildingType::Barracks) + types.count(BuildingType::Guardhouse) >= 1u);
+    BOOST_TEST(types.count(BuildingType::Watchtower) == 0u);
+    BOOST_TEST(types.count(BuildingType::Fortress) == 0u);
 }
 
 // Economy settings come from AIJH (adjustSettings): no frontier -> weak soldiers first, 3 = 5.
@@ -791,6 +808,15 @@ BOOST_FIXTURE_TEST_CASE(BundledModelsMatchObserver, BiggerWorldWithGCExecution)
     const beowulf::Observation obs = blObserver.observeBuildLocations(BuildingType::Woodcutter);
     BOOST_TEST_REQUIRE(obs.numCandidates > 0u);
     BOOST_TEST(buildLocation.score(obs, BuildingType::Woodcutter).size() == obs.numCandidates);
+
+    // The supply model takes the BuildOrder observation plus its timer inputs.
+    beowulf::BuildOrderModel supply;
+    BOOST_TEST_REQUIRE(supply.load(beowulf::Beowulf::getDefaultSupplyModelPath()));
+    const beowulf::GameObserver supplyObserver(world, curPlayer, 1234, supply.getFeatureVersion());
+    beowulf::Observation supplyObs = supplyObserver.observeBuildOrder();
+    BOOST_TEST(supply.getGlobalDim() == supplyObs.global.size() + beowulf::ModelSupply::NumTimerInputs);
+    supplyObs.global.resize(supply.getGlobalDim(), 1.f);
+    BOOST_TEST(supply.score(supplyObs).size() == supply.getNumBuildingTypes());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

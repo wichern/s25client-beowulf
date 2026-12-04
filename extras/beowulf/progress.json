@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "ppof7mil_i60_beowulf",
+  "best_variant": "supply3_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -312,9 +312,9 @@
     },
     {
       "title": "Install supply v3 as bundled model (loaded by default in the lobby/battle)",
-      "why": "Same strength as both guards at 100k, better than the installed model without guards in long games (0.41 vs 0.31, W/L 9/18 vs 10/26), and learned instead of rules.",
+      "why": "Same strength as both guards at 100k, better than the installed model without guards in long games (0.41 vs 0.31, W/L 9/18 vs 10/26), and learned instead of rules. Done 2026-12-04.",
       "effort": "S",
-      "status": "todo"
+      "status": "done"
     },
     {
       "title": "Decide how Beowulf gets the beer/soldier chain: enable SupplyGuard+ExpansionGuard at runtime (and train PPO with them), or find a learned fix",

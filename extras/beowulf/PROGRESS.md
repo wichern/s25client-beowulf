@@ -753,3 +753,13 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Supply v3 without PPO: 0.49 / 0.59, land 1.03 / 1.42, 400k 0.41 / 0.72 / 9/18. The in-run
   evaluation (training maps, 100k) improved slightly (land 2573 → 2694 vs. ~2850), but as in the
   earlier runs this does not carry over to the held-out maps or long games. Not installed.
+- **Installed the learned supply decision (supply v3) as the third bundled model**
+  (`libs/s25main/ai/beowulf/supply_model.bin`, 0.2 MB, loaded by default in the lobby and
+  `beowulf-battle`; BuildOrder/BuildLocation unchanged = `ppof7mil` iteration 60). Protocol: 100k
+  score 0.49 / 0.59 (train / held-out), land 1.03 / 1.42; 400k score 0.41, land 0.72, decisive W/L
+  9/18 (before: 0.49 / 0.47, 0.97 / 1.06; 0.31, 0.52, 10/26). `--beowulf-supply-model off` restores
+  the previous behaviour; `benchmark.py` records `bundled`, and `make_replay.py` replays older
+  benchmarks with `off`. `run_episode` (training) uses a supply model only when one is given.
+  Verified bit for bit: the default reproduces a `supply3` protocol game, `off` reproduces a game of
+  the previously installed model. New test `SupplyModelBuildsCheapMilitaryFirst`, bundled-model
+  layout test extended; the integration suite passes.

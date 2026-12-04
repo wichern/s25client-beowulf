@@ -116,7 +116,7 @@ int main(int argc, char** argv)
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
         ("beowulf-buildlocation-model", po::value<std::string>(),"Beowulf: build location model (.bin) instead of the bundled one (optional)")
-        ("beowulf-supply-model", po::value<std::string>(),"Beowulf: learned supply decision model (.bin), made in addition to the build order (optional, default: none)")
+        ("beowulf-supply-model", po::value<std::string>(),"Beowulf: learned supply decision model (.bin) instead of the bundled one, or off (no supply decisions, as before it was bundled)")
         ("version", "Show version information and exit")
         ;
     // clang-format on
@@ -282,9 +282,11 @@ int main(int argc, char** argv)
                     bnw::cerr << "Could not load the build location model" << std::endl;
                     return 1;
                 }
-                if(options.count("beowulf-supply-model")
-                   && !beowulfAI->loadSupplyModel(
-                     RTTRCONFIG.expandPath(options["beowulf-supply-model"].as<std::string>())))
+                if(options.count("beowulf-supply-model") && options["beowulf-supply-model"].as<std::string>() == "off")
+                    beowulfAI->unloadSupplyModel();
+                else if(options.count("beowulf-supply-model")
+                        && !beowulfAI->loadSupplyModel(
+                          RTTRCONFIG.expandPath(options["beowulf-supply-model"].as<std::string>())))
                 {
                     bnw::cerr << "Could not load the supply model" << std::endl;
                     return 1;

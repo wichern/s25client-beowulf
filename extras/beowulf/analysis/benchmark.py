@@ -108,8 +108,10 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: build order model (.bin) instead of the bundled one")
     parser.add_argument("--beowulf-buildlocation-model", type=Path, default=None,
                         help="Passed to beowulf-battle: build location model (.bin) instead of the bundled one")
-    parser.add_argument("--beowulf-supply-model", type=Path, default=None,
-                        help="Passed to beowulf-battle: learned supply decision model (.bin)")
+    parser.add_argument("--beowulf-supply-model", default="bundled",
+                        help="Passed to beowulf-battle: learned supply decision model (.bin) instead of the "
+                             "bundled one, 'off', or 'bundled' (default; recorded so that make_replay.py can tell "
+                             "games from before the supply model was bundled, which had none)")
     return parser.parse_args()
 
 
@@ -193,8 +195,9 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-buildorder-model", str(args.beowulf_buildorder_model.resolve())]
         if args.beowulf_buildlocation_model:
             cmd += ["--beowulf-buildlocation-model", str(args.beowulf_buildlocation_model.resolve())]
-        if args.beowulf_supply_model:
-            cmd += ["--beowulf-supply-model", str(args.beowulf_supply_model.resolve())]
+        if args.beowulf_supply_model and args.beowulf_supply_model != "bundled":
+            cmd += ["--beowulf-supply-model", args.beowulf_supply_model if args.beowulf_supply_model == "off"
+                    else str(Path(args.beowulf_supply_model).resolve())]
         jobs.append((cmd, result_path))
 
     if args.skip_existing:

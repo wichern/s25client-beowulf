@@ -47,6 +47,7 @@ Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const A
 {
     buildOrder_.load(getDefaultBuildOrderModelPath());
     placement_.load(getDefaultBuildLocationModelPath());
+    supply_.load(getDefaultSupplyModelPath());
     buildOrder_.setBuildHistory(&buildHistory_);
     supply_.setBuildHistory(&buildHistory_);
     subBuildingNotes_ = gwb.getNotifications().subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
@@ -84,6 +85,11 @@ boost::filesystem::path Beowulf::getDefaultBuildOrderModelPath()
 boost::filesystem::path Beowulf::getDefaultBuildLocationModelPath()
 {
     return RttrConfig::getSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "buildlocation_model.bin";
+}
+
+boost::filesystem::path Beowulf::getDefaultSupplyModelPath()
+{
+    return RttrConfig::getSourceDir() / "libs" / "s25main" / "ai" / "beowulf" / "supply_model.bin";
 }
 
 void Beowulf::onRunGF(const unsigned gf)

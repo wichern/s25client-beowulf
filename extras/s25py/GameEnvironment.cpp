@@ -364,7 +364,10 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
         throw std::runtime_error("Could not load the build location model " + buildLocationModel);
     beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
     beowulfAI->setSupplyGuardEnabled(settings.supplyGuard);
-    if(!settings.supplyModel.empty() && !beowulfAI->loadSupplyModel(settings.supplyModel))
+    // Training uses a supply model only when given (not the bundled one Beowulf loads by default).
+    if(settings.supplyModel.empty())
+        beowulfAI->unloadSupplyModel();
+    else if(!beowulfAI->loadSupplyModel(settings.supplyModel))
         throw std::runtime_error("Could not load the supply model " + settings.supplyModel);
     beowulfAI->setExpansionGuardEnabled(settings.expansionGuard);
     // The value input is a BuildOrder observation in the BuildOrder model's layout.
