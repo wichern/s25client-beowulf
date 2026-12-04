@@ -430,6 +430,11 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             record.truncated = true;
             break;
         }
+        // The tracker sums the statistic steps finished since its last update and only sees the last few,
+        // so it must be updated regularly also when no decisions are recorded (runtime evaluation). Extra
+        // updates don't change the totals.
+        if(em.getCurrentGF() % 500 == 0)
+            metricsTracker.update(world);
         // Same network-frame cadence as beowulf-battle's HeadlessGame.
         const bool isNwf = em.getCurrentGF() % NetworkFrameLengthGf == 0;
         if(isNwf)

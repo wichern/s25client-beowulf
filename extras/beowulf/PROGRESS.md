@@ -763,3 +763,20 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Verified bit for bit: the default reproduces a `supply3` protocol game, `off` reproduces a game of
   the previously installed model. New test `SupplyModelBuildsCheapMilitaryFirst`, bundled-model
   layout test extended; the integration suite passes.
+- **Why PPO stops improving — diagnosis.**
+  - The learner is correct: a synthetic update with a positive advantage for one action raises its
+    probability (0.024 → 0.031). The falling "mean return" in metrics.csv is an artefact of the
+    potential shaping (r = γΦ' − Φ with Φ < 0 pays a time bonus); PPO does improve its own objective
+    in training rollouts (f7mil_mm: final Φ −14.9 → −8.8, land 2033 → 2488), but a second round
+    from a PPO model plateaus even there (ppo-supply: Φ −7.9 → −8.3, land 2531 → 2509).
+  - **Training and deployment decode differently.** PPO trains the stochastic policy (types and
+    locations sampled at T = 1); the game uses the deterministic decoding (build iff U < 1 − p(noOp),
+    argmax type, argmax location). Same seeds, 128 games on 8 maps, land Beowulf / AIJH:
+    IL init sampled 0.67, deterministic 0.88; after PPO (f7mil it 60) sampled 0.92, deterministic
+    0.96. Most of what PPO learns is to make the noisy sampled policy behave like its deterministic
+    decoding, which the game already had; only part of it reaches the deployed policy, and once the
+    two are close (second round) there is little left to gain.
+  - Bug (fixed): in runtime-mode episodes the economy-metrics tracker was only updated at the end
+    and saw just the last statistic steps, so Φ of the in-run "runtime" evaluations was wrong
+    (~−70 for both players; land/military were right). It is now updated every 500 GF; sampled
+    episodes are bit-identical (Suempfe check), runtime Φ is now plausible (−13.7 instead of −73).
