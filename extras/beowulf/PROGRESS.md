@@ -721,3 +721,9 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 - **Supply v2:** the rule's retry timers were invisible to the net; `ModelSupply` now appends one
   input per supply type (time since its last grant / 500 GF, capped at 1). 5 DAgger rounds:
   agreement 0.85, games with beer 0.88 (none: 0.71). Protocol running (job `supply-dagger2`).
+- **Supply v2 protocol:** 100k score 0.45 / 0.57 (train / held-out), land 0.95 / 1.22, military
+  0.92 / 1.23; 400k score 0.34, land 0.57, military 0.70, decisive W/L 11/18 (7 of the 18 losses
+  without beer). Better than the installed model (10/26) and v1 (6/22), still clearly behind guards
+  on (15/12, land 0.83). Guards on removes the Eigen2 (5 → 0) and Bergruft (7 → 2) defeats; the
+  "guards on" run had *both* guards, so the long tests are now repeated with each guard alone
+  (job `eval-guards-split`).
