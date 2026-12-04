@@ -747,3 +747,9 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   inputs), with its own KL-to-reference term; it is checkpointed and exported as `supply_model`.
   The first-minibatch logp sanity check passes with supply steps; resume works. Run: job
   `ppo-supply` from the installed models + supply v3, same settings as `ppof7mil`.
+- **PPO with the supply decision did not help** (job `ppo-supply`, from installed BO/BL + supply v3):
+  100k score 0.50 / 0.52 (it 30) and 0.49 / 0.46 (it 60) (train / held-out), land 1.01 / 1.03 and
+  0.96 / 0.89; 400k score 0.36 / W/L 4/25 (it 30) and 0.34 / land 0.62 / W/L 9/20 (it 60).
+  Supply v3 without PPO: 0.49 / 0.59, land 1.03 / 1.42, 400k 0.41 / 0.72 / 9/18. The in-run
+  evaluation (training maps, 100k) improved slightly (land 2573 → 2694 vs. ~2850), but as in the
+  earlier runs this does not carry over to the held-out maps or long games. Not installed.

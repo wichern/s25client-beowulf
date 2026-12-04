@@ -300,9 +300,15 @@
   "backlog": [
     {
       "title": "PPO with the learned supply decision (Phase B): fine-tune supply net together with BO/BL, from supply v3",
-      "why": "Supply v3 matches the guards at 100k but not yet in 400k games (W/L 9/18 vs 15/12). The supply net is pure imitation of the rule so far; PPO can adapt it to the policy and go beyond the rule.",
+      "why": "Supply v3 matches the guards at 100k but not yet in 400k games (W/L 9/18 vs 15/12). The supply net is pure imitation of the rule so far; PPO can adapt it to the policy and go beyond the rule. Result (job ppo-supply): it30 100k 0.50/0.52 land 1.01/1.03, 400k 0.36 W/L 4/25; it60 0.49/0.46 land 0.96/0.89, 400k 0.34 land 0.62 W/L 9/20. Worse than supply v3 without PPO (0.49/0.59, 1.03/1.42; 400k 0.41/0.72, 9/18). Not installed.",
       "effort": "M",
-      "status": "next"
+      "status": "done"
+    },
+    {
+      "title": "Why PPO does not improve beyond its init (all runs since ppof7mil): in-run eval on training maps at 100k improves slightly, protocol held-out and long games get worse",
+      "why": "Six PPO runs in a row (250k, teacher x2, supply) failed to beat their init on the protocol. Candidates: reward (shaped Phi on 100k training maps) vs. objective (domination score, long games), overfitting to 6 training maps, KL/lr too large, noisy in-run eval used to judge. Needs a diagnosis before more PPO compute.",
+      "effort": "M",
+      "status": "todo"
     },
     {
       "title": "Install supply v3 as bundled model (loaded by default in the lobby/battle)",
