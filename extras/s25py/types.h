@@ -103,6 +103,7 @@ struct RecordedStep
     std::vector<float> metrics;         ///< economy metrics of the player at this GF
     std::vector<float> opponentMetrics; ///< economy metrics of the (first) opponent at this GF
     int teacherAction = -1;             ///< Supply: the SupplyGuard rule's choice (imitation label)
+    double logProb = 0.;                ///< log-probability of `action` under the sampling policy
     bool teacher = false; ///< BuildOrder granted by a rule-based guard (imitation target, not a policy sample)
 };
 

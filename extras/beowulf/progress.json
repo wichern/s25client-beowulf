@@ -318,9 +318,9 @@
     },
     {
       "title": "Lean PPO workers: compute log-probs in C++ (it samples them anyway) and values in the learner, so rollout workers no longer import torch; then more workers per GB",
-      "why": "Measured 2026-12-04: a benchmark game needs ~18 MB, but a PPO rollout worker ~650 MB (torch import alone 544 MB, of which ~300 MB anonymous, ~240 MB shared library pages; the 400k episode adds ~100 MB), the learner ~1.9 GB (CUDA context). 12 workers + learner ~ 10 GB, which is why PPO jobs need --mem-max 10-11G and WSL's 15 GB cap limits the worker count. Without torch a worker would be s25py + numpy (~50-100 MB).",
+      "why": "Measured 2026-12-04: a benchmark game needs ~18 MB, but a PPO rollout worker ~650 MB (torch import alone 544 MB, of which ~300 MB anonymous, ~240 MB shared library pages; the 400k episode adds ~100 MB), the learner ~1.9 GB (CUDA context). 12 workers + learner ~ 10 GB, which is why PPO jobs need --mem-max 10-11G and WSL's 15 GB cap limits the worker count. Without torch a worker would be s25py + numpy (~50-100 MB). Done: worker 650 MB -> 52 MB (common/rollout.py, C++ logProb, ppo.fill_values).",
       "effort": "M",
-      "status": "next"
+      "status": "done"
     },
     {
       "title": "PPO with the learned supply decision (Phase B): fine-tune supply net together with BO/BL, from supply v3",

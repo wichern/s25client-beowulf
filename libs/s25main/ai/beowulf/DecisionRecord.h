@@ -42,6 +42,9 @@ struct DecisionRecord
     /// Supply only: the SupplyGuard rule's choice in this state (class index, noOp included), the
     /// imitation label. `action` is -1 if no supply model is loaded.
     int teacherAction = -1;
+    /// Training mode: log-probability of `action` under the distribution it was sampled from (0 when not
+    /// sampled), so the learner needs no copy of the networks in the rollout workers.
+    double logProb = 0.;
 };
 
 /// Training-mode sampling. Temperature 0 (legacy): every decision is a plain softmax(scores) over the
@@ -52,6 +55,28 @@ struct DecisionRecord
 /// softmax(scores / T). The learner must use the same decoding (extras/beowulf/common/ppo.py).
 
 using DecisionListener = std::function<void(DecisionRecord&&)>;
+
+/// log softmax(logits / temperature)[index], restricted to entries with mask[i] > 0.5 (all if mask is
+/// empty); 0 if index < 0.
+inline double maskedLogSoftmax(const std::vector<float>& logits, const std::vector<float>& mask, int index,
+                               float temperature = 1.f)
+{
+    if(index < 0)
+        return 0.;
+    double maxLogit = -std::numeric_limits<double>::infinity();
+    for(size_t i = 0; i < logits.size(); ++i)
+    {
+        if(mask.empty() || mask[i] > 0.5f)
+            maxLogit = std::max(maxLogit, static_cast<double>(logits[i]) / temperature);
+    }
+    double sum = 0.;
+    for(size_t i = 0; i < logits.size(); ++i)
+    {
+        if(mask.empty() || mask[i] > 0.5f)
+            sum += std::exp(static_cast<double>(logits[i]) / temperature - maxLogit);
+    }
+    return static_cast<double>(logits[static_cast<size_t>(index)]) / temperature - maxLogit - std::log(sum);
+}
 
 /// Sample an index from softmax(logits / temperature) restricted to entries with mask[i] > 0.5 (all
 /// if mask is empty). Returns -1 if nothing is allowed.

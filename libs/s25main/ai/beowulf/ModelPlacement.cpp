@@ -69,6 +69,7 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
             record.gf = gf;
             record.buildingType = type;
             record.action = choice;
+            record.logProb = maskedLogSoftmax(logits, {}, choice, policyTemperature_ > 0.f ? policyTemperature_ : 1.f);
             record.observation.global = obs.global;
             record.observation.candidateFeatureDim = obs.candidateFeatureDim;
             record.observation.numCandidates = static_cast<unsigned>(allowed.size());

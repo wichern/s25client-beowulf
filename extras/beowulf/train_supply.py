@@ -39,11 +39,10 @@ import torch.nn as nn
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from common.export import export_buildorder_model, load_buildorder_model, load_model  # noqa: E402
+from common.export import export_buildorder_model  # noqa: E402
 from common.metrics import METRIC_NAMES  # noqa: E402
 from common.model import BuildOrderClassifier  # noqa: E402
-from common.ppo import (LAYOUT, NUM_BUILDORDER_CLASSES, RolloutPool, build_networks,  # noqa: E402
-                        layout_from_models, set_layout)
+from common.ppo import LAYOUT, NUM_BUILDORDER_CLASSES, RolloutPool, layout_from_models, set_layout  # noqa: E402
 from common.returns import load_norm_stats  # noqa: E402
 
 DEFAULT_MAPS = ["<RTTR_RTTR>/MAPS/OTHER/Bergruft.swd", "<RTTR_RTTR>/MAPS/OTHER/Yy.swd",
@@ -81,13 +80,9 @@ def parse_args():
 
 
 def collect(args, pool, round_idx, supply_model, path):
-    bo_net, bl_net, value_net = build_networks(args.hidden_bo, args.hidden_bl, [32])
-    load_buildorder_model(bo_net, args.init_buildorder, LAYOUT.bo_global, NUM_BUILDORDER_CLASSES)
-    load_model(bl_net, args.init_buildlocation, LAYOUT.bl_global, LAYOUT.cand)
     norm = load_norm_stats(args.norm_stats)
-    state = lambda m: {k: v.detach().cpu().clone() for k, v in m.state_dict().items()}  # noqa: E731
-    base = {"layout": LAYOUT.as_dict(), "hidden_bo": args.hidden_bo, "hidden_bl": args.hidden_bl, "hidden_value": [32],
-            "bo_state": state(bo_net), "bl_state": state(bl_net), "value_state": state(value_net),
+    base = {"layout": LAYOUT.as_dict(), "policy_files": {"bo": args.init_buildorder + ".bin",
+                                                         "bl": args.init_buildlocation + ".bin"},
             "norm_gfs": norm.gfs, "norm_mean": norm.mean, "norm_std": norm.std,
             "weight_vec": np.zeros(len(METRIC_NAMES), dtype=np.float32), "gamma": 0.999, "terminal_coef": 0.0,
             "policy_mode": "runtime", "objective": "TotalDomination", "max_gf": args.max_gf,

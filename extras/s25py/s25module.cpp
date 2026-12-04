@@ -184,7 +184,8 @@ PYBIND11_MODULE(s25py, m)
       .def_readonly("metrics", &RecordedStep::metrics)
       .def_readonly("opponent_metrics", &RecordedStep::opponentMetrics)
       .def_readonly("teacher", &RecordedStep::teacher)
-      .def_readonly("teacher_action", &RecordedStep::teacherAction);
+      .def_readonly("teacher_action", &RecordedStep::teacherAction)
+      .def_readonly("log_prob", &RecordedStep::logProb);
 
     py::class_<EpisodeRecord>(m, "EpisodeRecord")
       .def(py::init<>())

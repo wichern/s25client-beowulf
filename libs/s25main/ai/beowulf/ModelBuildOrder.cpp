@@ -59,20 +59,32 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
         // softmax over the allowed types, each type at most once per decision.
         const bool factorized = policyTemperature_ > 0.f;
         const float buildProbability = factorized ? model_.buildProbability(scores) : 0.f;
+        // Same as BuildOrderModel::buildProbability, in double for the recorded log-probability.
+        const double logNoOp = factorized ? maskedLogSoftmax(scores, {}, static_cast<int>(BuildOrderNoOpIndex)) : 0.;
+        const double logBuild = std::log(std::max(-std::expm1(logNoOp), 1e-30));
         for(unsigned draw = 0; draw < MaxBuildsPerDecision; ++draw)
         {
             int action;
+            double logProb;
             if(factorized)
             {
                 std::vector<float> typeMask = mask;
                 typeMask[BuildOrderNoOpIndex] = 0.f;
                 const bool anyType = std::any_of(typeMask.begin(), typeMask.end(), [](float m) { return m > 0.5f; });
                 if(!anyType || std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)
+                {
                     action = static_cast<int>(BuildOrderNoOpIndex);
-                else
+                    logProb = anyType ? logNoOp : 0.;
+                } else
+                {
                     action = sampleMaskedSoftmax(scores, typeMask, rng, policyTemperature_);
+                    logProb = logBuild + maskedLogSoftmax(scores, typeMask, action, policyTemperature_);
+                }
             } else
+            {
                 action = sampleMaskedSoftmax(scores, mask, rng);
+                logProb = maskedLogSoftmax(scores, mask, action);
+            }
             if(listener_)
             {
                 DecisionRecord record;
@@ -81,6 +93,7 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
                 record.observation = obs;
                 record.actionMask = mask;
                 record.action = action;
+                record.logProb = logProb;
                 listener_(std::move(record));
             }
             if(action < 0 || static_cast<unsigned>(action) == BuildOrderNoOpIndex)

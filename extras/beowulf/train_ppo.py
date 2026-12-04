@@ -45,7 +45,8 @@ from common.model import BuildOrderClassifier
 from common.metrics import METRIC_NAMES
 from common.ppo import (
     LAYOUT, NUM_BUILDORDER_CLASSES, layout_from_models, set_layout,
-    POLICY_MODES, VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, flatten_episodes, ppo_update,
+    POLICY_MODES, VALUE_CONTEXT_DIM, PPOConfig, RolloutPool, build_networks, export_policy_files, fill_values,
+    flatten_episodes, ppo_update,
 )
 from common.returns import AWRConfig, fit_normalization, load_norm_stats, metric_weight_vector, \
     parse_metric_weights, save_norm_stats
@@ -262,13 +263,14 @@ def map_label(map_path: str) -> str:
 
 def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, map_path,
               policy_mode="sample", supply_guard=False):
+    if args.actor == "beowulf":
+        # Torch-free workers (common/rollout.py): the policies as .bin files, no network states.
+        nets = {"policy_files": policy_states["files"]}
+    else:
+        nets = {"bo_state": policy_states["bo"], "bl_state": policy_states["bl"],
+                "value_state": policy_states["value"]}
     return {
-        "supply_state": policy_states.get("supply"),
-        "supply_dim": policy_states.get("supply_dim"),
-        "hidden_supply": policy_states.get("hidden_supply"),
-        "bo_state": policy_states["bo"],
-        "bl_state": policy_states["bl"],
-        "value_state": policy_states["value"],
+        **nets,
         "layout": LAYOUT.as_dict(),
         "hidden_bo": tuple(args.hidden_bo),
         "hidden_bl": tuple(args.hidden_bl),
@@ -303,13 +305,13 @@ def policy_params(bo_net, bl_net, supply_net=None) -> list:
         (list(supply_net.parameters()) if supply_net is not None else [])
 
 
-def policy_state_dict(bo_net, bl_net, value_net, supply_net=None) -> dict:
-    states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net), "value": cpu_state_dict(value_net)}
-    if supply_net is not None:
-        states["supply"] = cpu_state_dict(supply_net)
-        states["supply_dim"] = supply_net.mlp[0].in_features
-        states["hidden_supply"] = tuple(m.out_features for m in supply_net.mlp if isinstance(m, torch.nn.Linear))[:-1]
-    return states
+def policy_state_dict(args, bo_net, bl_net, value_net, supply_net=None) -> dict:
+    """What the rollout tasks need of the current networks: .bin files for the beowulf actor (exported
+    once here), state dicts for the legacy PpoPlayer actor."""
+    if args.actor == "beowulf":
+        return {"files": export_policy_files(os.path.join(args.out_dir, "rollout_policy"), bo_net, bl_net,
+                                             supply_net)}
+    return {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net), "value": cpu_state_dict(value_net)}
 
 
 def _metric(e, name: str, opponent: bool = False) -> float:
@@ -474,7 +476,7 @@ def main():
             load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), LAYOUT.bl_global,
                        LAYOUT.cand)
             # The value net is irrelevant for evaluation (only used for training targets).
-            policy_states = policy_state_dict(bo_net, bl_net, value_net, supply_net)
+            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net)
             run_eval(pool, args, policy_states, norm_stats, weight_vec, -1, model_dir, eval_csv_path)
         pool.close()
         return
@@ -588,7 +590,7 @@ def main():
 
         stop = GracefulStop()
         if args.eval_every > 0 and start_iteration == 1:
-            run_eval(pool, args, policy_state_dict(bo_net, bl_net, value_net, supply_net),
+            run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net),
                      norm_stats, weight_vec, 0, "init", eval_csv_path)
 
         for iteration in range(start_iteration, args.iterations + 1):
@@ -596,7 +598,7 @@ def main():
                 break
             phase = "warmup" if iteration <= args.value_warmup_iters else "ppo"
 
-            policy_states = policy_state_dict(bo_net, bl_net, value_net, supply_net)
+            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net)
             anneal = args.teacher_anneal_iters or args.iterations
             frac = min(1.0, (iteration - 1) / max(1, anneal - 1))
             guard_prob = args.teacher_guard_prob[0] + frac * (args.teacher_guard_prob[1] - args.teacher_guard_prob[0])
@@ -608,6 +610,7 @@ def main():
             t_rollout = time.time()
             episodes = pool.run(tasks)
             rollout_seconds = time.time() - t_rollout
+            fill_values(episodes, value_net)
 
             flat_steps = flatten_episodes(episodes, args.gae_lambda, args.lambda_mode)
 
@@ -732,7 +735,7 @@ def main():
                 break
 
             if args.eval_every > 0 and iteration % args.eval_every == 0:
-                run_eval(pool, args, policy_state_dict(bo_net, bl_net, value_net, supply_net),
+                run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net),
                          norm_stats, weight_vec, iteration, f"iter_{iteration:04d}", eval_csv_path)
 
     pool.close()

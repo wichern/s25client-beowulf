@@ -1,0 +1,382 @@
+"""Rollout workers for PPO (beowulf actor): torch-free, so every worker process stays small.
+
+The C++ actor (beowulf::Beowulf in training mode, s25py.GameEnvironment.run_episode) samples every
+decision from the exported .bin policies and records it with its log-probability. The worker only
+turns the recorded steps into Step objects with shaped rewards; values are filled in by the learner
+(ppo.fill_values), which also exports the policies once per iteration (ppo.export_policy_files).
+Importing torch here would cost every worker ~0.5 GB (measured), most of a worker's memory.
+
+The legacy step-by-step PpoPlayer actor (task["actor"] == "ppoplayer") still runs in common/ppo.py
+and imports torch on demand.
+"""
+from __future__ import annotations
+
+import faulthandler
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+import multiprocessing
+import sys
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from .returns import NormStats, phi_single
+
+NUM_BUILDING_TYPES = 40
+NUM_BUILDORDER_CLASSES = NUM_BUILDING_TYPES + 1  # + NoOp
+VALUE_CONTEXT_DIM = NUM_BUILDING_TYPES + 1  # make_context_onehot: 0 = no commit, 1+type = BuildLocation
+
+# Masked-out logits are replaced with this (large but finite) negative value before constructing
+# a Categorical, in both the worker and the learner -- torch.distributions.Categorical.entropy()/
+# kl_divergence() compute `probs * logits` internally, and 0 * (-inf) is NaN even though the
+# corresponding probability is exactly zero. -1e9 is far enough below any real logit that softmax
+# still assigns ~0 probability to masked entries. Keep this value identical everywhere it's used.
+MASK_NEG = -1e9
+
+# `gamma` is the discount per this many game frames (= BuildOrderDecisionIntervalGf).
+DISCOUNT_UNIT_GF = 50
+
+POLICY_MODES = ("sample", "sample_type", "runtime")
+
+
+def discount_for(gamma: float, gf: int, next_gf: int) -> float:
+    return float(gamma ** ((next_gf - gf) / DISCOUNT_UNIT_GF))
+
+
+def lambda_factor(lam: float, gf: int, next_gf: int, mode: str) -> float:
+    """GAE lambda between two decisions: per decision ("decision") or per game time ("gametime",
+    same units as discount_for)."""
+    if mode == "decision":
+        return lam
+    if mode == "gametime":
+        return float(lam ** ((next_gf - gf) / DISCOUNT_UNIT_GF))
+    raise ValueError(f"unknown lambda mode {mode!r}")
+
+
+
+def relative_military_phi(own: np.ndarray, opponent: Optional[np.ndarray], coef: float) -> float:
+    """Extra potential coef * log((own + c) / (opponent + c)) of the military metric (rank-weighted
+    soldiers), clipped to +-2: the absolute military in Phi lets PPO trade soldiers for land as long as
+    nobody fights; relative to the opponent, falling behind costs."""
+    if not coef or opponent is None or len(opponent) == 0:
+        return 0.0
+    from .metrics import METRIC_NAMES
+    m = METRIC_NAMES.index("military")
+    return float(coef * np.clip(np.log((own[m] + 10.0) / (opponent[m] + 10.0)), -2.0, 2.0))
+
+
+def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
+                  norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
+                  terminal_coef: float, phi_extra: float = 0.0) -> Tuple[float, float]:
+    """r_t = discount_t * Phi(s_{t+1}) - Phi(s_t) + terminal_coef * terminal_reward, with
+    discount_t = discount_for(gamma, gf_t, gf_{t+1}).
+
+    `prev_phi` = Phi(s_t) (from the previous step, or the reset() result for t=0); `metrics`/`gf`
+    describe s_{t+1} (the StepResult returned by the env.step() call that just resolved this
+    decision). Returns (reward, Phi(s_{t+1})) so the caller can feed the latter back in as the
+    next step's `prev_phi`.
+    """
+    phi_next = phi_single(metrics, gf, norm_stats, weight_vec) + phi_extra
+    reward = discount * phi_next - prev_phi + terminal_coef * terminal_reward
+    return reward, phi_next
+
+
+@dataclass
+class Step:
+    """One recorded BuildOrder or BuildLocation decision."""
+    kind: int  # 0 = BuildOrder, 1 = BuildLocation
+    policy_global: np.ndarray  # [196] (BO) or [84] (BL)
+    action_mask: Optional[np.ndarray]  # [41] bool, BO only
+    candidates: Optional[np.ndarray]  # [C, LAYOUT.cand], BL only
+    building_type: int  # BL only (meaningless for BO)
+    value_global: np.ndarray  # [196], always the BuildOrder global of the current state
+    value_ctx: int  # -1 for BO steps, buildingType for BL steps
+    action: int
+    logp: float
+    value: float
+    reward: float = 0.0
+    gf: int = 0
+    discount: float = 1.0  # to the next step (or the bootstrap state), see discount_for()
+    next_gf: int = 0  # GF of the next step (or the bootstrap state), for game-time lambda
+
+
+@dataclass
+class EpisodeResult:
+    steps: List[Step]
+    bootstrap_value: float
+    total_shaped_return: float
+    final_phi: float
+    final_metrics: np.ndarray
+    buildings_placed: int
+    won: bool
+    terminated: bool
+    truncated: bool
+    num_steps: int
+    wall_time: float
+    ppo_player_id: int
+    seed: int = 0
+    map_path: str = ""
+    # Diagnostics (see PpoPlayer::BuildingSiteStats).
+    sites_queued: int = 0
+    sites_added: int = 0
+    sites_failed: int = 0
+    sites_unconnectable: int = 0
+    bo_steps: int = 0
+    noop_steps: int = 0
+    type_counts: Optional[np.ndarray] = None  # [NUM_BUILDORDER_CLASSES], chosen BO actions
+    opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
+    opponent_final_phi: float = 0.0
+    # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
+    # (policy_global, action_mask, action). Not policy samples, so not part of `steps`.
+    teacher_steps: List[Tuple[np.ndarray, np.ndarray, int]] = field(default_factory=list)
+    # ModelSupply decisions: (global, action_mask, action (-1 without a supply model), rule label, gf).
+    supply_steps: List[Tuple[np.ndarray, np.ndarray, int, int, int]] = field(default_factory=list)
+    # BuildOrder global of the final state if the episode was truncated (value bootstrap, filled in by
+    # the learner: ppo.fill_values), else None.
+    bootstrap_global: Optional[np.ndarray] = None
+
+
+# --- Worker (subprocess) ----------------------------------------------------------------------
+# Set by _worker_init exactly once per worker process; module-level so the picklable task function
+# below can reach it without capturing a closure (required for multiprocessing's "spawn" context).
+_WORKER_ENV = None
+
+
+def _worker_init(build_dir: str) -> None:
+    """Pool initializer: point RttrConfig at the build dir, import s25py and construct ONE persistent GameEnvironment
+    reused for every episode this worker process runs. See train_ppo.py's module docstring for
+    why GameEnvironment must never be constructed in the main (learner) process."""
+    global _WORKER_ENV
+    import signal as _signal
+    # A graceful stop (Ctrl+C or jobs.py stop -> SIGINT to the whole process group) is handled by
+    # the learner, which finishes the current iteration; workers must keep running until then.
+    _signal.signal(_signal.SIGINT, _signal.SIG_IGN)
+    # Native crashes in the engine would otherwise kill the worker without any trace.
+    faulthandler.enable()
+
+    os.environ["RTTR_PREFIX_DIR"] = build_dir
+    import sys
+    lib_dir = os.path.join(build_dir, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+
+    import s25py  # noqa: F401  (imported for its side effect of being available as a global)
+    globals()["s25py"] = s25py
+    if not hasattr(s25py, "GameEnvironment"):
+        # extras/ is on sys.path, so extras/s25py/ is picked up as a namespace package when the
+        # compiled module doesn't match this interpreter (e.g. built for 3.10, running 3.12).
+        raise RuntimeError(f"No usable compiled s25py in {lib_dir} for Python "
+                           f"{sys.version_info.major}.{sys.version_info.minor}; run with the "
+                           f"interpreter s25py was built for, e.g. `UV_PYTHON=3.10 ./train_ppo.py ...`")
+
+    if list(s25py.ECONOMY_METRIC_NAMES) != list(__import__("common.metrics", fromlist=["METRIC_NAMES"]).METRIC_NAMES):
+        raise RuntimeError("s25py.ECONOMY_METRIC_NAMES != common/metrics.py's METRIC_NAMES -- "
+                            "the Python metrics mirror is out of date, see AGENTS.md -> Chapter 2.")
+
+    _WORKER_ENV = s25py.GameEnvironment()
+
+
+
+_POLICY_DIR = None  # legacy: per-worker temp dir (see ppo._collect_episode_task)
+
+
+def make_context_onehot(context_dim: int, committed_building_type: Optional[int]) -> np.ndarray:
+    """Same as value_model.make_context_onehot (torch-free copy): index 0 = no commit, else 1 + type."""
+    ctx = np.zeros((context_dim,), dtype=np.float32)
+    ctx[0 if committed_building_type is None else 1 + int(committed_building_type)] = 1.0
+    return ctx
+
+
+def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
+    """One episode played by beowulf::Beowulf (training mode) inside the C++ game with the policies the
+    learner exported (task["policy_files"]). Log-probabilities come from the C++ sampler; values are
+    left at 0 for the learner (ppo.fill_values), which also needs `bootstrap_global`."""
+    s25py = globals()["s25py"]
+    env = _WORKER_ENV
+    files = task["policy_files"]
+    bo_global_dim = int(task["layout"]["bo_global"])
+    norm_stats = NormStats(gfs=task["norm_gfs"], mean=task["norm_mean"], std=task["norm_std"])
+    weight_vec = task["weight_vec"]
+    gamma = task["gamma"]
+    terminal_coef = task["terminal_coef"]
+    sampling = task.get("policy_mode", "sample") == "sample"
+    trains_supply = bool(files.get("supply_trained"))
+
+    ppo_player_id = task["episode_index"] % 2
+    settings = s25py.GameSettings()
+    settings.mapPath = task["map_path"]
+    settings.aiTypes = [s25py.AIType.Default, s25py.AIType.Default]
+    settings.ppoPlayerId = ppo_player_id
+    settings.aiLevel = s25py.AILevel.Hard
+    settings.maxGameFrames = task["max_gf"]
+    settings.decisionIntervalGf = task.get("decision_interval_gf", 0)
+    settings.objective = getattr(s25py.GameObjective, task["objective"])
+    settings.randomSeed = task["seed"]
+    settings.saveReplay = False
+    settings.supplyGuard = bool(task.get("supply_guard", False))
+    settings.expansionGuard = bool(task.get("expansion_guard", False))
+    if files.get("supply"):
+        settings.supplyModel = files["supply"]
+    elif task.get("supply_model"):
+        settings.supplyModel = task["supply_model"]
+    settings.recordDecisions = bool(task.get("record_decisions", False))
+    settings.policyTemperature = float(task.get("policy_temperature", 0.0))
+
+    t_start = time.time()
+    rec = env.run_episode(settings, files["bo"], files["bl"], sampling)
+    teacher_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
+                      int(r.action)) for r in rec.steps if r.teacher]
+    supply_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
+                     int(r.action), int(r.teacher_action), int(r.gf)) for r in rec.steps if r.kind == 2]
+    # Supply decisions (kind 2) are PPO steps only if the learner trains the supply net.
+    rl_recs = [r for r in rec.steps if not r.teacher
+               and (r.kind != 2 or (trains_supply and sampling and r.action >= 0))]
+    steps: List[Step] = []
+    type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
+    noop = NUM_BUILDORDER_CLASSES - 1
+    for r in rl_recs:
+        global_np = np.asarray(r.global_, dtype=np.float32)
+        # Supply observations carry extra timer inputs after the BuildOrder global.
+        value_global = np.asarray(r.value_global, dtype=np.float32)[:bo_global_dim]
+        if r.kind in (0, 2):
+            mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
+            if r.kind == 0:
+                type_counts[r.action] += 1
+            steps.append(Step(kind=int(r.kind), policy_global=global_np, action_mask=mask_np, candidates=None,
+                              building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
+                              logp=float(r.log_prob), value=0.0, gf=int(r.gf)))
+        else:
+            cand = np.asarray(r.candidates, dtype=np.float32).reshape(r.numCandidates, r.candidateFeatureDim)
+            steps.append(Step(kind=1, policy_global=global_np, action_mask=None, candidates=cand,
+                              building_type=int(r.buildingType), value_global=value_global,
+                              value_ctx=int(r.buildingType), action=int(r.action),
+                              logp=float(r.log_prob), value=0.0, gf=int(r.gf)))
+    bootstrap_global = (np.asarray(rec.final_global, dtype=np.float32)
+                        if rec.truncated and not rec.terminated else None)
+
+    # Shaped rewards between consecutive decisions (the next state of the last step is the episode end).
+    terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
+    metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rl_recs]
+    final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
+    rel_coef = task.get("relative_military_coef", 0.0)
+    opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rl_recs]
+    opp_final = np.asarray(rec.opponent_metrics, dtype=np.float32)
+    prev_phi = (phi_single(metrics[0], rl_recs[0].gf, norm_stats, weight_vec)
+                + relative_military_phi(metrics[0], opp_metrics[0], rel_coef)) if steps else \
+        phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
+    for i, s in enumerate(steps):
+        last = i + 1 == len(steps)
+        next_gf = int(rec.gf) if last else int(rl_recs[i + 1].gf)
+        next_metrics = final_metrics if last else metrics[i + 1]
+        next_opp = opp_final if last else opp_metrics[i + 1]
+        s.discount = discount_for(gamma, s.gf, next_gf)
+        s.next_gf = next_gf
+        s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
+                                           norm_stats, weight_vec, s.discount, terminal_coef,
+                                           relative_military_phi(next_metrics, next_opp, rel_coef))
+    final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
+
+    return EpisodeResult(
+        steps=steps,
+        bootstrap_value=0.0,
+        bootstrap_global=bootstrap_global,
+        total_shaped_return=float(sum(s.reward for s in steps)),
+        final_phi=final_phi,
+        final_metrics=final_metrics,
+        buildings_placed=sum(1 for s in steps if s.kind == 1),
+        won=bool(rec.won),
+        terminated=bool(rec.terminated),
+        truncated=bool(rec.truncated),
+        num_steps=len(steps),
+        wall_time=time.time() - t_start,
+        ppo_player_id=ppo_player_id,
+        map_path=task["map_path"],
+        seed=task["seed"],
+        opponent_final_metrics=opp_final,
+        opponent_final_phi=(phi_single(opp_final, rec.gf, norm_stats, weight_vec)
+                            if len(rec.opponent_metrics) else float("nan")),
+        sites_queued=int(rec.buildingSitesOrdered + rec.buildingSitesRefunded),
+        sites_added=int(rec.buildingSitesOrdered),
+        sites_failed=int(rec.buildingSitesRefunded),
+        sites_unconnectable=0,
+        teacher_steps=teacher_steps,
+        supply_steps=supply_steps,
+        bo_steps=int(sum(1 for s in steps if s.kind == 0)),
+        noop_steps=int(type_counts[noop]),
+        type_counts=type_counts,
+    )
+
+
+def _run_task(task: dict) -> EpisodeResult:
+    if task.get("actor", "beowulf") == "beowulf":
+        return _collect_beowulf_episode_task(task)
+    from .ppo import _collect_episode_task  # legacy PpoPlayer actor (imports torch)
+    return _collect_episode_task(task)
+
+
+@contextmanager
+def _without_main_import():
+    """"spawn" re-imports the parent's main script in every new worker (to unpickle objects defined
+    there). The learner scripts import torch, which would cost each worker ~0.5 GB; the tasks only
+    reference this module, so hide the script while workers are started."""
+    main = sys.modules["__main__"]
+    path = main.__dict__.pop("__file__", None)
+    try:
+        yield
+    finally:
+        if path is not None:
+            main.__file__ = path
+
+
+class RolloutPool:
+    """Persistent spawn-based worker pool that survives worker crashes. A crashed worker breaks
+    the whole ProcessPoolExecutor and fails every in-flight episode (which one crashed can't be
+    told apart), so all unfinished episodes are logged to `crash_log` and retried with new seeds
+    in a fresh pool."""
+
+    RetrySeedOffset = 1_000_000_000
+
+    def __init__(self, workers: int, build_dir: str, crash_log: str, max_retries: int = 3):
+        self.workers = workers
+        self.build_dir = build_dir
+        self.crash_log = crash_log
+        self.max_retries = max_retries
+        self._executor = self._create()
+
+    def _create(self) -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(self.workers, mp_context=multiprocessing.get_context("spawn"),
+                                   initializer=_worker_init, initargs=(self.build_dir,))
+
+    def run(self, tasks: Sequence[dict]) -> List[EpisodeResult]:
+        results: List[EpisodeResult] = []
+        pending = list(tasks)
+        for attempt in range(self.max_retries + 1):
+            with _without_main_import():  # submit() starts the worker processes on demand
+                futures = {self._executor.submit(_run_task, t): t for t in pending}
+            pending = []
+            for future in as_completed(futures):
+                try:
+                    results.append(future.result())
+                except BrokenProcessPool:
+                    pending.append(futures[future])
+            if not pending:
+                return results
+            seeds = sorted(t["seed"] for t in pending)
+            print(f"  worker crashed; {len(pending)} unfinished episodes (seeds {seeds}) logged to "
+                  f"{self.crash_log}, retrying with new seeds", flush=True)
+            with open(self.crash_log, "a") as f:
+                f.write(" ".join(f"{t['seed']}:{t['episode_index'] % 2}:{t['map_path']}" for t in pending) + "\n")
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = self._create()
+            for t in pending:
+                t["seed"] = (t["seed"] + self.RetrySeedOffset) % 2**32
+        raise RuntimeError(f"Episodes still crashing after {self.max_retries} retries")
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=True)
+
+

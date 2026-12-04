@@ -115,15 +115,18 @@ helpers::OptionalEnum<BuildingType> ModelSupply::update(const GameWorld& world, 
     }
 
     int action = -1;
+    double logProb = 0.;
     if(model_.isLoaded())
     {
         const std::vector<float> scores = model_.score(obs);
         if(scores.size() == mask.size())
         {
             if(sampling_)
-                action = sampleMaskedSoftmax(scores, mask, AI::getRandomGenerator(),
-                                             policyTemperature_ > 0.f ? policyTemperature_ : 1.f);
-            else
+            {
+                const float temperature = policyTemperature_ > 0.f ? policyTemperature_ : 1.f;
+                action = sampleMaskedSoftmax(scores, mask, AI::getRandomGenerator(), temperature);
+                logProb = maskedLogSoftmax(scores, mask, action, temperature);
+            } else
             {
                 float best = -std::numeric_limits<float>::infinity();
                 for(unsigned i = 0; i < scores.size(); ++i)
@@ -146,6 +149,7 @@ helpers::OptionalEnum<BuildingType> ModelSupply::update(const GameWorld& world, 
         record.observation = std::move(obs);
         record.actionMask = mask;
         record.action = action;
+        record.logProb = logProb;
         record.teacherAction = ruleLabel(aii, gf, mask);
         listener_(std::move(record));
     }

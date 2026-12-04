@@ -399,6 +399,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             step.action = decision.action;
             step.teacher = decision.teacher;
             step.teacherAction = decision.teacherAction;
+            step.logProb = decision.logProb;
             step.buildingType = step.kind == 1 ? static_cast<int>(decision.buildingType) : -1;
             // The value input of every step is the BuildOrder global of the current state.
             step.valueGlobal = step.kind != 1 ? step.global : observeValueGlobal(decision.gf);

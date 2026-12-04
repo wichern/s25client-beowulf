@@ -838,3 +838,10 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   barracks in 79 % of decisions where the rule says 3 %. In the artificial integration-test world v4
   waits instead of building, so the test now checks the actual guarantee (only barracks/guardhouse
   or nothing before the first military building, no watchtower/fortress).
+- **Lean PPO rollout workers.** The C++ sampler records the log-probability of every sampled decision
+  (`DecisionRecord::logProb`, `RecordedStep.log_prob`); the learner exports the policies once per
+  iteration (`ppo.export_policy_files`) and computes all values batched on the GPU
+  (`ppo.fill_values`). The beowulf-actor worker (`common/rollout.py`) no longer imports torch, and
+  "spawn" no longer re-imports the learner script in the workers. Worker memory 650 MB → 52 MB
+  (30k-GF smoke test, same episodes as before); the first-minibatch ratio check confirms that the
+  C++ log-probabilities match the learner's. `train_supply.py` uses the same workers.
