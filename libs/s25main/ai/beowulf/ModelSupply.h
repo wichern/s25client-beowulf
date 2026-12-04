@@ -49,10 +49,12 @@ public:
     bool isLoaded() const { return model_.isLoaded(); }
     const BuildOrderModel& getModel() const { return model_; }
     void setBuildHistory(const BuildHistory* history) { buildHistory_ = history; }
-    void setSampling(bool sampling, DecisionListener listener)
+    /// See DecisionRecord.h for the meaning of `policyTemperature`.
+    void setSampling(bool sampling, DecisionListener listener, float policyTemperature = 0.f)
     {
         sampling_ = sampling;
         listener_ = std::move(listener);
+        policyTemperature_ = policyTemperature;
     }
 
     /// The supply types the model may choose (everything SupplyGuard::getMissing can return).
@@ -77,6 +79,7 @@ private:
     BuildOrderModel model_;
     const BuildHistory* buildHistory_ = nullptr;
     bool sampling_ = false;
+    float policyTemperature_ = 0.f;
     DecisionListener listener_;
     helpers::EnumArray<unsigned, BuildingType> lastGrantGf_{};
     helpers::EnumArray<bool, BuildingType> everGranted_{};

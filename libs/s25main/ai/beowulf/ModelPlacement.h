@@ -31,10 +31,12 @@ public:
     bool isLoaded() const { return model_.isLoaded(); }
     /// Training mode: sample the spot from softmax(scores) over the candidates that aren't next to a
     /// pending one (instead of taking the best), and report it to `listener`.
-    void setSampling(bool sampling, DecisionListener listener)
+    /// See DecisionRecord.h for the meaning of `policyTemperature`.
+    void setSampling(bool sampling, DecisionListener listener, float policyTemperature = 0.f)
     {
         sampling_ = sampling;
         listener_ = std::move(listener);
+        policyTemperature_ = policyTemperature;
     }
 
     /// Best-scored candidate for `type`, skipping points within distance 2 of a spot this object
@@ -60,6 +62,7 @@ private:
     BuildLocationModel model_;
     std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by select()
     bool sampling_ = false;
+    float policyTemperature_ = 0.f;
     DecisionListener listener_;
     unsigned numSelected_ = 0;
     unsigned numFallbacks_ = 0;

@@ -221,5 +221,6 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("expansionGuard", &GameSettings::expansionGuard)
       .def_readwrite("supplyModel", &GameSettings::supplyModel)
       .def_readwrite("recordDecisions", &GameSettings::recordDecisions)
+      .def_readwrite("policyTemperature", &GameSettings::policyTemperature)
       .def_readwrite("saveReplay", &GameSettings::saveReplay);
 }

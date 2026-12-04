@@ -382,7 +382,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     beowulf::EconomyMetricsTracker metricsTracker(static_cast<unsigned>(playerInfos.size()));
     if(sampling || settings.recordDecisions)
     {
-        beowulfAI->setTrainingMode(sampling, [&](beowulf::DecisionRecord&& decision) {
+        const auto recordDecision = [&](beowulf::DecisionRecord&& decision) {
             RecordedStep step;
             switch(decision.kind)
             {
@@ -413,7 +413,8 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
                 }
             }
             record.steps.push_back(std::move(step));
-        });
+        };
+        beowulfAI->setTrainingMode(sampling, recordDecision, settings.policyTemperature);
     }
 
     world.initAfterLoad();

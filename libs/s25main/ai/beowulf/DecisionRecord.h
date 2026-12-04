@@ -43,12 +43,21 @@ struct DecisionRecord
     /// imitation label. `action` is -1 if no supply model is loaded.
     int teacherAction = -1;
 };
+
+/// Training-mode sampling. Temperature 0 (legacy): every decision is a plain softmax(scores) over the
+/// allowed actions. Temperature T > 0 ("factorized", close to the runtime decoding): a BuildOrder draw
+/// builds with the model's unmasked build probability 1 - softmax(scores)[noOp] (as at runtime) and then
+/// picks the type from softmax(scores / T) over the allowed types (a type is drawn at most once per
+/// decision, like the runtime's ranked list); BuildLocation and Supply decisions sample from
+/// softmax(scores / T). The learner must use the same decoding (extras/beowulf/common/ppo.py).
+
 using DecisionListener = std::function<void(DecisionRecord&&)>;
 
-/// Sample an index from softmax(logits) restricted to entries with mask[i] > 0.5 (all if mask is
-/// empty). Returns -1 if nothing is allowed.
+/// Sample an index from softmax(logits / temperature) restricted to entries with mask[i] > 0.5 (all
+/// if mask is empty). Returns -1 if nothing is allowed.
 template<class T_Rng>
-int sampleMaskedSoftmax(const std::vector<float>& logits, const std::vector<float>& mask, T_Rng& rng)
+int sampleMaskedSoftmax(const std::vector<float>& logits, const std::vector<float>& mask, T_Rng& rng,
+                        float temperature = 1.f)
 {
     float maxLogit = -std::numeric_limits<float>::infinity();
     for(size_t i = 0; i < logits.size(); ++i)
@@ -62,7 +71,7 @@ int sampleMaskedSoftmax(const std::vector<float>& logits, const std::vector<floa
     for(size_t i = 0; i < logits.size(); ++i)
     {
         if(mask.empty() || mask[i] > 0.5f)
-            weights[i] = std::exp(static_cast<double>(logits[i] - maxLogit));
+            weights[i] = std::exp(static_cast<double>(logits[i] - maxLogit) / temperature);
     }
     return static_cast<int>(std::discrete_distribution<size_t>(weights.begin(), weights.end())(rng));
 }

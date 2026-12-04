@@ -43,6 +43,9 @@ struct GameSettings
     /// runEpisode only: record decisions even when not sampling (the runtime decoding then records only
     /// the ModelSupply decisions with their rule labels; BuildOrder/BuildLocation record only when sampling).
     bool recordDecisions = false;
+    /// runEpisode, sampling only: 0 = legacy softmax sampling, T > 0 = factorized sampling close to the
+    /// runtime decoding (build probability as at runtime, type/location/supply from softmax(scores / T)).
+    float policyTemperature = 0.f;
 };
 
 struct GameEnvironmentImpl;

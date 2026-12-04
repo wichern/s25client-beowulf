@@ -59,7 +59,8 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
         logits.reserve(allowed.size());
         for(const unsigned i : allowed)
             logits.push_back(scores[i]);
-        const int choice = sampleMaskedSoftmax(logits, {}, AI::getRandomGenerator());
+        const int choice = sampleMaskedSoftmax(logits, {}, AI::getRandomGenerator(),
+                                               policyTemperature_ > 0.f ? policyTemperature_ : 1.f);
         const unsigned idx = allowed[static_cast<unsigned>(choice)];
         if(listener_)
         {

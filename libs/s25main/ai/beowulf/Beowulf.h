@@ -71,11 +71,11 @@ public:
     void setNoCandidateFallback(bool enabled) { noCandidateFallback_ = enabled; }
     /// Training mode for reinforcement learning (extras/s25py): sample the decisions from the models'
     /// distributions instead of the runtime decoding, and report each to `listener`.
-    void setTrainingMode(bool sampling, const DecisionListener& listener)
+    void setTrainingMode(bool sampling, const DecisionListener& listener, float policyTemperature = 0.f)
     {
-        buildOrder_.setSampling(sampling, listener);
-        placement_.setSampling(sampling, listener);
-        supply_.setSampling(sampling, listener);
+        buildOrder_.setSampling(sampling, listener, policyTemperature);
+        placement_.setSampling(sampling, listener, policyTemperature);
+        supply_.setSampling(sampling, listener, policyTemperature);
     }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the

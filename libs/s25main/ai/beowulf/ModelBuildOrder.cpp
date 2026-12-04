@@ -55,9 +55,24 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
                     mask[i] = 1.f;
             }
         }
+        // Factorized: build with the unmasked build probability (as at runtime), type from the tempered
+        // softmax over the allowed types, each type at most once per decision.
+        const bool factorized = policyTemperature_ > 0.f;
+        const float buildProbability = factorized ? model_.buildProbability(scores) : 0.f;
         for(unsigned draw = 0; draw < MaxBuildsPerDecision; ++draw)
         {
-            const int action = sampleMaskedSoftmax(scores, mask, rng);
+            int action;
+            if(factorized)
+            {
+                std::vector<float> typeMask = mask;
+                typeMask[BuildOrderNoOpIndex] = 0.f;
+                const bool anyType = std::any_of(typeMask.begin(), typeMask.end(), [](float m) { return m > 0.5f; });
+                if(!anyType || std::uniform_real_distribution<float>(0.f, 1.f)(rng) >= buildProbability)
+                    action = static_cast<int>(BuildOrderNoOpIndex);
+                else
+                    action = sampleMaskedSoftmax(scores, typeMask, rng, policyTemperature_);
+            } else
+                action = sampleMaskedSoftmax(scores, mask, rng);
             if(listener_)
             {
                 DecisionRecord record;
@@ -73,6 +88,8 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
             const auto type = static_cast<BuildingType>(action);
             newTypes.push_back(type);
             grant(type, gf);
+            if(factorized)
+                mask[static_cast<unsigned>(action)] = 0.f;
         }
         return newTypes;
     }

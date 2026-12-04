@@ -191,6 +191,10 @@ def parse_args():
                          "Default: 0 0 (off)")
     ap.add_argument("--teacher-anneal-iters", type=int, default=0,
                     help="Iteration at which --teacher-guard-prob reaches END (default: --iterations)")
+    ap.add_argument("--policy-temperature", type=float, default=0.0,
+                    help="actor=beowulf: 0 = legacy softmax sampling; T > 0 = factorized sampling close to the "
+                         "runtime decoding (build probability as at runtime, type/location/supply from "
+                         "softmax(scores / T)); e.g. 0.3")
     ap.add_argument("--bc-coef", type=float, default=0.0,
                     help="Weight of the imitation loss on the guard's forced builds (default: 0 = off)")
     ap.add_argument("--teacher-buffer", type=int, default=20000,
@@ -286,6 +290,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
         "supply_guard": supply_guard,
+        "policy_temperature": args.policy_temperature,
     }
 
 
@@ -540,7 +545,8 @@ def main():
                     clip=args.clip, ent_coef=args.ent_coef, kl_coef=args.kl_coef, lr_policy=args.lr_policy,
                     lr_value=args.lr_value, epochs=args.epochs, minibatch=args.minibatch,
                     max_grad_norm=args.max_grad_norm, target_kl=args.target_kl,
-                    value_warmup_iters=args.value_warmup_iters, bc_coef=args.bc_coef)
+                    value_warmup_iters=args.value_warmup_iters, bc_coef=args.bc_coef,
+                    policy_temperature=args.policy_temperature)
     teacher_buffer: list = []
     guard_rng = np.random.default_rng(args.seed * 7919 + start_iteration)
 

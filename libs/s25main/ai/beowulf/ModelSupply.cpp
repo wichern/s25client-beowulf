@@ -121,7 +121,8 @@ helpers::OptionalEnum<BuildingType> ModelSupply::update(const GameWorld& world, 
         if(scores.size() == mask.size())
         {
             if(sampling_)
-                action = sampleMaskedSoftmax(scores, mask, AI::getRandomGenerator());
+                action = sampleMaskedSoftmax(scores, mask, AI::getRandomGenerator(),
+                                             policyTemperature_ > 0.f ? policyTemperature_ : 1.f);
             else
             {
                 float best = -std::numeric_limits<float>::infinity();

@@ -481,6 +481,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     elif task.get("supply_model"):
         settings.supplyModel = task["supply_model"]
     settings.recordDecisions = bool(task.get("record_decisions", False))
+    temperature = float(task.get("policy_temperature", 0.0))
+    settings.policyTemperature = temperature
 
     t_start = time.time()
     rec = env.run_episode(settings, bo_prefix + ".bin", bl_prefix + ".bin", sampling)
@@ -503,23 +505,23 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
             if r.kind == 2:
                 mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
                 logits = supply_net(torch.from_numpy(global_np).unsqueeze(0))
-                logp = torch.log_softmax(logits.masked_fill(~torch.from_numpy(mask_np).unsqueeze(0), MASK_NEG), dim=-1)
+                logp = policy_logp_tempered(logits, torch.from_numpy(mask_np).unsqueeze(0), temperature)
                 steps.append(Step(kind=2, policy_global=global_np, action_mask=mask_np, candidates=None,
                                   building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
                                   logp=float(logp[0, r.action]), value=0.0, gf=int(r.gf)))
             elif r.kind == 0:
                 mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
                 logits = bo_net(torch.from_numpy(global_np).unsqueeze(0))
-                logp = torch.log_softmax(logits.masked_fill(~torch.from_numpy(mask_np).unsqueeze(0), MASK_NEG), dim=-1)
+                logp = policy_logp_buildorder(logits, torch.from_numpy(mask_np).unsqueeze(0), temperature)
                 type_counts[r.action] += 1
                 steps.append(Step(kind=0, policy_global=global_np, action_mask=mask_np, candidates=None,
                                   building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
                                   logp=float(logp[0, r.action]), value=0.0, gf=int(r.gf)))
             else:
                 cand = np.asarray(r.candidates, dtype=np.float32).reshape(r.numCandidates, r.candidateFeatureDim)
-                scores = bl_net(torch.from_numpy(global_np).unsqueeze(0), torch.from_numpy(cand).unsqueeze(0),
-                                torch.ones((1, cand.shape[0]), dtype=torch.bool))
-                logp = torch.log_softmax(torch.nan_to_num(scores, neginf=MASK_NEG), dim=-1)
+                cand_mask = torch.ones((1, cand.shape[0]), dtype=torch.bool)
+                scores = bl_net(torch.from_numpy(global_np).unsqueeze(0), torch.from_numpy(cand).unsqueeze(0), cand_mask)
+                logp = policy_logp_tempered(scores, cand_mask, temperature)
                 steps.append(Step(kind=1, policy_global=global_np, action_mask=None, candidates=cand,
                                   building_type=int(r.buildingType), value_global=value_global,
                                   value_ctx=int(r.buildingType), action=int(r.action),
@@ -684,6 +686,9 @@ class PPOConfig:
     value_warmup_iters: int = 3
     bc_coef: float = 0.0  # weight of the imitation loss on teacher steps (guard demonstrations)
     bc_minibatch: int = 512
+    # Training-mode sampling (beowulf actor, GameSettings.policyTemperature): 0 = legacy softmax over the
+    # allowed classes; T > 0 = factorized sampling close to the runtime decoding (see policy_logp_*).
+    policy_temperature: float = 0.0
 
 
 @dataclass
@@ -726,18 +731,48 @@ def categorical_kl(p: torch.distributions.Categorical, q: torch.distributions.Ca
     return (p.probs * (p.logits - q.logits)).sum(-1)
 
 
-def _masked_buildorder_dist(bo_net: BuildOrderClassifier, global_t: torch.Tensor, mask_t: torch.Tensor
-                            ) -> torch.distributions.Categorical:
-    logits = bo_net(global_t)
-    masked = logits.masked_fill(~mask_t, MASK_NEG)
-    return torch.distributions.Categorical(logits=masked)
+def policy_logp_buildorder(logits: torch.Tensor, mask: torch.Tensor, temperature: float) -> torch.Tensor:
+    """Log-probabilities of beowulf::ModelBuildOrder's training-mode sampling (DecisionRecord.h).
+
+    temperature 0: softmax over the allowed classes (noOp included). temperature T > 0 (factorized):
+    noOp with the model's *unmasked* softmax probability of noOp (= 1 - BuildOrderModel::buildProbability,
+    as at runtime; 1 if no type is allowed), otherwise a type from softmax(logits / T) over the allowed
+    types."""
+    if temperature <= 0:
+        return torch.log_softmax(logits.masked_fill(~mask, MASK_NEG), dim=-1)
+    noop = NUM_BUILDORDER_CLASSES - 1
+    log_p_noop = torch.log_softmax(logits, dim=-1)[..., noop]
+    log_p_build = torch.log(torch.clamp(-torch.expm1(log_p_noop), min=1e-30))
+    type_mask = mask.clone()
+    type_mask[..., noop] = False
+    any_type = type_mask.any(dim=-1)
+    type_logp = torch.log_softmax((logits / temperature).masked_fill(~type_mask, MASK_NEG), dim=-1)
+    out = torch.where(type_mask, log_p_build.unsqueeze(-1) + type_logp, torch.full_like(logits, MASK_NEG))
+    out[..., noop] = torch.where(any_type, log_p_noop, torch.zeros_like(log_p_noop))
+    return out
+
+
+def policy_logp_tempered(logits: torch.Tensor, mask: torch.Tensor, temperature: float) -> torch.Tensor:
+    """Log-probabilities of a softmax(logits / T) over the allowed entries (T <= 0 means 1): the BuildLocation
+    and Supply decisions' training-mode sampling."""
+    t = temperature if temperature > 0 else 1.0
+    return torch.log_softmax(torch.nan_to_num(logits / t, neginf=MASK_NEG).masked_fill(~mask, MASK_NEG), dim=-1)
+
+
+def _masked_buildorder_dist(bo_net: BuildOrderClassifier, global_t: torch.Tensor, mask_t: torch.Tensor,
+                            temperature: float = 0.0) -> torch.distributions.Categorical:
+    return torch.distributions.Categorical(logits=policy_logp_buildorder(bo_net(global_t), mask_t, temperature))
+
+
+def _masked_supply_dist(supply_net: BuildOrderClassifier, global_t: torch.Tensor, mask_t: torch.Tensor,
+                        temperature: float = 0.0) -> torch.distributions.Categorical:
+    return torch.distributions.Categorical(logits=policy_logp_tempered(supply_net(global_t), mask_t, temperature))
 
 
 def _masked_buildlocation_dist(bl_net: CandidateScorer, global_t: torch.Tensor, cand_t: torch.Tensor,
-                               mask_t: torch.Tensor) -> torch.distributions.Categorical:
-    scores = bl_net(global_t, cand_t, mask_t)
-    scores = torch.nan_to_num(scores, neginf=MASK_NEG)
-    return torch.distributions.Categorical(logits=scores)
+                               mask_t: torch.Tensor, temperature: float = 0.0) -> torch.distributions.Categorical:
+    return torch.distributions.Categorical(
+        logits=policy_logp_tempered(bl_net(global_t, cand_t, mask_t), mask_t, temperature))
 
 
 def _stack_buildorder(steps: Sequence[FlatStep]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -853,9 +888,9 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             if bo_mb:
                 g, mask, action = (t.to(dev) for t in _stack_buildorder(bo_mb))
-                dist = _masked_buildorder_dist(bo_net, g, mask)
+                dist = _masked_buildorder_dist(bo_net, g, mask, cfg.policy_temperature)
                 with torch.no_grad():
-                    ref_dist = _masked_buildorder_dist(ref_bo_net, g, mask)
+                    ref_dist = _masked_buildorder_dist(ref_bo_net, g, mask, cfg.policy_temperature)
                 new_logp = dist.log_prob(action)
                 old_logp = torch.tensor([s.old_logp for s in bo_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 0]]
@@ -873,9 +908,9 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             if bl_mb:
                 g, cand, mask, action = (t.to(dev) for t in _stack_buildlocation(bl_mb))
-                dist = _masked_buildlocation_dist(bl_net, g, cand, mask)
+                dist = _masked_buildlocation_dist(bl_net, g, cand, mask, cfg.policy_temperature)
                 with torch.no_grad():
-                    ref_dist = _masked_buildlocation_dist(ref_bl_net, g, cand, mask)
+                    ref_dist = _masked_buildlocation_dist(ref_bl_net, g, cand, mask, cfg.policy_temperature)
                 new_logp = dist.log_prob(action)
                 old_logp = torch.tensor([s.old_logp for s in bl_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 1]]
@@ -893,9 +928,9 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             if sup_mb:
                 g, mask, action = (t.to(dev) for t in _stack_buildorder(sup_mb))
-                dist = _masked_buildorder_dist(supply_net, g, mask)
+                dist = _masked_supply_dist(supply_net, g, mask, cfg.policy_temperature)
                 with torch.no_grad():
-                    ref_dist = _masked_buildorder_dist(ref_supply_net, g, mask)
+                    ref_dist = _masked_supply_dist(ref_supply_net, g, mask, cfg.policy_temperature)
                 new_logp = dist.log_prob(action)
                 old_logp = torch.tensor([s.old_logp for s in sup_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 2]]

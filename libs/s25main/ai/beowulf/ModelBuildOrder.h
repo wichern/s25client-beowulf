@@ -48,10 +48,12 @@ public:
     /// Training mode (reinforcement learning): instead of the runtime decoding, sample up to
     /// MaxBuildsPerDecision classes per decision from softmax(scores) over the allowed classes incl.
     /// "build nothing" (stopping at it), and report every draw to `listener`.
-    void setSampling(bool sampling, DecisionListener listener)
+    /// See DecisionRecord.h for the meaning of `policyTemperature`.
+    void setSampling(bool sampling, DecisionListener listener, float policyTemperature = 0.f)
     {
         sampling_ = sampling;
         listener_ = std::move(listener);
+        policyTemperature_ = policyTemperature;
     }
 
     /// Make a new decision if a decision interval starts at `gf` and drop expired tokens. `isAllowed`
@@ -103,6 +105,7 @@ private:
     const BuildHistory* buildHistory_ = nullptr;
     float temperature_ = 0.f;
     bool sampling_ = false;
+    float policyTemperature_ = 0.f;
     DecisionListener listener_;
     unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;
     std::vector<Token> tokens_;
