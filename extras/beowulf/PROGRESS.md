@@ -859,3 +859,18 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   (it1) to about -5..-10, training wins 12 -> 2-6 of 44, noOp rate 0.85 -> 0.91-0.94, BO entropy
   0.34 -> 0.18-0.25. So the update itself makes the policy worse on the objective it optimizes;
   this is not (only) a reward-vs-score mismatch. Same pattern as every PPO run since `ppof7mil`.
+- **Early watchtower/fortress mask measured (job `early-mil-mask`), kept.** `--beowulf-early-military-mask
+  off` lifts only the mask (no watchtower/fortress before the first military building); new
+  `eval_protocol.sh --small` mode with the four smallest 2-player land maps (TueranTuer 32x48,
+  Iceland1 48x48, ZIMA 96x32, Feuertaufe 64x64), 100k, both seed sets:
+
+  | | 100k train | 100k held-out | 400k (192 games) | small maps (192 games) |
+  |---|---|---|---|---|
+  | mask on (supply4) | 0.51 [0.45, 0.56], land 1.04 | **0.69** [0.59, 0.77], land 1.43 | 0.44, land 0.69, W/L 35/52 | 0.22 [0.17, 0.28], land 0.45 |
+  | mask off | 0.46 [0.40, 0.52], land 0.98 | 0.57 [0.47, 0.67], land 1.18 | 0.43, land 0.66, W/L 34/55 | 0.26 [0.20, 0.32], land 0.54 |
+
+  Off is worse on the protocol (held-out -0.12, land 1.43 -> 1.18) and only slightly, not
+  significantly, better on the tiny maps, so the mask stays. Bigger finding: **Beowulf is weak on
+  small maps regardless of the mask** (Feuertaufe 0.06, ZIMA 0.15, TueranTuer 0.23, Iceland1 0.44);
+  on Feuertaufe AIJH destroys it at 37-50k GF in most games. Replay:
+  `.tmp/noteworthy/20261204-small-map-rush-loss`.

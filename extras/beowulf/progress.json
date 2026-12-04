@@ -299,8 +299,20 @@
   ],
   "backlog": [
     {
+      "title": "Small maps: Beowulf loses early rushes (small-map score 0.22; Feuertaufe 0.06, ZIMA 0.15, TueranTuer 0.23, Iceland1 0.44); diagnose with the replay, then add small maps to training/protocol",
+      "why": "eval_protocol.sh --small (4 smallest 2-player land maps, 100k, 192 games): 0.22 [0.17,0.28], land 0.45, military 0.38 of AIJH; on Feuertaufe AIJH destroys Beowulf at 37-50k GF in most games. Independent of the early watchtower/fortress mask (off: 0.26). None of the 8 protocol maps is this small, so this weakness was invisible. Replay: .tmp/noteworthy/20261204-small-map-rush-loss. Check: troops at the border/HQ defence settings, military build share early, whether AIJH attacks before Beowulf has soldiers; then include small maps in PPO/IL data and track --small in the protocol.",
+      "effort": "M",
+      "status": "next"
+    },
+    {
       "title": "Install supply v4 as the bundled supply model (DAgger up to 400k GF)",
       "why": "supply-dagger4: 100k train 0.51 / held-out 0.69 [0.59,0.77] (first held-out CI above 0.5), 400k 0.44 land 0.69 over 192 games; supply3: 0.49 / 0.59 [0.49,0.69] / 0.39, 0.66. Better or equal everywhere, not significant individually. Installed: default reproduces a supply4 protocol game bit for bit; old 'bundled' benchmarks replay with supply v3 restored from git (benchmark_args now records the bundled model's hash). Test SupplyModelBuildsCheapMilitaryFirst replaced by SupplyModelMasksExpensiveMilitaryFirst: v4 doesn't build in the artificial test world within 4000 GF, but follows the rule in 98 % of real expansion-phase decisions (v3 90 %), and no longer spams barracks after losing all military buildings late (v3: 79 % builds vs. rule 3 %).",
+      "effort": "S",
+      "status": "done"
+    },
+    {
+      "title": "Measure the watchtower/fortress mask before the first finished military building (flag --beowulf-early-military-mask, eval_protocol.sh --small)",
+      "why": "User question 2026-12-04: on very small maps an early watchtower/fortress may be right. The mask is the last part of the ExpansionGuard (run1 fix for stalling with several big military sites at the start), active whenever a supply model is loaded, until the first military building is finished. AIJH itself picks watchtower/fortress when an enemy military building is within 35 fields, so on tiny maps the mask deviates from AIJH. Never measured on its own with the learned supply decision; the protocol has no very small map. Result (job early-mil-mask): mask off 100k 0.46/0.57 land 0.98/1.18, 400k 0.43 land 0.66 W/L 34/55, small maps 0.26 land 0.54; mask on 0.51/0.69, 1.04/1.43, 400k 0.44/0.69 35/52, small 0.22/0.45. Mask kept (default on).",
       "effort": "S",
       "status": "done"
     },
@@ -309,12 +321,6 @@
       "why": "Long games are where Beowulf loses (400k 0.44, land 0.69). 50 iterations x 44 episodes of 400k GF, tau 0.3, supply v4 fixed. Result: it25 100k 0.47/0.61, land 1.04/1.39, 400k 0.44 land 0.65 W/L 25/57; it50 0.50/0.56, land 1.01/1.25, 400k 0.41 land 0.60 W/L 28/56 (init supply4: 0.51/0.69, 1.04/1.43; 400k 0.44, 0.69, 35/52). Training return falls -0.7 -> -5..-10, wins 12 -> 2-6/44, noOp 0.85 -> 0.92. Not installed.",
       "effort": "M",
       "status": "done"
-    },
-    {
-      "title": "Measure (and likely drop) the watchtower/fortress mask before the first finished military building: flag to disable only the mask, A/B on the protocol + long games + 1-2 very small maps",
-      "why": "User question 2026-12-04: on very small maps an early watchtower/fortress may be right. The mask is the last part of the ExpansionGuard (run1 fix for stalling with several big military sites at the start), active whenever a supply model is loaded, until the first military building is finished. AIJH itself picks watchtower/fortress when an enemy military building is within 35 fields, so on tiny maps the mask deviates from AIJH. Never measured on its own with the learned supply decision; the protocol has no very small map.",
-      "effort": "S",
-      "status": "next"
     },
     {
       "title": "Why PPO makes its own objective worse: audit advantages/credit assignment on long episodes (return falls from it1 in ppo-long400k; every PPO run since ppof7mil only drifts)",
