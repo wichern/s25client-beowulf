@@ -697,3 +697,10 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   drowned in sites. Fix: the imitation softmax excludes the noOp class (it shapes only *which* type
   to build), bc 0.1. A 6-iteration smoke test with the guard always on keeps the noOp rate at
   0.80–0.85. Rerun: job `ppo-teacher2`.
+- **Teacher run 2 failed too** (imitation over types only, bc 0.1): 100k score 0.09 / 0.19 (iteration
+  40), land ~0.43; 400k decisive W/L 2/39 (it 40) and 1/44 (it 60). The noOp rate held better, but
+  military buildings fell from 31 % to 1 % of builds (farms 44 %), so Beowulf stopped expanding. The
+  guard fires about 270 times per episode, as often as the policy builds; imitating it pushes the
+  economy chain *into* the single type decision and crowds out expansion. With guards at runtime the
+  forced builds come *on top* of the policy's choices — that is why the guards help and imitation
+  doesn't. The teacher approach in this form is abandoned.
