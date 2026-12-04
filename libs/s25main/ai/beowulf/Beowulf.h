@@ -82,6 +82,9 @@ public:
     /// SupplyGuard forces missing buildings of the food/iron/weapons/beer/coin chain.
     void setExpansionGuardEnabled(bool enabled) { expansionGuardEnabled_ = enabled; }
     void setSupplyGuardEnabled(bool enabled) { supplyGuardEnabled_ = enabled; }
+    /// The ExpansionGuard's mask (no watchtower/fortress before the first military building), active with
+    /// the ExpansionGuard or a supply model. On by default; off only for measuring it.
+    void setEarlyMilitaryMask(bool enabled) { earlyMilitaryMask_ = enabled; }
 
     bool usesBuildOrderModel() const { return useBuildOrderModel_ && buildOrder_.isLoaded(); }
     bool usesBuildLocationModel() const { return useBuildLocationModel_ && placement_.isLoaded(); }
@@ -124,6 +127,7 @@ private:
     PlacementScope placementScope_ = PlacementScope::All;
     ExpansionGuard expansionGuard_;
     bool expansionGuardEnabled_ = false;
+    bool earlyMilitaryMask_ = true;
     SupplyGuard supplyGuard_;
     bool supplyGuardEnabled_ = false;
 };

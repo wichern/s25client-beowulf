@@ -105,7 +105,8 @@ void Beowulf::onRunGF(const unsigned gf)
         // The ExpansionGuard's blocking (no watchtower/fortress before the first military building) is a
         // mask, also used with the learned supply decision (which imitates its forcing part).
         return aii.canBuildBuildingtype(type)
-               && !((expansionGuardEnabled_ || supply_.isLoaded()) && expansionGuard_.isBlocked(aii, type));
+               && !(earlyMilitaryMask_ && (expansionGuardEnabled_ || supply_.isLoaded())
+                    && expansionGuard_.isBlocked(aii, type));
     };
     if(expansionGuardEnabled_)
     {

@@ -6,7 +6,7 @@
 # The frozen evaluation protocol: every model/rule change is judged with exactly this benchmark, so
 # results are comparable over time and on the progress dashboard.
 #
-#   ./analysis/eval_protocol.sh <variant> [--quick | --long] [-- <extra benchmark.py args>]
+#   ./analysis/eval_protocol.sh <variant> [--quick | --long | --small] [-- <extra benchmark.py args>]
 #
 # e.g.
 #   ./analysis/eval_protocol.sh awr_v3_bundled
@@ -18,7 +18,9 @@
 # BENCH_SEED + game index. Results: .tmp/eval/<variant>/<map>/ (summary.json + per-game JSONs), plus
 # .tmp/eval/<variant>/variant.json (what was run). --quick: BENCH_COUNT=4, first train map only
 # (smoke test; not comparable). --long: 8 games per map at 400k GF (~5.5 h game time) instead of
-# 24 at 100k, for the late game and whether time-limit leads turn into wins.
+# 24 at 100k, for the late game and whether time-limit leads turn into wins. --small: the four
+# smallest 2-player land maps (32x48 .. 96x32, SMALL_MAPS) instead of TRAIN_MAPS + HOLDOUT_MAPS, where
+# the players meet within minutes (none of the protocol maps is that small).
 #
 # Resumable (benchmark.py --skip-existing per map), so it's safe to run under jobs/jobs.py and to
 # stop/resume at any point. Concurrency: JOBS parallel games (default: all cores). With EVAL_POOL_FILE
@@ -34,7 +36,9 @@ shift
 quick=0
 long=0
 if [[ "${1:-}" == "--quick" ]]; then quick=1; shift; fi
+small=0
 if [[ "${1:-}" == "--long" ]]; then long=1; shift; fi
+if [[ "${1:-}" == "--small" ]]; then small=1; shift; fi
 if [[ "${1:-}" == "--" ]]; then shift; fi
 extra=("$@")
 
@@ -45,6 +49,15 @@ if [[ $long == 1 ]]; then
     # games by the time limit). Fewer games, so a complement to the standard protocol, not a replacement.
     BENCH_COUNT=8
     BENCH_GF=400000
+fi
+if [[ $small == 1 ]]; then
+    TRAIN_MAPS=(
+        "<RTTR_RTTR>/MAPS/NEW/TueranTuer.SWD"
+        "<RTTR_RTTR>/MAPS/OTHER/Iceland1.swd"
+        "<RTTR_RTTR>/MAPS/OTHER/ZIMA.SWD"
+        "<RTTR_RTTR>/MAPS/OTHER/Feuertaufe.swd"
+    )
+    HOLDOUT_MAPS=()
 fi
 if [[ $quick == 1 ]]; then
     BENCH_COUNT=4
