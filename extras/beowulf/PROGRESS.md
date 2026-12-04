@@ -830,3 +830,11 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   First variant whose held-out score CI excludes 0.5 (target criterion; only 2 held-out maps, 96
   games). Better or equal everywhere, but no single difference is significant; Bergruft stays the
   weak map (0.21 / 0.04), long games are still lost on land (0.69).
+- **Supply v4 installed** as the bundled `supply_model.bin`. The default reproduces a `supply4`
+  protocol game bit for bit. `benchmark_args.json` now records the bundled model's hash, and
+  `make_replay.py` restores older bundled versions from git (older "bundled" benchmarks = supply v3;
+  checked by replaying a `long_s7_supply3` game). In real expansion-phase decisions v4 follows the
+  guard rule in 98 % (v3 90 %), and late in 400k games, after losing all military buildings, v3 built
+  barracks in 79 % of decisions where the rule says 3 %. In the artificial integration-test world v4
+  waits instead of building, so the test now checks the actual guarantee (only barracks/guardhouse
+  or nothing before the first military building, no watchtower/fortress).

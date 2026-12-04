@@ -55,8 +55,7 @@ def main() -> int:
         binary = benchmark.find_battle_binary(spec)
         if binary is None:
             return 1
-        benchmark.write_json_atomic(out_dir / "benchmark_args.json",
-                                    {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(spec).items()})
+        benchmark.write_json_atomic(out_dir / "benchmark_args.json", benchmark.recorded_args(spec))
         games += benchmark.make_games(spec, out_dir, binary)
     # Longest games first (stable: otherwise in benchmark order).
     games.sort(key=lambda g: -g[2])

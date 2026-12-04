@@ -33,7 +33,8 @@ upstream build and this one and compares commands and final state bit for bit. A
 A third bundled model, the learned supply decision (`ModelSupply`, `supply_model.bin`), decides every
 250 GF *in addition* to the BuildOrder decision which building of the food/beer/iron/weapons/coin chain
 is missing (and, before the first military building, a barracks or guardhouse). It was trained by
-`train_supply.py` (DAgger on the SupplyGuard/ExpansionGuard rules) and replaces both guards; only the
+`train_supply.py` (DAgger on the SupplyGuard/ExpansionGuard rules, rounds with games up to 400k GF
+since supply v4) and replaces both guards; only the
 guard's "no watchtower/fortress before the first military building" stays as a mask.
 `--beowulf-supply-model off` plays without it, `--beowulf-supply-model X.bin` uses another one.
 The notes on Beowulf's own RoadBuilder/EconomyManager/attack code in [`AGENTS.md`](AGENTS.md)

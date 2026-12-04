@@ -6,7 +6,7 @@
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "supply3_beowulf",
+  "best_variant": "supply4_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -300,9 +300,9 @@
   "backlog": [
     {
       "title": "Install supply v4 as the bundled supply model (DAgger up to 400k GF)",
-      "why": "supply-dagger4: 100k train 0.51 / held-out 0.69 [0.59,0.77] (first held-out CI above 0.5), 400k 0.44 land 0.69 over 192 games; supply3: 0.49 / 0.59 [0.49,0.69] / 0.39, 0.66. Better or equal everywhere, not significant individually.",
+      "why": "supply-dagger4: 100k train 0.51 / held-out 0.69 [0.59,0.77] (first held-out CI above 0.5), 400k 0.44 land 0.69 over 192 games; supply3: 0.49 / 0.59 [0.49,0.69] / 0.39, 0.66. Better or equal everywhere, not significant individually. Installed: default reproduces a supply4 protocol game bit for bit; old 'bundled' benchmarks replay with supply v3 restored from git (benchmark_args now records the bundled model's hash). Test SupplyModelBuildsCheapMilitaryFirst replaced by SupplyModelMasksExpensiveMilitaryFirst: v4 doesn't build in the artificial test world within 4000 GF, but follows the rule in 98 % of real expansion-phase decisions (v3 90 %), and no longer spams barracks after losing all military buildings late (v3: 79 % builds vs. rule 3 %).",
       "effort": "S",
-      "status": "next"
+      "status": "done"
     },
     {
       "title": "PPO on the deployed policy: factorized low-temperature sampling (build ~ Bernoulli(1-p_noOp), type ~ softmax(logits/tau), location ~ softmax(scores/tau)) in C++ and Python, so the trained policy is (nearly) the one the game plays",

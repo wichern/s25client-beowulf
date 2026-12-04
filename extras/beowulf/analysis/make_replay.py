@@ -26,6 +26,35 @@ BEOWULF_DIR = Path(__file__).resolve().parents[1]
 TMP = BEOWULF_DIR / ".tmp"
 
 
+# Benchmarks that recorded "bundled" without the model's hash ran with supply v3, bundled in this commit.
+SUPPLY_V3_COMMIT = "56f19f1a1"
+SUPPLY_MODEL_GIT_PATH = "libs/s25main/ai/beowulf/supply_model.bin"
+
+
+def bundled_supply_model(sha):
+    """The supply model a benchmark ran with as "bundled": None (no flag) if it is the current bundled
+    file, else that version extracted from git into .tmp/bundled_models/."""
+    import hashlib
+    import subprocess
+    repo = BEOWULF_DIR.parents[1]
+    current = repo / SUPPLY_MODEL_GIT_PATH
+    digest = lambda data: hashlib.sha256(data).hexdigest()[:16]  # noqa: E731
+    if sha is not None and current.exists() and digest(current.read_bytes()) == sha:
+        return None
+    commits = [SUPPLY_V3_COMMIT] if sha is None else subprocess.run(
+        ["git", "-C", str(repo), "log", "--format=%h", "--", SUPPLY_MODEL_GIT_PATH],
+        capture_output=True, text=True, check=True).stdout.split()
+    for commit in commits:
+        data = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{SUPPLY_MODEL_GIT_PATH}"],
+                              capture_output=True, check=True).stdout
+        if sha is None or digest(data) == sha:
+            out = TMP / "bundled_models" / f"supply_model_{digest(data)}.bin"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+            return str(out)
+    raise SystemExit(f"error: bundled supply model {sha} not found in the git history of {SUPPLY_MODEL_GIT_PATH}")
+
+
 def load_games(map_dir: Path):
     for p in sorted(map_dir.glob("*-vs-*.json")):
         try:
@@ -95,7 +124,7 @@ def main() -> int:
     if bargs.get("beowulf_supply_model") in (None, "None"):
         bargs = dict(bargs, beowulf_supply_model="off")
     elif bargs.get("beowulf_supply_model") == "bundled":
-        bargs = dict(bargs, beowulf_supply_model=None)
+        bargs = dict(bargs, beowulf_supply_model=bundled_supply_model(bargs.get("bundled_supply_model_sha")))
     for key, flag in flag_args.items():
         if bargs.get(key) not in (None, "None"):
             cmd += [flag, str(bargs[key])]

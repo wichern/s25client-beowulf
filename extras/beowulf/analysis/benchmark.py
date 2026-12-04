@@ -142,6 +142,23 @@ def mirror_a_seat(path: Path) -> int:
     return int(match.group(1)) % 2 if match else 0
 
 
+BUNDLED_SUPPLY_MODEL = Path(__file__).resolve().parents[3] / "libs" / "s25main" / "ai" / "beowulf" / "supply_model.bin"
+
+
+def file_sha(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def recorded_args(args: argparse.Namespace) -> dict:
+    """benchmark_args.json: what was benchmarked. With the bundled supply model, also which one (its
+    file changes when a new model is installed; make_replay.py restores it from git)."""
+    data = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
+    if args.beowulf_supply_model == "bundled" and BUNDLED_SUPPLY_MODEL.exists():
+        data["bundled_supply_model_sha"] = file_sha(BUNDLED_SUPPLY_MODEL)
+    return data
+
+
 def write_json_atomic(path: Path, data: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w") as f:
@@ -381,8 +398,7 @@ def main() -> int:
         if not check_out_dir(args, out_dir):
             return 1
         # What was benchmarked, for the progress dashboard and later comparisons.
-        write_json_atomic(out_dir / "benchmark_args.json",
-                          {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()})
+        write_json_atomic(out_dir / "benchmark_args.json", recorded_args(args))
         ret = play(args, out_dir)
         if ret:
             return ret
