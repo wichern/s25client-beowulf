@@ -11,27 +11,24 @@
 #include "world/GameWorld.h"
 #include "gameTypes/BuildingCount.h"
 #include "gameData/BuildingProperties.h"
+#include <algorithm>
 #include <limits>
 
 namespace beowulf {
 
+const std::array<BuildingType, ModelSupply::NumSupplyTypes>& ModelSupply::supplyTypes()
+{
+    static const std::array<BuildingType, NumSupplyTypes> types{
+      BuildingType::Farm,   BuildingType::Well,        BuildingType::Brewery, BuildingType::Mill,
+      BuildingType::Bakery, BuildingType::Ironsmelter, BuildingType::Armory,  BuildingType::GoldMine,
+      BuildingType::Mint,   BuildingType::CoalMine,    BuildingType::IronMine};
+    return types;
+}
+
 bool ModelSupply::isSupplyType(BuildingType type)
 {
-    switch(type)
-    {
-        case BuildingType::Farm:
-        case BuildingType::Well:
-        case BuildingType::Brewery:
-        case BuildingType::Mill:
-        case BuildingType::Bakery:
-        case BuildingType::Ironsmelter:
-        case BuildingType::Armory:
-        case BuildingType::GoldMine:
-        case BuildingType::Mint:
-        case BuildingType::CoalMine:
-        case BuildingType::IronMine: return true;
-        default: return false;
-    }
+    const auto& types = supplyTypes();
+    return std::find(types.begin(), types.end(), type) != types.end();
 }
 
 int ModelSupply::ruleLabel(const AIInterface& aii, unsigned gf, const std::vector<float>& mask) const
@@ -80,6 +77,15 @@ helpers::OptionalEnum<BuildingType> ModelSupply::update(const GameWorld& world, 
                           model_.isLoaded() ? model_.getFeatureVersion() : fallbackVersion);
     observer.setBuildHistory(buildHistory_);
     Observation obs = observer.observeBuildOrder();
+    if(!model_.isLoaded() || model_.getGlobalDim() == obs.global.size() + NumSupplyTypes)
+    {
+        for(const BuildingType type : supplyTypes())
+        {
+            obs.global.push_back(everGranted_[type] ? std::min(1.f, static_cast<float>(gf - lastGrantGf_[type])
+                                                                      / SupplyGuard::RetryIntervalGf) :
+                                                      1.f);
+        }
+    }
 
     int action = -1;
     if(model_.isLoaded())

@@ -713,3 +713,11 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   each round plays the installed models in runtime decoding with the previous round's supply model,
   labels every decision point with the rule, and retrains on all rounds. Job `supply-dagger`: 3 rounds
   × 48 games at 100k GF, then the protocol (guards off) with the final supply model.
+- **Supply v1** (`supply-dagger`, 3 DAgger rounds): agreement with the rule only 0.40 in its own
+  states. Protocol (guards off, installed BO/BL + supply net), two seed sets pooled: 100k score
+  0.49 / 0.58 (train / held-out), land 0.99 / 1.22; 400k score 0.39, land 0.53, military 0.80,
+  decisive W/L 6/22 (installed: 0.31 / 0.52 / 0.62, 10/26; guards on: 0.47 / 0.83 / 1.02, 15/12).
+  8 of 22 losses still without beer.
+- **Supply v2:** the rule's retry timers were invisible to the net; `ModelSupply` now appends one
+  input per supply type (time since its last grant / 500 GF, capped at 1). 5 DAgger rounds:
+  agreement 0.85, games with beer 0.88 (none: 0.71). Protocol running (job `supply-dagger2`).

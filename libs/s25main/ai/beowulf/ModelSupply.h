@@ -11,6 +11,7 @@
 #include "helpers/OptionalEnum.h"
 #include "gameTypes/BuildingType.h"
 #include <boost/filesystem/path.hpp>
+#include <array>
 #include <functional>
 #include <vector>
 
@@ -32,6 +33,11 @@ class ModelSupply
 {
 public:
     static constexpr unsigned DecisionIntervalGf = 250;
+    /// Extra inputs appended to the BuildOrder observation: per supply type (SupplyTypes order) the time
+    /// since its last grant, min(1, (gf - last) / SupplyGuard::RetryIntervalGf), 1 if never granted. The
+    /// rule's retry timers are otherwise invisible to the model. Models trained without them (global dim
+    /// of the plain observation) still work.
+    static constexpr unsigned NumSupplyTypes = 11;
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
@@ -44,6 +50,7 @@ public:
 
     /// The supply types the model may choose (everything SupplyGuard::getMissing can return).
     static bool isSupplyType(BuildingType type);
+    static const std::array<BuildingType, NumSupplyTypes>& supplyTypes();
 
     /// Decide at a decision GF. `fallbackVersion` is the observation layout used when no model is loaded
     /// (label-only recording). Returns the type to build, if any (the host grants and queues it).
