@@ -103,6 +103,10 @@ def parse_args():
     ap.add_argument("--init-buildlocation", default=".tmp/out/buildlocation_model_awr",
                     help="Exported-model prefix to initialize the BuildLocation policy from "
                          "(default: .tmp/out/buildlocation_model_awr, relative to extras/beowulf/)")
+    ap.add_argument("--supply-model", default=None,
+                    help="actor=beowulf: a learned supply decision (.bin, e.g. the bundled "
+                         "libs/s25main/ai/beowulf/supply_model.bin) played but not trained (default: none; "
+                         "ignored with --init-supply)")
     ap.add_argument("--init-supply", default=None,
                     help="Exported-model prefix of a learned supply decision (train_supply.py) to train as a third "
                          "policy (default: none -- Beowulf plays without one)")
@@ -293,6 +297,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "actor": args.actor,
         "supply_guard": supply_guard,
         "policy_temperature": args.policy_temperature,
+        "supply_model": _resolve(args.supply_model) if args.supply_model else "",
     }
 
 
