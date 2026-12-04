@@ -817,3 +817,16 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   first; `eval_protocol.sh` with `EVAL_POOL_FILE` only queues its games. Same commands and seeds:
   8 games of a pooled test batch are bit-identical to the earlier `supply3` / `s9_supply3` results.
   Expected ~4-5x faster long evaluations at the same worker count.
+- **Supply v4: DAgger rounds up to 400k GF (job `supply-dagger4`).** v3's five 100k rounds plus four
+  rounds of 400k games (BO/BL = `ppof7mil` it 60). The v3 net agreed with the SupplyGuard rule in
+  only 62 % of late-game states (round 5), v4 in 92 % (eval round 9, beer in 81 % of episodes).
+  Protocol vs. supply3 (installed), 100k both seed sets, 400k three seed sets (5000/7000/8000):
+
+  | | 100k train | 100k held-out | 400k (192 games) |
+  |---|---|---|---|
+  | supply3 | 0.49 [0.44, 0.55], land 1.03 | 0.59 [0.49, 0.69], land 1.42 | 0.39 [0.32, 0.46], land 0.66, W/L 33/47 |
+  | supply4 | 0.51 [0.45, 0.56], land 1.04 | **0.69 [0.59, 0.77]**, land 1.43 | 0.44 [0.37, 0.51], land 0.69, W/L 35/52 |
+
+  First variant whose held-out score CI excludes 0.5 (target criterion; only 2 held-out maps, 96
+  games). Better or equal everywhere, but no single difference is significant; Bergruft stays the
+  weak map (0.21 / 0.04), long games are still lost on land (0.69).
