@@ -845,3 +845,17 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   "spawn" no longer re-imports the learner script in the workers. Worker memory 650 MB → 52 MB
   (30k-GF smoke test, same episodes as before); the first-minibatch ratio check confirms that the
   C++ log-probabilities match the learner's. `train_supply.py` uses the same workers.
+- **PPO on 400k games (job `ppo-long400k`), not adopted.** From `ppof7mil_i60` BO/BL + supply v4
+  (fixed), 6 train maps, 44 episodes of 400k GF per iteration, tau 0.3, 50 iterations (lean workers:
+  22 in parallel). Protocol (100k both seed sets, 400k three seed sets):
+
+  | | 100k train | 100k held-out | 400k (192 games) |
+  |---|---|---|---|
+  | supply4 (init) | 0.51 [0.45, 0.56], land 1.04 | 0.69 [0.59, 0.77], land 1.43 | 0.44 [0.37, 0.51], land 0.69, W/L 35/52 |
+  | it25 | 0.47 [0.41, 0.53], land 1.04 | 0.61 [0.51, 0.71], land 1.39 | 0.44 [0.37, 0.51], land 0.65, W/L 25/57 |
+  | it50 | 0.50 [0.45, 0.56], land 1.01 | 0.56 [0.46, 0.66], land 1.25 | 0.41 [0.34, 0.48], land 0.60, W/L 28/56 |
+
+  Worse than its init everywhere, also in its own training signal: mean return falls from -0.7
+  (it1) to about -5..-10, training wins 12 -> 2-6 of 44, noOp rate 0.85 -> 0.91-0.94, BO entropy
+  0.34 -> 0.18-0.25. So the update itself makes the policy worse on the objective it optimizes;
+  this is not (only) a reward-vs-score mismatch. Same pattern as every PPO run since `ppof7mil`.

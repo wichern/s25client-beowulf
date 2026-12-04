@@ -305,9 +305,21 @@
       "status": "done"
     },
     {
+      "title": "PPO on 400k games from supply v4 (job ppo-long400k)",
+      "why": "Long games are where Beowulf loses (400k 0.44, land 0.69). 50 iterations x 44 episodes of 400k GF, tau 0.3, supply v4 fixed. Result: it25 100k 0.47/0.61, land 1.04/1.39, 400k 0.44 land 0.65 W/L 25/57; it50 0.50/0.56, land 1.01/1.25, 400k 0.41 land 0.60 W/L 28/56 (init supply4: 0.51/0.69, 1.04/1.43; 400k 0.44, 0.69, 35/52). Training return falls -0.7 -> -5..-10, wins 12 -> 2-6/44, noOp 0.85 -> 0.92. Not installed.",
+      "effort": "M",
+      "status": "done"
+    },
+    {
       "title": "Measure (and likely drop) the watchtower/fortress mask before the first finished military building: flag to disable only the mask, A/B on the protocol + long games + 1-2 very small maps",
       "why": "User question 2026-12-04: on very small maps an early watchtower/fortress may be right. The mask is the last part of the ExpansionGuard (run1 fix for stalling with several big military sites at the start), active whenever a supply model is loaded, until the first military building is finished. AIJH itself picks watchtower/fortress when an enemy military building is within 35 fields, so on tiny maps the mask deviates from AIJH. Never measured on its own with the learned supply decision; the protocol has no very small map.",
       "effort": "S",
+      "status": "next"
+    },
+    {
+      "title": "Why PPO makes its own objective worse: audit advantages/credit assignment on long episodes (return falls from it1 in ppo-long400k; every PPO run since ppof7mil only drifts)",
+      "why": "In ppo-long400k the mean training return gets worse from the first iterations on, the noOp rate rises and wins fall, i.e. the policy update moves against its own reward. Candidates: value targets/GAE across ~6700 BO decisions per 400k episode (gamma 0.9997, lambda 0.95: GAE sees ~20 decisions, the terminal reward is discounted to ~0.13 at the start), advantage noise with 44 episodes, the factorized BO log-prob (build/noOp Bernoulli) getting most of the gradient, KL to init too weak. Check: per-decision advantage sign vs. outcome, return of a frozen policy over iterations (noise floor), one run with lambda 0.99 / per-time discount, one with value-free Monte Carlo returns. Do this before any further PPO compute.",
+      "effort": "M",
       "status": "next"
     },
     {
