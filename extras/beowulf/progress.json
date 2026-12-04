@@ -300,9 +300,15 @@
   "backlog": [
     {
       "title": "PPO on the deployed policy: factorized low-temperature sampling (build ~ Bernoulli(1-p_noOp), type ~ softmax(logits/tau), location ~ softmax(scores/tau)) in C++ and Python, so the trained policy is (nearly) the one the game plays",
-      "why": "Diagnosis: PPO trains the T=1 sampled policy, the game uses argmax decoding; their quality differs a lot (land 0.67 vs 0.88 at IL init) and PPO's gains mostly close that gap instead of improving the deployed policy. With tau ~0.3 exploration stays around the deployed behaviour, so gains should transfer. Implemented (commit 785722451, train_ppo.py --policy-temperature). Job ppo-tau03: tau 0.3, from ppof7mil_i60 + supply v3, 60 iters, protocol + long at it30/it60.",
+      "why": "Diagnosis: PPO trains the T=1 sampled policy, the game uses argmax decoding; their quality differs a lot (land 0.67 vs 0.88 at IL init) and PPO's gains mostly close that gap instead of improving the deployed policy. With tau ~0.3 exploration stays around the deployed behaviour, so gains should transfer. Implemented (commit 785722451, train_ppo.py --policy-temperature). Job ppo-tau03: tau 0.3, from ppof7mil_i60 + supply v3, 60 iters, protocol + long at it30/it60. Result: it30 100k 0.52/0.55 land 1.03/1.17, 400k 0.45 land 0.84 W/L 18/18 (best long result so far, supply3: 0.41, 0.72, 9/18); it60 falls back (400k 0.38, 10/20). Not significant; gain fragile.",
       "effort": "M",
-      "status": "running"
+      "status": "done"
+    },
+    {
+      "title": "Confirm and stabilise ppo-tau03: more long games for it30 vs supply3, checkpoints it20/25/35, lower lr or stronger KL to the init to stop the drift after ~30 iterations; install it30 if confirmed",
+      "why": "ppo-tau03 it30 is the first PPO model with a better 400k result (W/L 18/18 vs 9/18) without losing at 100k, but n=64 long games is not significant and it60 drifts back.",
+      "effort": "M",
+      "status": "next"
     },
     {
       "title": "PPO with the learned supply decision (Phase B): fine-tune supply net together with BO/BL, from supply v3",

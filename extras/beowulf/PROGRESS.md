@@ -780,3 +780,23 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
     and saw just the last statistic steps, so Φ of the in-run "runtime" evaluations was wrong
     (~−70 for both players; land/military were right). It is now updated every 500 GF; sampled
     episodes are bit-identical (Suempfe check), runtime Φ is now plausible (−13.7 instead of −73).
+- **PPO on the deployed policy (factorized low-temperature sampling, job `ppo-tau03`).**
+  Training-mode sampling with `--policy-temperature 0.3`: build with the model's unmasked build
+  probability (as at runtime), type / location / supply from softmax(scores / 0.3), each type at
+  most once per decision; the learner uses the same log-probabilities (first-minibatch ratio check
+  passes). Sampled training games now look like runtime games (sites per iteration 200–235 vs. 229
+  in the runtime eval). Run from `ppof7mil` it 60 + supply v3, 60 iterations, otherwise like
+  `ppo-supply`. Protocol (100k train / held-out score, land; 400k score, land, decisive W/L):
+
+  | variant | 100k train | 100k held-out | 400k |
+  |---|---|---|---|
+  | supply3 (installed) | 0.49, 1.03 | 0.59, 1.42 | 0.41, 0.72, 9/18 |
+  | ppo-supply it 30 (T = 1) | 0.50, 1.01 | 0.52, 1.03 | 0.36, 0.54, 4/25 |
+  | ppo-supply it 60 (T = 1) | 0.49, 0.96 | 0.46, 0.89 | 0.34, 0.62, 9/20 |
+  | **ppo-tau03 it 30** | 0.52, 1.03 | 0.55, 1.17 | **0.45, 0.84, 18/18** |
+  | ppo-tau03 it 60 | 0.46, 0.94 | 0.59, 1.37 | 0.38, 0.58, 10/20 |
+
+  First PPO run that does not make long games worse: it 30 has the best 400k result so far (as many
+  decisive wins as losses, land 0.84), with 100k on par. Not significant (CIs overlap), and it 60
+  falls back again, so the gain is fragile (drift after ~30 iterations; in-run eval Φ diff
+  −6.2 → −4.6 at it 20, then −7 to −8.5). Replay: `20261204-ppot-i30-long-win` (win at GF 272785).
