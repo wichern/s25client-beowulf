@@ -448,6 +448,14 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     export_buildorder_model(bo_net, bo_prefix, LAYOUT.bo_global, NUM_BUILDORDER_CLASSES,
                             feature_version=LAYOUT.bo_version)
     export_model(bl_net, bl_prefix, LAYOUT.bl_global, LAYOUT.cand, feature_version=LAYOUT.bl_version)
+    # Learned supply decision (ModelSupply) as a third policy, if the learner trains one.
+    supply_net = None
+    if task.get("supply_state") is not None:
+        supply_net = BuildOrderClassifier(task["supply_dim"], NUM_BUILDORDER_CLASSES, task["hidden_supply"])
+        supply_net.load_state_dict(task["supply_state"])
+        supply_net.eval()
+        export_buildorder_model(supply_net, os.path.join(_POLICY_DIR, "supply_model"), task["supply_dim"],
+                                NUM_BUILDORDER_CLASSES, feature_version=LAYOUT.bo_version)
 
     norm_stats = NormStats(gfs=task["norm_gfs"], mean=task["norm_mean"], std=task["norm_std"])
     weight_vec = task["weight_vec"]
@@ -468,7 +476,9 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     settings.saveReplay = False
     settings.supplyGuard = bool(task.get("supply_guard", False))
     settings.expansionGuard = bool(task.get("expansion_guard", False))
-    if task.get("supply_model"):
+    if supply_net is not None:
+        settings.supplyModel = os.path.join(_POLICY_DIR, "supply_model.bin")
+    elif task.get("supply_model"):
         settings.supplyModel = task["supply_model"]
     settings.recordDecisions = bool(task.get("record_decisions", False))
 
@@ -479,15 +489,25 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     # Supply decisions (kind 2, ModelSupply) are not PPO steps of the BuildOrder/BuildLocation policies.
     supply_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
                      int(r.action), int(r.teacher_action), int(r.gf)) for r in rec.steps if r.kind == 2]
-    rl_recs = [r for r in rec.steps if not r.teacher and r.kind != 2]
+    # With a trained supply net its sampled decisions are PPO steps too (kind 2), in time order.
+    rl_recs = [r for r in rec.steps if not r.teacher
+               and (r.kind != 2 or (supply_net is not None and sampling and r.action >= 0))]
     steps: List[Step] = []
     type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
     noop = NUM_BUILDORDER_CLASSES - 1
     with torch.no_grad():
         for r in rl_recs:
             global_np = np.asarray(r.global_, dtype=np.float32)
-            value_global = np.asarray(r.value_global, dtype=np.float32)
-            if r.kind == 0:
+            # Supply observations carry extra timer inputs after the BuildOrder global.
+            value_global = np.asarray(r.value_global, dtype=np.float32)[:LAYOUT.bo_global]
+            if r.kind == 2:
+                mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
+                logits = supply_net(torch.from_numpy(global_np).unsqueeze(0))
+                logp = torch.log_softmax(logits.masked_fill(~torch.from_numpy(mask_np).unsqueeze(0), MASK_NEG), dim=-1)
+                steps.append(Step(kind=2, policy_global=global_np, action_mask=mask_np, candidates=None,
+                                  building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
+                                  logp=float(logp[0, r.action]), value=0.0, gf=int(r.gf)))
+            elif r.kind == 0:
                 mask_np = np.asarray(r.action_mask, dtype=np.float32) > 0.5
                 logits = bo_net(torch.from_numpy(global_np).unsqueeze(0))
                 logp = torch.log_softmax(logits.masked_fill(~torch.from_numpy(mask_np).unsqueeze(0), MASK_NEG), dim=-1)
@@ -774,7 +794,9 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
               ref_bo_net: BuildOrderClassifier, ref_bl_net: CandidateScorer,
               policy_opt: torch.optim.Optimizer, value_opt: torch.optim.Optimizer,
               flat_steps: List[FlatStep], cfg: PPOConfig, skip_policy: bool,
-              teacher: Optional[Sequence[Tuple[np.ndarray, np.ndarray, int]]] = None) -> UpdateStats:
+              teacher: Optional[Sequence[Tuple[np.ndarray, np.ndarray, int]]] = None,
+              supply_net: Optional[BuildOrderClassifier] = None,
+              ref_supply_net: Optional[BuildOrderClassifier] = None) -> UpdateStats:
     """One iteration's PPO update over all collected (flattened, GAE-annotated) steps.
 
     `skip_policy=True` (value warm-up) runs value-only updates; the policy forward/ratio/KL
@@ -825,6 +847,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             bo_mb = [s for s in mb if s.kind == 0]
             bl_mb = [s for s in mb if s.kind == 1]
+            sup_mb = [s for s in mb if s.kind == 2] if supply_net is not None else []
 
             new_logps, old_logps, ratios, clip_losses, entropies_bo, entropies_bl, kls = [], [], [], [], [], [], []
 
@@ -867,6 +890,23 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 clip_losses.append(clip_loss)
                 entropies_bl.append(entropy)
                 kls.append(kl)
+
+            if sup_mb:
+                g, mask, action = (t.to(dev) for t in _stack_buildorder(sup_mb))
+                dist = _masked_buildorder_dist(supply_net, g, mask)
+                with torch.no_grad():
+                    ref_dist = _masked_buildorder_dist(ref_supply_net, g, mask)
+                new_logp = dist.log_prob(action)
+                old_logp = torch.tensor([s.old_logp for s in sup_mb], dtype=torch.float32, device=dev)
+                adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 2]]
+                ratio = torch.exp(new_logp - old_logp)
+                clipped = torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv
+                new_logps.append(new_logp)
+                old_logps.append(old_logp)
+                ratios.append(ratio)
+                clip_losses.append(-torch.min(ratio * adv, clipped))
+                entropies_bo.append(dist.entropy())
+                kls.append(categorical_kl(dist, ref_dist))
 
             all_ratio = torch.cat(ratios)
             all_clip_loss = torch.cat(clip_losses)
@@ -921,7 +961,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 if policy_loss.requires_grad:  # False with a frozen BuildOrder and a BL-free minibatch
                     policy_loss.backward()
                 nn.utils.clip_grad_norm_(
-                    list(bo_net.parameters()) + list(bl_net.parameters()), cfg.max_grad_norm)
+                    list(bo_net.parameters()) + list(bl_net.parameters())
+                    + (list(supply_net.parameters()) if supply_net is not None else []), cfg.max_grad_norm)
                 policy_opt.step()
             else:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean

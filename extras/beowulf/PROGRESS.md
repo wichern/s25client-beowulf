@@ -741,3 +741,9 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   same as both guards on (0.51 / 0.59, land 1.04 / 1.40, military 0.95 / 1.35). 400k score 0.41,
   land 0.72, military 0.83, decisive W/L 9/18 (both guards: 0.47 / 0.83 / 1.02, 15/12; CIs overlap).
   The rule-based guards are replaced by a learned decision at 100k; in long games a gap remains.
+- **PPO with the learned supply decision (Phase B).** `train_ppo.py --init-supply PREFIX` trains the
+  supply net as a third policy: the worker exports it per episode, its sampled decisions are PPO
+  steps (kind 2, same shaped reward stream, value input = the BuildOrder global without the timer
+  inputs), with its own KL-to-reference term; it is checkpointed and exported as `supply_model`.
+  The first-minibatch logp sanity check passes with supply steps; resume works. Run: job
+  `ppo-supply` from the installed models + supply v3, same settings as `ppof7mil`.

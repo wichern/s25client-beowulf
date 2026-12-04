@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.dataset import discover_npz
 from common.export import export_buildorder_model, export_model, load_buildorder_model, load_model
+from common.model import BuildOrderClassifier
 from common.metrics import METRIC_NAMES
 from common.ppo import (
     LAYOUT, NUM_BUILDORDER_CLASSES, layout_from_models, set_layout,
@@ -101,6 +102,9 @@ def parse_args():
     ap.add_argument("--init-buildlocation", default=".tmp/out/buildlocation_model_awr",
                     help="Exported-model prefix to initialize the BuildLocation policy from "
                          "(default: .tmp/out/buildlocation_model_awr, relative to extras/beowulf/)")
+    ap.add_argument("--init-supply", default=None,
+                    help="Exported-model prefix of a learned supply decision (train_supply.py) to train as a third "
+                         "policy (default: none -- Beowulf plays without one)")
     ap.add_argument("--hidden-bo", type=int, nargs="+", default=[256, 256],
                     help="BuildOrder policy hidden layer sizes (must match --init-buildorder's "
                          "architecture; default: 256 256)")
@@ -224,6 +228,8 @@ def parse_args():
     # anyway, but the learner's own cwd never changes, so relative paths here are also just
     # fragile across `cd`s between resumed runs.
     args.init_buildorder = _resolve(args.init_buildorder)
+    if args.init_supply:
+        args.init_supply = _resolve(args.init_supply)
     args.init_buildlocation = _resolve(args.init_buildlocation)
     args.norm_data_dir = _resolve(args.norm_data_dir)
     if args.norm_stats:
@@ -253,6 +259,9 @@ def map_label(map_path: str) -> str:
 def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, map_path,
               policy_mode="sample", supply_guard=False):
     return {
+        "supply_state": policy_states.get("supply"),
+        "supply_dim": policy_states.get("supply_dim"),
+        "hidden_supply": policy_states.get("hidden_supply"),
         "bo_state": policy_states["bo"],
         "bl_state": policy_states["bl"],
         "value_state": policy_states["value"],
@@ -282,6 +291,20 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
 
 def cpu_state_dict(module: torch.nn.Module) -> dict:
     return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
+
+
+def policy_params(bo_net, bl_net, supply_net=None) -> list:
+    return list(bo_net.parameters()) + list(bl_net.parameters()) + \
+        (list(supply_net.parameters()) if supply_net is not None else [])
+
+
+def policy_state_dict(bo_net, bl_net, value_net, supply_net=None) -> dict:
+    states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net), "value": cpu_state_dict(value_net)}
+    if supply_net is not None:
+        states["supply"] = cpu_state_dict(supply_net)
+        states["supply_dim"] = supply_net.mlp[0].in_features
+        states["hidden_supply"] = tuple(m.out_features for m in supply_net.mlp if isinstance(m, torch.nn.Linear))[:-1]
+    return states
 
 
 def _metric(e, name: str, opponent: bool = False) -> float:
@@ -429,6 +452,13 @@ def main():
     set_layout(**layout)
     print(f"feature layout: {layout}")
     bo_net, bl_net, value_net = build_networks(args.hidden_bo, args.hidden_bl, args.hidden_value)
+    supply_net = ref_supply_net = None
+    if args.init_supply:
+        with open(args.init_supply + ".json") as f:
+            supply_meta = json.load(f)
+        supply_dim = int(supply_meta["global_dim"])
+        supply_hidden = [layer["out"] for layer in supply_meta["layers"][:-1]]
+        supply_net = BuildOrderClassifier(supply_dim, NUM_BUILDORDER_CLASSES, supply_hidden)
 
     eval_csv_path = os.path.join(args.out_dir, "eval.csv")
     if args.eval_only:
@@ -439,8 +469,7 @@ def main():
             load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), LAYOUT.bl_global,
                        LAYOUT.cand)
             # The value net is irrelevant for evaluation (only used for training targets).
-            policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
-                             "value": cpu_state_dict(value_net)}
+            policy_states = policy_state_dict(bo_net, bl_net, value_net, supply_net)
             run_eval(pool, args, policy_states, norm_stats, weight_vec, -1, model_dir, eval_csv_path)
         pool.close()
         return
@@ -456,7 +485,13 @@ def main():
         ref_bl_net.load_state_dict(ckpt["ref_bl_state"])
         for net in (bo_net, bl_net, value_net, ref_bo_net, ref_bl_net):
             net.to(device)
-        policy_opt = torch.optim.Adam(list(bo_net.parameters()) + list(bl_net.parameters()), lr=args.lr_policy)
+        if supply_net is not None:
+            supply_net.load_state_dict(ckpt["supply_state"])
+            ref_supply_net = copy.deepcopy(supply_net)
+            ref_supply_net.load_state_dict(ckpt["ref_supply_state"])
+            supply_net.to(device)
+            ref_supply_net.to(device)
+        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
         policy_opt.load_state_dict(ckpt["policy_opt_state"])
         value_opt.load_state_dict(ckpt["value_opt_state"])
@@ -472,7 +507,12 @@ def main():
             net.to(device)
         ref_bo_net = copy.deepcopy(bo_net)
         ref_bl_net = copy.deepcopy(bl_net)
-        policy_opt = torch.optim.Adam(list(bo_net.parameters()) + list(bl_net.parameters()), lr=args.lr_policy)
+        if supply_net is not None:
+            load_buildorder_model(supply_net, args.init_supply, supply_dim, NUM_BUILDORDER_CLASSES)
+            supply_net.to(device)
+            ref_supply_net = copy.deepcopy(supply_net)
+            print(f"initialized the supply decision from {args.init_supply}.npz (global dim {supply_dim})")
+        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
 
     if args.freeze_buildorder:
@@ -484,6 +524,10 @@ def main():
         p.requires_grad_(False)
     for p in ref_bl_net.parameters():
         p.requires_grad_(False)
+    if ref_supply_net is not None:
+        for p in ref_supply_net.parameters():
+            p.requires_grad_(False)
+        ref_supply_net.eval()
     ref_bo_net.eval()
     ref_bl_net.eval()
 
@@ -538,8 +582,7 @@ def main():
 
         stop = GracefulStop()
         if args.eval_every > 0 and start_iteration == 1:
-            run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
-                                  "value": cpu_state_dict(value_net)},
+            run_eval(pool, args, policy_state_dict(bo_net, bl_net, value_net, supply_net),
                      norm_stats, weight_vec, 0, "init", eval_csv_path)
 
         for iteration in range(start_iteration, args.iterations + 1):
@@ -547,8 +590,7 @@ def main():
                 break
             phase = "warmup" if iteration <= args.value_warmup_iters else "ppo"
 
-            policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
-                             "value": cpu_state_dict(value_net)}
+            policy_states = policy_state_dict(bo_net, bl_net, value_net, supply_net)
             anneal = args.teacher_anneal_iters or args.iterations
             frac = min(1.0, (iteration - 1) / max(1, anneal - 1))
             guard_prob = args.teacher_guard_prob[0] + frac * (args.teacher_guard_prob[1] - args.teacher_guard_prob[0])
@@ -567,7 +609,8 @@ def main():
             new_teacher = [t for e in episodes for t in e.teacher_steps]
             teacher_buffer = (new_teacher + teacher_buffer)[:args.teacher_buffer]
             stats = ppo_update(bo_net, bl_net, value_net, ref_bo_net, ref_bl_net, policy_opt, value_opt,
-                              flat_steps, cfg, skip_policy=(phase == "warmup"), teacher=teacher_buffer)
+                              flat_steps, cfg, skip_policy=(phase == "warmup"), teacher=teacher_buffer,
+                              supply_net=supply_net, ref_supply_net=ref_supply_net)
             update_seconds = time.time() - t_update
 
             n_ep = len(episodes)
@@ -649,7 +692,13 @@ def main():
                     value_net, os.path.join(export_dir, "value_model"), LAYOUT.bo_global,
                     VALUE_CONTEXT_DIM, extra_meta={"trained_by": "ppo", "iteration": iteration})
 
-                print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value model)")
+                if supply_net is not None:
+                    export_buildorder_model(
+                        supply_net, os.path.join(export_dir, "supply_model"), supply_dim, NUM_BUILDORDER_CLASSES,
+                        extra_meta={"kind": "supply", "trained_by": "ppo", "iteration": iteration},
+                        feature_version=LAYOUT.bo_version)
+                print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value"
+                      f"{'/supply' if supply_net is not None else ''} model)")
 
             # Checkpoint after *every* iteration (not only on export), atomically: the PC may be
             # shut down at any time and --resume must lose at most the iteration in progress.
@@ -661,6 +710,8 @@ def main():
                 "value_state": value_net.state_dict(),
                 "ref_bo_state": ref_bo_net.state_dict(),
                 "ref_bl_state": ref_bl_net.state_dict(),
+                **({"supply_state": supply_net.state_dict(), "ref_supply_state": ref_supply_net.state_dict()}
+                   if supply_net is not None else {}),
                 "policy_opt_state": policy_opt.state_dict(),
                 "value_opt_state": value_opt.state_dict(),
                 "args": vars(args),
@@ -675,8 +726,7 @@ def main():
                 break
 
             if args.eval_every > 0 and iteration % args.eval_every == 0:
-                run_eval(pool, args, {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
-                                      "value": cpu_state_dict(value_net)},
+                run_eval(pool, args, policy_state_dict(bo_net, bl_net, value_net, supply_net),
                          norm_stats, weight_vec, iteration, f"iter_{iteration:04d}", eval_csv_path)
 
     pool.close()
