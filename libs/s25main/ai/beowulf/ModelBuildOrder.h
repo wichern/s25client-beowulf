@@ -66,6 +66,10 @@ public:
     static constexpr unsigned MaxFeasibilityChecks = 12;
     /// Grant a token outside the model's decision (rule-based guards).
     void grant(BuildingType type, unsigned gf);
+    /// Training mode only: report a type granted by a rule-based guard to the listener as a teacher
+    /// decision (DecisionRecord::teacher), with the observation and action mask of a regular decision.
+    void reportTeacher(const GameWorld& world, unsigned char playerId, unsigned gf, BuildingType type,
+                       const std::function<bool(BuildingType)>& isAllowed);
 
     /// Is there an unspent token for this type?
     bool hasToken(BuildingType type) const;

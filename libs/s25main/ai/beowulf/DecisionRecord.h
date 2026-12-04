@@ -35,6 +35,9 @@ struct DecisionRecord
     int action = -1;
     /// BuildLocation only: the type being placed.
     BuildingType buildingType = BuildingType::Nothing9;
+    /// BuildOrder only: the type was granted by a rule-based guard, not sampled from the policy. A
+    /// demonstration for imitation (the learner must not treat it as a policy sample).
+    bool teacher = false;
 };
 using DecisionListener = std::function<void(DecisionRecord&&)>;
 

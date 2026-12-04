@@ -94,11 +94,15 @@ void Beowulf::onRunGF(const unsigned gf)
     const auto& world = static_cast<const GameWorld&>(getWorld());
     const AIInterface& aii = getInterface();
 
+    const auto isAllowed = [this, &aii](BuildingType type) {
+        return aii.canBuildBuildingtype(type) && !(expansionGuardEnabled_ && expansionGuard_.isBlocked(aii, type));
+    };
     if(expansionGuardEnabled_)
     {
         if(const auto forced = expansionGuard_.getForcedBuilding(aii, gf))
         {
             expansionGuard_.noteAttempt(gf);
+            buildOrder_.reportTeacher(world, getPlayerId(), gf, *forced, isAllowed);
             buildOrder_.grant(*forced, gf);
             queueJobsFor(*forced);
         }
@@ -108,14 +112,12 @@ void Beowulf::onRunGF(const unsigned gf)
         if(const auto forced = supplyGuard_.getForcedBuilding(aii, gf))
         {
             supplyGuard_.noteAttempt(*forced, gf);
+            buildOrder_.reportTeacher(world, getPlayerId(), gf, *forced, isAllowed);
             buildOrder_.grant(*forced, gf);
             queueJobsFor(*forced);
         }
     }
 
-    const auto isAllowed = [this, &aii](BuildingType type) {
-        return aii.canBuildBuildingtype(type) && !(expansionGuardEnabled_ && expansionGuard_.isBlocked(aii, type));
-    };
     const auto feasible = [this](BuildingType type) { return this->isFeasible(type); };
     for(const BuildingType type :
         buildOrder_.update(world, getPlayerId(), gf, isAllowed,

@@ -677,3 +677,17 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 
   Best configuration so far; first time Beowulf wins more long games outright than it loses.
   Replay of a beerless defeat: `.tmp/noteworthy/20261204-long-loss-no-beer`.
+- **Where the beer chain breaks.** Replaying beerless defeats to 100k GF: Beowulf has built no
+  well, brewery, mill or bakery (AIJH: 1 brewery, 6–12 wells, several mills and bakeries). PPO
+  pushes these types down (well 3.0 → 0.6 % of builds, mill/bakery 1.2/1.6 → 0.1 %); the reward
+  already contains `produced_beer`, but the chain needs several rare decisions before it pays off.
+  Sampling the type at runtime (`--beowulf-temperature 1`) doesn't help: 400k score 0.30, land
+  0.43, decisive W/L 8/28, 15 of 28 losses still without beer.
+- **Teacher PPO (DAgger with the SupplyGuard as the expert).** `run_episode` can enable the guards
+  (`GameSettings.supplyGuard/expansionGuard`); in training mode each forced build is reported as a
+  teacher decision (`DecisionRecord::teacher`, `RecordedStep.teacher`) with the observation and mask
+  of a regular decision. `train_ppo.py --teacher-guard-prob START END --teacher-anneal-iters N
+  --bc-coef C` turns the guard on per episode with a decaying probability and adds
+  `C · CE(policy, forced type)` on a buffer of teacher steps to the policy loss. Evaluation never uses
+  the guard; with guards off the battle binary plays bit-identical games. Smoke test: ~75 teacher
+  steps per 40k-GF episode, initial imitation loss 9.2 (the policy gave the guard's choices ~1e-4).

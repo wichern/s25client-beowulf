@@ -34,6 +34,10 @@ struct GameSettings
     GameObjective objective = GameObjective::TotalDomination;
     unsigned randomSeed = 0;
     bool saveReplay = true;
+    /// runEpisode only: enable Beowulf's rule-based guards; in training mode their forced builds are
+    /// recorded as teacher steps (RecordedStep::teacher).
+    bool supplyGuard = false;
+    bool expansionGuard = false;
 };
 
 struct GameEnvironmentImpl;

@@ -182,7 +182,8 @@ PYBIND11_MODULE(s25py, m)
       .def_readonly("buildingType", &RecordedStep::buildingType)
       .def_readonly("value_global", &RecordedStep::valueGlobal)
       .def_readonly("metrics", &RecordedStep::metrics)
-      .def_readonly("opponent_metrics", &RecordedStep::opponentMetrics);
+      .def_readonly("opponent_metrics", &RecordedStep::opponentMetrics)
+      .def_readonly("teacher", &RecordedStep::teacher);
 
     py::class_<EpisodeRecord>(m, "EpisodeRecord")
       .def(py::init<>())
@@ -215,5 +216,7 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("decisionIntervalGf", &GameSettings::decisionIntervalGf)
       .def_readwrite("objective", &GameSettings::objective)
       .def_readwrite("randomSeed", &GameSettings::randomSeed)
+      .def_readwrite("supplyGuard", &GameSettings::supplyGuard)
+      .def_readwrite("expansionGuard", &GameSettings::expansionGuard)
       .def_readwrite("saveReplay", &GameSettings::saveReplay);
 }

@@ -124,6 +124,31 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
     return newTypes;
 }
 
+void ModelBuildOrder::reportTeacher(const GameWorld& world, unsigned char playerId, unsigned gf, BuildingType type,
+                                    const std::function<bool(BuildingType)>& isAllowed)
+{
+    if(!listener_ || !model_.isLoaded())
+        return;
+    GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    observer.setBuildHistory(buildHistory_);
+    DecisionRecord record;
+    record.kind = DecisionRecord::Kind::BuildOrder;
+    record.gf = gf;
+    record.observation = observer.observeBuildOrder();
+    record.actionMask.assign(BuildOrderNoOpIndex + 1, 0.f);
+    record.actionMask[BuildOrderNoOpIndex] = 1.f;
+    for(unsigned i = 0; i < BuildOrderNoOpIndex; ++i)
+    {
+        const auto t = static_cast<BuildingType>(i);
+        if(BuildingProperties::isValid(t) && isAllowed(t) && maskedUntilGf_[t] <= gf)
+            record.actionMask[i] = 1.f;
+    }
+    record.actionMask[static_cast<unsigned>(type)] = 1.f;
+    record.action = static_cast<int>(type);
+    record.teacher = true;
+    listener_(std::move(record));
+}
+
 void ModelBuildOrder::grant(BuildingType type, unsigned gf)
 {
     tokens_.push_back({type, gf + TokenLifetimeGf});

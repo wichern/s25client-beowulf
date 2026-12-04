@@ -363,6 +363,8 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     if(!beowulfAI->loadBuildLocationModel(buildLocationModel))
         throw std::runtime_error("Could not load the build location model " + buildLocationModel);
     beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
+    beowulfAI->setSupplyGuardEnabled(settings.supplyGuard);
+    beowulfAI->setExpansionGuardEnabled(settings.expansionGuard);
     // The value input is a BuildOrder observation in the BuildOrder model's layout.
     const beowulf::FeatureVersion valueFeatureVersion = beowulfAI->getBuildOrder().getFeatureVersion();
     const auto observeValueGlobal = [&](unsigned gf) {
@@ -385,6 +387,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             step.candidateFeatureDim = decision.observation.candidateFeatureDim;
             step.actionMask = std::move(decision.actionMask);
             step.action = decision.action;
+            step.teacher = decision.teacher;
             step.buildingType = step.kind == 1 ? static_cast<int>(decision.buildingType) : -1;
             // The value input of every step is the BuildOrder global of the current state.
             step.valueGlobal = step.kind == 0 ? step.global : observeValueGlobal(decision.gf);

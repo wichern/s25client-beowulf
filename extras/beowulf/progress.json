@@ -300,9 +300,9 @@
   "backlog": [
     {
       "title": "Decide how Beowulf gets the beer/soldier chain: enable SupplyGuard+ExpansionGuard at runtime (and train PPO with them), or find a learned fix",
-      "why": "Guards on at runtime is the strongest configuration so far (400k W/L 15/12, held-out 100k score 0.59). PPO (actor=beowulf, i.e. Beowulf via run_episode) has always trained with both guards off, at 100k and 250k GF, and never learned to build the beer chain itself: beer pays off only through soldiers much later than the shaped reward sees. Enabling guards is immediate but is a rule; a learned fix needs a new idea (e.g. reward/feature for recruitment capacity, guards as masks during training).",
+      "why": "Guards on at runtime is the strongest configuration so far (400k W/L 15/12, held-out 100k score 0.59). PPO (actor=beowulf, i.e. Beowulf via run_episode) has always trained with both guards off, at 100k and 250k GF, and never learned to build the beer chain itself: beer pays off only through soldiers much later than the shaped reward sees. Enabling guards is immediate but is a rule; a learned fix needs a new idea (e.g. reward/feature for recruitment capacity, guards as masks during training). Decision 2026-12-04: learned fix. Findings: in beerless defeats Beowulf builds no well/brewery/mill/bakery by 100k GF (AIJH: 1 brewery, 6-12 wells); PPO lowers their share (well 3.0 -> 0.6 %, mill/bakery 1.2/1.6 -> 0.1 %). Sampling at runtime (--beowulf-temperature 1) does not help (400k 0.30, land 0.43, W/L 8/28; 15/28 losses still beerless). Running: job ppo-teacher = PPO with the SupplyGuard as a teacher (DAgger): guard on per episode with prob 1 -> 0 by iteration 40, its forced builds recorded as imitation targets (--bc-coef 0.5), evaluated with guards off.",
       "effort": "S",
-      "status": "next"
+      "status": "running"
     },
     {
       "title": "Diagnose the long-game losses: replay a few 400k defeats and find which rule-based part fails (border military placement, troop/coin settings, attack response)",

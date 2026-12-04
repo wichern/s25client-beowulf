@@ -102,6 +102,7 @@ struct RecordedStep
     std::vector<float> valueGlobal;     ///< BuildOrder global (196) of the state, for the value net
     std::vector<float> metrics;         ///< economy metrics of the player at this GF
     std::vector<float> opponentMetrics; ///< economy metrics of the (first) opponent at this GF
+    bool teacher = false; ///< BuildOrder granted by a rule-based guard (imitation target, not a policy sample)
 };
 
 /// A whole episode played by a training-mode Beowulf (GameEnvironment::runEpisode).

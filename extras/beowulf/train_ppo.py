@@ -179,6 +179,19 @@ def parse_args():
                     help="Who plays the episodes: beowulf = the AIJH-based Beowulf in training mode inside the C++ "
                          "game (samples from the exported policies; default); ppoplayer = the old step-by-step "
                          "PpoPlayer bridge with Beowulf's former infrastructure")
+    ap.add_argument("--teacher-guard-prob", type=float, nargs=2, default=[0.0, 0.0], metavar=("START", "END"),
+                    help="Teacher (DAgger with a rule as the expert): probability that a training episode runs with "
+                         "Beowulf's SupplyGuard on, linearly from START (iteration 1) to END (iteration "
+                         "--teacher-anneal-iters and later). The guard's forced builds are recorded as imitation "
+                         "targets for the BuildOrder policy (--bc-coef). Evaluation episodes never use the guard. "
+                         "Default: 0 0 (off)")
+    ap.add_argument("--teacher-anneal-iters", type=int, default=0,
+                    help="Iteration at which --teacher-guard-prob reaches END (default: --iterations)")
+    ap.add_argument("--bc-coef", type=float, default=0.0,
+                    help="Weight of the imitation loss on the guard's forced builds (default: 0 = off)")
+    ap.add_argument("--teacher-buffer", type=int, default=20000,
+                    help="Teacher steps kept across iterations (newest first; aggregated like DAgger, not part of "
+                         "the checkpoint) (default: 20000)")
     ap.add_argument("--resume", default=None, help="Resume from a <out-dir>/checkpoint.pt written "
                     "by a previous run. 'auto' = <out-dir>/checkpoint.pt if it exists, else start "
                     "fresh (use this for jobs.py jobs, so the same command works for the first run "
@@ -238,7 +251,7 @@ def map_label(map_path: str) -> str:
 
 
 def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, map_path,
-              policy_mode="sample"):
+              policy_mode="sample", supply_guard=False):
     return {
         "bo_state": policy_states["bo"],
         "bl_state": policy_states["bl"],
@@ -263,6 +276,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "relative_military_coef": args.relative_military_coef,
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
+        "supply_guard": supply_guard,
     }
 
 
@@ -482,7 +496,9 @@ def main():
                     clip=args.clip, ent_coef=args.ent_coef, kl_coef=args.kl_coef, lr_policy=args.lr_policy,
                     lr_value=args.lr_value, epochs=args.epochs, minibatch=args.minibatch,
                     max_grad_norm=args.max_grad_norm, target_kl=args.target_kl,
-                    value_warmup_iters=args.value_warmup_iters)
+                    value_warmup_iters=args.value_warmup_iters, bc_coef=args.bc_coef)
+    teacher_buffer: list = []
+    guard_rng = np.random.default_rng(args.seed * 7919 + start_iteration)
 
     metrics_csv_path = os.path.join(args.out_dir, "metrics.csv")
     csv_is_new = not os.path.exists(metrics_csv_path)
@@ -491,7 +507,7 @@ def main():
         ["mean_buildings_placed", "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
          "mean_sites_unconnectable", "mean_bo_steps", "noop_rate", "wins", "losses", "truncations", "policy_loss", "value_loss",
          "entropy_bo", "entropy_bl", "approx_kl", "clip_fraction", "kl_ref", "explained_variance",
-         "rollout_seconds", "update_seconds"]
+         "rollout_seconds", "update_seconds", "guard_prob", "guard_episodes", "teacher_steps", "bc_loss"]
 
     # common/ppo.py's worker needs a fresh (spawn) interpreter per process -- never fork, since
     # forking after this process has already imported torch/numpy risks inheriting partially
@@ -533,8 +549,12 @@ def main():
 
             policy_states = {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net),
                              "value": cpu_state_dict(value_net)}
+            anneal = args.teacher_anneal_iters or args.iterations
+            frac = min(1.0, (iteration - 1) / max(1, anneal - 1))
+            guard_prob = args.teacher_guard_prob[0] + frac * (args.teacher_guard_prob[1] - args.teacher_guard_prob[0])
             tasks = [make_task(args, policy_states, norm_stats, weight_vec,
-                              args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, ep))
+                              args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, ep),
+                              supply_guard=bool(guard_rng.random() < guard_prob))
                     for ep in range(args.episodes_per_iter)]
 
             t_rollout = time.time()
@@ -544,8 +564,10 @@ def main():
             flat_steps = flatten_episodes(episodes, args.gae_lambda, args.lambda_mode)
 
             t_update = time.time()
+            new_teacher = [t for e in episodes for t in e.teacher_steps]
+            teacher_buffer = (new_teacher + teacher_buffer)[:args.teacher_buffer]
             stats = ppo_update(bo_net, bl_net, value_net, ref_bo_net, ref_bl_net, policy_opt, value_opt,
-                              flat_steps, cfg, skip_policy=(phase == "warmup"))
+                              flat_steps, cfg, skip_policy=(phase == "warmup"), teacher=teacher_buffer)
             update_seconds = time.time() - t_update
 
             n_ep = len(episodes)
@@ -590,7 +612,9 @@ def main():
                 "entropy_bl": stats.entropy_bl, "approx_kl": stats.approx_kl,
                 "clip_fraction": stats.clip_fraction, "kl_ref": stats.kl_ref,
                 "explained_variance": stats.explained_variance, "rollout_seconds": rollout_seconds,
-                "update_seconds": update_seconds,
+                "update_seconds": update_seconds, "guard_prob": guard_prob,
+                "guard_episodes": sum(1 for t in tasks if t.get("supply_guard")),
+                "teacher_steps": len(new_teacher), "bc_loss": stats.bc_loss,
             }
             writer.writerow(row)
             csv_file.flush()
@@ -605,7 +629,9 @@ def main():
                   f"approx_kl {stats.approx_kl:+7.5f} clip% {stats.clip_fraction:5.3f} "
                   f"kl_ref {stats.kl_ref:7.5f} ev {stats.explained_variance:+6.3f} "
                   f"| rollout {rollout_seconds:6.1f}s update {update_seconds:5.1f}s" +
-                  (" [early-stopped]" if stats.stopped_early else ""))
+                  (" [early-stopped]" if stats.stopped_early else "") +
+                  (f" | guard {row['guard_episodes']}/{n_ep} teacher {len(new_teacher)} buf {len(teacher_buffer)} "
+                   f"bc {stats.bc_loss:.3f}" if args.bc_coef > 0 or guard_prob > 0 else ""))
 
             if iteration % args.export_every == 0:
                 export_dir = os.path.join(args.out_dir, f"iter_{iteration:04d}")

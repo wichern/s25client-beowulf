@@ -29,7 +29,7 @@ import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -191,6 +191,9 @@ class EpisodeResult:
     type_counts: Optional[np.ndarray] = None  # [NUM_BUILDORDER_CLASSES], chosen BO actions
     opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
     opponent_final_phi: float = 0.0
+    # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
+    # (policy_global, action_mask, action). Not policy samples, so not part of `steps`.
+    teacher_steps: List[Tuple[np.ndarray, np.ndarray, int]] = field(default_factory=list)
 
 
 # --- Worker (subprocess) ----------------------------------------------------------------------
@@ -461,14 +464,19 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     settings.objective = getattr(s25py.GameObjective, task["objective"])
     settings.randomSeed = task["seed"]
     settings.saveReplay = False
+    settings.supplyGuard = bool(task.get("supply_guard", False))
+    settings.expansionGuard = bool(task.get("expansion_guard", False))
 
     t_start = time.time()
     rec = env.run_episode(settings, bo_prefix + ".bin", bl_prefix + ".bin", sampling)
+    teacher_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
+                      int(r.action)) for r in rec.steps if r.teacher]
+    rl_recs = [r for r in rec.steps if not r.teacher]
     steps: List[Step] = []
     type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
     noop = NUM_BUILDORDER_CLASSES - 1
     with torch.no_grad():
-        for r in rec.steps:
+        for r in rl_recs:
             global_np = np.asarray(r.global_, dtype=np.float32)
             value_global = np.asarray(r.value_global, dtype=np.float32)
             if r.kind == 0:
@@ -504,17 +512,17 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
 
     # Shaped rewards between consecutive decisions (the next state of the last step is the episode end).
     terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
-    metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rec.steps]
+    metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rl_recs]
     final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
     rel_coef = task.get("relative_military_coef", 0.0)
-    opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rec.steps]
+    opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rl_recs]
     opp_final = np.asarray(rec.opponent_metrics, dtype=np.float32)
-    prev_phi = (phi_single(metrics[0], rec.steps[0].gf, norm_stats, weight_vec)
+    prev_phi = (phi_single(metrics[0], rl_recs[0].gf, norm_stats, weight_vec)
                 + relative_military_phi(metrics[0], opp_metrics[0], rel_coef)) if steps else \
         phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
     for i, s in enumerate(steps):
         last = i + 1 == len(steps)
-        next_gf = int(rec.gf) if last else int(rec.steps[i + 1].gf)
+        next_gf = int(rec.gf) if last else int(rl_recs[i + 1].gf)
         next_metrics = final_metrics if last else metrics[i + 1]
         next_opp = opp_final if last else opp_metrics[i + 1]
         s.discount = discount_for(gamma, s.gf, next_gf)
@@ -546,6 +554,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         sites_added=int(rec.buildingSitesOrdered),
         sites_failed=int(rec.buildingSitesRefunded),
         sites_unconnectable=0,
+        teacher_steps=teacher_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
         noop_steps=int(type_counts[noop]),
         type_counts=type_counts,
@@ -644,6 +653,8 @@ class PPOConfig:
     max_grad_norm: float = 0.5
     target_kl: float = 0.03
     value_warmup_iters: int = 3
+    bc_coef: float = 0.0  # weight of the imitation loss on teacher steps (guard demonstrations)
+    bc_minibatch: int = 512
 
 
 @dataclass
@@ -740,6 +751,7 @@ class UpdateStats:
     explained_variance: float = 0.0
     stopped_early: bool = False
     minibatches: int = 0
+    bc_loss: float = float("nan")
 
 
 def explained_variance(values: np.ndarray, returns: np.ndarray) -> float:
@@ -752,7 +764,8 @@ def explained_variance(values: np.ndarray, returns: np.ndarray) -> float:
 def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net: ValueMLP,
               ref_bo_net: BuildOrderClassifier, ref_bl_net: CandidateScorer,
               policy_opt: torch.optim.Optimizer, value_opt: torch.optim.Optimizer,
-              flat_steps: List[FlatStep], cfg: PPOConfig, skip_policy: bool) -> UpdateStats:
+              flat_steps: List[FlatStep], cfg: PPOConfig, skip_policy: bool,
+              teacher: Optional[Sequence[Tuple[np.ndarray, np.ndarray, int]]] = None) -> UpdateStats:
     """One iteration's PPO update over all collected (flattened, GAE-annotated) steps.
 
     `skip_policy=True` (value warm-up) runs value-only updates; the policy forward/ratio/KL
@@ -774,6 +787,13 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                               ("policy_loss", "value_loss", "entropy_bo", "entropy_bl", "approx_kl",
                                "clip_fraction", "kl_ref")}
     counts: Dict[str, int] = {k: 0 for k in sums}
+
+    teacher_t = None
+    if teacher and cfg.bc_coef > 0:
+        teacher_t = (torch.from_numpy(np.stack([t[0] for t in teacher]).astype(np.float32)).to(dev),
+                     torch.from_numpy(np.stack([t[1] for t in teacher]).astype(bool)).to(dev),
+                     torch.tensor([t[2] for t in teacher], dtype=torch.long, device=dev))
+    bc_sum, bc_count = 0.0, 0
 
     first_minibatch_of_run = True
     stop = False
@@ -874,6 +894,15 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             if do_policy_step:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean
+                if teacher_t is not None:
+                    # Imitation of the guard's forced builds (DAgger with a rule as the expert).
+                    pick = torch.randint(0, teacher_t[0].shape[0], (min(cfg.bc_minibatch, teacher_t[0].shape[0]),),
+                                         device=dev)
+                    bc_dist = _masked_buildorder_dist(bo_net, teacher_t[0][pick], teacher_t[1][pick])
+                    bc_loss = -bc_dist.log_prob(teacher_t[2][pick]).mean()
+                    policy_loss = policy_loss + cfg.bc_coef * bc_loss
+                    bc_sum += float(bc_loss.item())
+                    bc_count += 1
                 policy_opt.zero_grad()
                 if policy_loss.requires_grad:  # False with a frozen BuildOrder and a BL-free minibatch
                     policy_loss.backward()
@@ -910,4 +939,6 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
     for k in sums:
         setattr(stats, k, sums[k] / max(counts[k], 1))
+    if bc_count:
+        stats.bc_loss = bc_sum / bc_count
     return stats
