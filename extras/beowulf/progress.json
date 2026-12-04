@@ -300,9 +300,9 @@
   "backlog": [
     {
       "title": "PPO on the deployed policy: factorized low-temperature sampling (build ~ Bernoulli(1-p_noOp), type ~ softmax(logits/tau), location ~ softmax(scores/tau)) in C++ and Python, so the trained policy is (nearly) the one the game plays",
-      "why": "Diagnosis: PPO trains the T=1 sampled policy, the game uses argmax decoding; their quality differs a lot (land 0.67 vs 0.88 at IL init) and PPO's gains mostly close that gap instead of improving the deployed policy. With tau ~0.3 exploration stays around the deployed behaviour, so gains should transfer.",
+      "why": "Diagnosis: PPO trains the T=1 sampled policy, the game uses argmax decoding; their quality differs a lot (land 0.67 vs 0.88 at IL init) and PPO's gains mostly close that gap instead of improving the deployed policy. With tau ~0.3 exploration stays around the deployed behaviour, so gains should transfer. Implemented (commit 785722451, train_ppo.py --policy-temperature). Job ppo-tau03: tau 0.3, from ppof7mil_i60 + supply v3, 60 iters, protocol + long at it30/it60.",
       "effort": "M",
-      "status": "next"
+      "status": "running"
     },
     {
       "title": "PPO with the learned supply decision (Phase B): fine-tune supply net together with BO/BL, from supply v3",
