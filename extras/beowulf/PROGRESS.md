@@ -800,3 +800,12 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   decisive wins as losses, land 0.84), with 100k on par. Not significant (CIs overlap), and it 60
   falls back again, so the gain is fragile (drift after ~30 iterations; in-run eval Φ diff
   −6.2 → −4.6 at it 20, then −7 to −8.5). Replay: `20261204-ppot-i30-long-win` (win at GF 272785).
+- **ppo-tau03 it 30 not confirmed (job `confirm-tau03`).** 128 more 400k games on new seeds (7000,
+  8000) for it 30 and the installed supply3: score 0.41 vs 0.38, land 0.62 vs 0.62, decisive W/L
+  21/36 vs 24/29. Pooled over 192 games: 0.43 [0.36, 0.50] vs 0.39 [0.32, 0.46], land 0.69 vs 0.66,
+  W/L 39/54 vs 33/47: no significant difference. The neighbouring checkpoints are worse on the
+  original seeds (it 20 0.34, it 25 0.36, it 35 0.33, it 60 0.38; it 30 0.45), so the first it 30
+  result was seed luck. Not installed; supply3 stays. Conclusion: matching the training sampling
+  to the deployed decoding was necessary (PPO no longer degrades the policy), but PPO on 100k
+  shaped rewards still doesn't move the long-game result, where Beowulf loses land
+  (land ≈ 0.65 at 400k vs. ≈ 1.0–1.4 at 100k).
