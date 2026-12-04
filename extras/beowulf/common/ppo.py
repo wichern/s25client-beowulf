@@ -194,6 +194,8 @@ class EpisodeResult:
     # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
     # (policy_global, action_mask, action). Not policy samples, so not part of `steps`.
     teacher_steps: List[Tuple[np.ndarray, np.ndarray, int]] = field(default_factory=list)
+    # ModelSupply decisions: (global, action_mask, action (-1 without a supply model), rule label, gf).
+    supply_steps: List[Tuple[np.ndarray, np.ndarray, int, int, int]] = field(default_factory=list)
 
 
 # --- Worker (subprocess) ----------------------------------------------------------------------
@@ -466,12 +468,18 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     settings.saveReplay = False
     settings.supplyGuard = bool(task.get("supply_guard", False))
     settings.expansionGuard = bool(task.get("expansion_guard", False))
+    if task.get("supply_model"):
+        settings.supplyModel = task["supply_model"]
+    settings.recordDecisions = bool(task.get("record_decisions", False))
 
     t_start = time.time()
     rec = env.run_episode(settings, bo_prefix + ".bin", bl_prefix + ".bin", sampling)
     teacher_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
                       int(r.action)) for r in rec.steps if r.teacher]
-    rl_recs = [r for r in rec.steps if not r.teacher]
+    # Supply decisions (kind 2, ModelSupply) are not PPO steps of the BuildOrder/BuildLocation policies.
+    supply_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
+                     int(r.action), int(r.teacher_action), int(r.gf)) for r in rec.steps if r.kind == 2]
+    rl_recs = [r for r in rec.steps if not r.teacher and r.kind != 2]
     steps: List[Step] = []
     type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
     noop = NUM_BUILDORDER_CLASSES - 1
@@ -555,6 +563,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         sites_failed=int(rec.buildingSitesRefunded),
         sites_unconnectable=0,
         teacher_steps=teacher_steps,
+        supply_steps=supply_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
         noop_steps=int(type_counts[noop]),
         type_counts=type_counts,

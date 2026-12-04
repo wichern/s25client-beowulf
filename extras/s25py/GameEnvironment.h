@@ -38,6 +38,11 @@ struct GameSettings
     /// recorded as teacher steps (RecordedStep::teacher).
     bool supplyGuard = false;
     bool expansionGuard = false;
+    /// runEpisode only: learned supply decision model (.bin); empty = none.
+    std::string supplyModel;
+    /// runEpisode only: record decisions even when not sampling (the runtime decoding then records only
+    /// the ModelSupply decisions with their rule labels; BuildOrder/BuildLocation record only when sampling).
+    bool recordDecisions = false;
 };
 
 struct GameEnvironmentImpl;

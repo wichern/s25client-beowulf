@@ -9,6 +9,7 @@
 #include "ai/beowulf/Helper.h"
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/ModelPlacement.h"
+#include "ai/beowulf/ModelSupply.h"
 #include "ai/beowulf/SupplyGuard.h"
 #include "notifications/Subscription.h"
 #include "gameTypes/BuildingType.h"
@@ -73,6 +74,7 @@ public:
     {
         buildOrder_.setSampling(sampling, listener);
         placement_.setSampling(sampling, listener);
+        supply_.setSampling(sampling, listener);
     }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
@@ -86,6 +88,10 @@ public:
     const ModelBuildOrder& getBuildOrder() const { return buildOrder_; }
     const BuildHistory& getBuildHistory() const { return buildHistory_; }
     const ModelPlacement& getPlacement() const { return placement_; }
+    const ModelSupply& getSupply() const { return supply_; }
+    /// Optional learned supply decision (ModelSupply), made in addition to the BuildOrder decision.
+    /// Without it (default) Beowulf behaves as before.
+    bool loadSupplyModel(const boost::filesystem::path& file) { return supply_.load(file); }
 
 protected:
     void onRunGF(unsigned gf) override;
@@ -110,6 +116,7 @@ private:
     ModelBuildOrder buildOrder_;
     BuildHistory buildHistory_;
     ModelPlacement placement_;
+    ModelSupply supply_;
     bool useBuildOrderModel_ = true;
     bool useBuildLocationModel_ = true;
     PlacementScope placementScope_ = PlacementScope::All;

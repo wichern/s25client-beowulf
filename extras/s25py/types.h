@@ -90,7 +90,7 @@ struct StepResult
 /// GameEnvironment::runEpisode.
 struct RecordedStep
 {
-    int kind = 0; ///< 0 = BuildOrder, 1 = BuildLocation
+    int kind = 0; ///< 0 = BuildOrder, 1 = BuildLocation, 2 = Supply (BuildOrder layout)
     unsigned gf = 0;
     std::vector<float> global;     ///< policy input: BuildOrder (196) or BuildLocation (84) global features
     std::vector<float> candidates; ///< BuildLocation: flat [numCandidates * candidateFeatureDim]
@@ -102,6 +102,7 @@ struct RecordedStep
     std::vector<float> valueGlobal;     ///< BuildOrder global (196) of the state, for the value net
     std::vector<float> metrics;         ///< economy metrics of the player at this GF
     std::vector<float> opponentMetrics; ///< economy metrics of the (first) opponent at this GF
+    int teacherAction = -1;             ///< Supply: the SupplyGuard rule's choice (imitation label)
     bool teacher = false; ///< BuildOrder granted by a rule-based guard (imitation target, not a policy sample)
 };
 

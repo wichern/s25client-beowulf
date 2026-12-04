@@ -22,7 +22,8 @@ struct DecisionRecord
     enum class Kind
     {
         BuildOrder,
-        BuildLocation
+        BuildLocation,
+        Supply ///< ModelSupply decision (BuildOrder observation and class layout)
     };
     Kind kind = Kind::BuildOrder;
     unsigned gf = 0;
@@ -38,6 +39,9 @@ struct DecisionRecord
     /// BuildOrder only: the type was granted by a rule-based guard, not sampled from the policy. A
     /// demonstration for imitation (the learner must not treat it as a policy sample).
     bool teacher = false;
+    /// Supply only: the SupplyGuard rule's choice in this state (class index, noOp included), the
+    /// imitation label. `action` is -1 if no supply model is loaded.
+    int teacherAction = -1;
 };
 using DecisionListener = std::function<void(DecisionRecord&&)>;
 

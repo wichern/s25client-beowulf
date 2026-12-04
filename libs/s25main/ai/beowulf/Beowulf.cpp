@@ -48,6 +48,7 @@ Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const A
     buildOrder_.load(getDefaultBuildOrderModelPath());
     placement_.load(getDefaultBuildLocationModelPath());
     buildOrder_.setBuildHistory(&buildHistory_);
+    supply_.setBuildHistory(&buildHistory_);
     subBuildingNotes_ = gwb.getNotifications().subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
         if(note.player != playerId)
             return;
@@ -112,10 +113,18 @@ void Beowulf::onRunGF(const unsigned gf)
         if(const auto forced = supplyGuard_.getForcedBuilding(aii, gf))
         {
             supplyGuard_.noteAttempt(*forced, gf);
+            supply_.noteGranted(*forced, gf);
             buildOrder_.reportTeacher(world, getPlayerId(), gf, *forced, isAllowed);
             buildOrder_.grant(*forced, gf);
             queueJobsFor(*forced);
         }
+    }
+
+    if(const auto supplied = supply_.update(world, aii, gf, buildOrder_.getFeatureVersion(), isAllowed))
+    {
+        supply_.noteGranted(*supplied, gf);
+        buildOrder_.grant(*supplied, gf);
+        queueJobsFor(*supplied);
     }
 
     const auto feasible = [this](BuildingType type) { return this->isFeasible(type); };

@@ -108,6 +108,8 @@ def parse_args() -> argparse.Namespace:
                         help="Passed to beowulf-battle: build order model (.bin) instead of the bundled one")
     parser.add_argument("--beowulf-buildlocation-model", type=Path, default=None,
                         help="Passed to beowulf-battle: build location model (.bin) instead of the bundled one")
+    parser.add_argument("--beowulf-supply-model", type=Path, default=None,
+                        help="Passed to beowulf-battle: learned supply decision model (.bin)")
     return parser.parse_args()
 
 
@@ -191,6 +193,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
             cmd += ["--beowulf-buildorder-model", str(args.beowulf_buildorder_model.resolve())]
         if args.beowulf_buildlocation_model:
             cmd += ["--beowulf-buildlocation-model", str(args.beowulf_buildlocation_model.resolve())]
+        if args.beowulf_supply_model:
+            cmd += ["--beowulf-supply-model", str(args.beowulf_supply_model.resolve())]
         jobs.append((cmd, result_path))
 
     if args.skip_existing:

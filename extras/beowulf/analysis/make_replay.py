@@ -88,7 +88,8 @@ def main() -> int:
                  "beowulf_nocandidate_fallback": "--beowulf-nocandidate-fallback",
                  "beowulf_expansion_guard": "--beowulf-expansion-guard", "beowulf_supply_guard": "--beowulf-supply-guard",
                  "beowulf_buildorder_model": "--beowulf-buildorder-model",
-                 "beowulf_buildlocation_model": "--beowulf-buildlocation-model"}
+                 "beowulf_buildlocation_model": "--beowulf-buildlocation-model",
+                 "beowulf_supply_model": "--beowulf-supply-model"}
     for key, flag in flag_args.items():
         if bargs.get(key) not in (None, "None"):
             cmd += [flag, str(bargs[key])]

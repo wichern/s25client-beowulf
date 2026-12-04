@@ -364,6 +364,8 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
         throw std::runtime_error("Could not load the build location model " + buildLocationModel);
     beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
     beowulfAI->setSupplyGuardEnabled(settings.supplyGuard);
+    if(!settings.supplyModel.empty() && !beowulfAI->loadSupplyModel(settings.supplyModel))
+        throw std::runtime_error("Could not load the supply model " + settings.supplyModel);
     beowulfAI->setExpansionGuardEnabled(settings.expansionGuard);
     // The value input is a BuildOrder observation in the BuildOrder model's layout.
     const beowulf::FeatureVersion valueFeatureVersion = beowulfAI->getBuildOrder().getFeatureVersion();
@@ -375,11 +377,16 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
 
     EpisodeRecord record;
     beowulf::EconomyMetricsTracker metricsTracker(static_cast<unsigned>(playerInfos.size()));
-    if(sampling)
+    if(sampling || settings.recordDecisions)
     {
-        beowulfAI->setTrainingMode(true, [&](beowulf::DecisionRecord&& decision) {
+        beowulfAI->setTrainingMode(sampling, [&](beowulf::DecisionRecord&& decision) {
             RecordedStep step;
-            step.kind = decision.kind == beowulf::DecisionRecord::Kind::BuildOrder ? 0 : 1;
+            switch(decision.kind)
+            {
+                case beowulf::DecisionRecord::Kind::BuildOrder: step.kind = 0; break;
+                case beowulf::DecisionRecord::Kind::BuildLocation: step.kind = 1; break;
+                case beowulf::DecisionRecord::Kind::Supply: step.kind = 2; break;
+            }
             step.gf = decision.gf;
             step.global = std::move(decision.observation.global);
             step.candidates = std::move(decision.observation.candidates);
@@ -388,9 +395,10 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             step.actionMask = std::move(decision.actionMask);
             step.action = decision.action;
             step.teacher = decision.teacher;
+            step.teacherAction = decision.teacherAction;
             step.buildingType = step.kind == 1 ? static_cast<int>(decision.buildingType) : -1;
             // The value input of every step is the BuildOrder global of the current state.
-            step.valueGlobal = step.kind == 0 ? step.global : observeValueGlobal(decision.gf);
+            step.valueGlobal = step.kind != 1 ? step.global : observeValueGlobal(decision.gf);
             metricsTracker.update(world);
             step.metrics = metricsTracker.get(world, me);
             for(unsigned id = 0; id < world.getNumPlayers(); ++id)

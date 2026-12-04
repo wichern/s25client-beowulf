@@ -704,3 +704,12 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   economy chain *into* the single type decision and crowds out expansion. With guards at runtime the
   forced builds come *on top* of the policy's choices — that is why the guards help and imitation
   doesn't. The teacher approach in this form is abandoned.
+- **Learned supply decision (`ModelSupply`).** A second learned decision, made every 250 GF *in
+  addition* to the BuildOrder decision: "which building of the food/beer/iron/weapons/coin chain is
+  missing, if any?" (noOp + 11 supply types, BuildOrder model format and observation). Runtime:
+  argmax, only with `--beowulf-supply-model` (otherwise Beowulf is unchanged). In training mode every
+  decision is reported (`DecisionRecord::Kind::Supply`, `RecordedStep.kind == 2`) with the
+  SupplyGuard rule's choice in that state as `teacherAction`. `train_supply.py` trains it by DAgger:
+  each round plays the installed models in runtime decoding with the previous round's supply model,
+  labels every decision point with the rule, and retrains on all rounds. Job `supply-dagger`: 3 rounds
+  × 48 games at 100k GF, then the protocol (guards off) with the final supply model.
