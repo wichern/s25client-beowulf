@@ -96,13 +96,17 @@ void Beowulf::onRunGF(const unsigned gf)
     const AIInterface& aii = getInterface();
 
     const auto isAllowed = [this, &aii](BuildingType type) {
-        return aii.canBuildBuildingtype(type) && !(expansionGuardEnabled_ && expansionGuard_.isBlocked(aii, type));
+        // The ExpansionGuard's blocking (no watchtower/fortress before the first military building) is a
+        // mask, also used with the learned supply decision (which imitates its forcing part).
+        return aii.canBuildBuildingtype(type)
+               && !((expansionGuardEnabled_ || supply_.isLoaded()) && expansionGuard_.isBlocked(aii, type));
     };
     if(expansionGuardEnabled_)
     {
         if(const auto forced = expansionGuard_.getForcedBuilding(aii, gf))
         {
             expansionGuard_.noteAttempt(gf);
+            supply_.noteGranted(*forced, gf);
             buildOrder_.reportTeacher(world, getPlayerId(), gf, *forced, isAllowed);
             buildOrder_.grant(*forced, gf);
             queueJobsFor(*forced);

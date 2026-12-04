@@ -29,6 +29,7 @@ namespace beowulf {
 /// mask to noOp and the supply types. Runtime: argmax. Training mode: sampled, and every decision is
 /// reported with the SupplyGuard rule's choice in the same state as `teacherAction` (imitation label).
 /// The label is reported even without a loaded model (data collection with the guard).
+/// Before the first military building it imitates the ExpansionGuard instead (Barracks / Guardhouse).
 class ModelSupply
 {
 public:
@@ -38,6 +39,10 @@ public:
     /// rule's retry timers are otherwise invisible to the model. Models trained without them (global dim
     /// of the plain observation) still work.
     static constexpr unsigned NumSupplyTypes = 11;
+    /// Since v3 the timers also cover the cheap military types (Barracks, Guardhouse) of the expansion
+    /// phase: while the player has no military building, the decision may only choose those, imitating
+    /// the ExpansionGuard (a first cheap military building, unless one is already under construction).
+    static constexpr unsigned NumTimerInputs = NumSupplyTypes + 2;
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
@@ -57,8 +62,8 @@ public:
     helpers::OptionalEnum<BuildingType> update(const GameWorld& world, const AIInterface& aii, unsigned gf,
                                                FeatureVersion fallbackVersion,
                                                const std::function<bool(BuildingType)>& isAllowed);
-    /// A supply type was granted at `gf` (by this model or by the SupplyGuard): its retry timer for the
-    /// imitation label starts.
+    /// A type was granted at `gf` (by this model or by a guard): its retry timer for the imitation label
+    /// starts.
     void noteGranted(BuildingType type, unsigned gf);
 
     const helpers::EnumArray<unsigned, BuildingType>& granted() const { return granted_; }

@@ -8,6 +8,7 @@
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/SupplyGuard.h"
 #include "ai/random.h"
+#include "buildings/noBuildingSite.h"
 #include "world/GameWorld.h"
 #include "gameTypes/BuildingCount.h"
 #include "gameData/BuildingProperties.h"
@@ -33,13 +34,32 @@ bool ModelSupply::isSupplyType(BuildingType type)
 
 int ModelSupply::ruleLabel(const AIInterface& aii, unsigned gf, const std::vector<float>& mask) const
 {
-    // Same as SupplyGuard::getForcedBuilding, with this decision's mask and retry timers.
+    const auto retryOver = [&](BuildingType type) {
+        return !everGranted_[type] || gf >= lastGrantGf_[type] + SupplyGuard::RetryIntervalGf;
+    };
     if(aii.getMilitaryBuildings().empty())
+    {
+        // Same as ExpansionGuard::getForcedBuilding: a cheap military building unless one is under way.
+        for(const noBuildingSite* site : aii.getBuildingSites())
+        {
+            const BuildingType type = site->getBuildingType();
+            if(type == BuildingType::Barracks || type == BuildingType::Guardhouse)
+                return static_cast<int>(BuildOrderNoOpIndex);
+        }
+        if(!retryOver(BuildingType::Barracks) || !retryOver(BuildingType::Guardhouse))
+            return static_cast<int>(BuildOrderNoOpIndex);
+        for(const BuildingType type : {BuildingType::Barracks, BuildingType::Guardhouse})
+        {
+            if(mask[static_cast<unsigned>(type)] > 0.5f)
+                return static_cast<int>(type);
+        }
         return static_cast<int>(BuildOrderNoOpIndex);
+    }
+    // Same as SupplyGuard::getForcedBuilding, with this decision's mask and retry timers.
     const BuildingCount counts = aii.gwb.getPlayer(aii.getPlayerId()).getBuildingRegister().getBuildingNums();
     for(const BuildingType type : SupplyGuard::getMissing(counts, gf))
     {
-        if(everGranted_[type] && gf < lastGrantGf_[type] + SupplyGuard::RetryIntervalGf)
+        if(!retryOver(type))
             continue;
         if(mask[static_cast<unsigned>(type)] > 0.5f)
             return static_cast<int>(type);
@@ -62,29 +82,36 @@ helpers::OptionalEnum<BuildingType> ModelSupply::update(const GameWorld& world, 
 
     std::vector<float> mask(BuildOrderNoOpIndex + 1, 0.f);
     mask[BuildOrderNoOpIndex] = 1.f;
-    if(!aii.getMilitaryBuildings().empty())
+    const bool expansionPhase = aii.getMilitaryBuildings().empty();
+    for(unsigned i = 0; i < BuildOrderNoOpIndex; ++i)
     {
-        for(unsigned i = 0; i < BuildOrderNoOpIndex; ++i)
-        {
-            const auto type = static_cast<BuildingType>(i);
-            if(isSupplyType(type) && BuildingProperties::isValid(type) && aii.canBuildBuildingtype(type)
-               && isAllowed(type))
-                mask[i] = 1.f;
-        }
+        const auto type = static_cast<BuildingType>(i);
+        const bool candidate =
+          expansionPhase ? (type == BuildingType::Barracks || type == BuildingType::Guardhouse) : isSupplyType(type);
+        if(candidate && BuildingProperties::isValid(type) && aii.canBuildBuildingtype(type) && isAllowed(type))
+            mask[i] = 1.f;
     }
 
     GameObserver observer(world, aii.getPlayerId(), gf,
                           model_.isLoaded() ? model_.getFeatureVersion() : fallbackVersion);
     observer.setBuildHistory(buildHistory_);
     Observation obs = observer.observeBuildOrder();
-    if(!model_.isLoaded() || model_.getGlobalDim() == obs.global.size() + NumSupplyTypes)
+    const auto timer = [&](BuildingType type) {
+        return everGranted_[type] ?
+                 std::min(1.f, static_cast<float>(gf - lastGrantGf_[type]) / SupplyGuard::RetryIntervalGf) :
+                 1.f;
+    };
+    const size_t plainDim = obs.global.size();
+    if(!model_.isLoaded() || model_.getGlobalDim() == plainDim + NumSupplyTypes
+       || model_.getGlobalDim() == plainDim + NumTimerInputs)
     {
         for(const BuildingType type : supplyTypes())
-        {
-            obs.global.push_back(everGranted_[type] ? std::min(1.f, static_cast<float>(gf - lastGrantGf_[type])
-                                                                      / SupplyGuard::RetryIntervalGf) :
-                                                      1.f);
-        }
+            obs.global.push_back(timer(type));
+    }
+    if(!model_.isLoaded() || model_.getGlobalDim() == plainDim + NumTimerInputs)
+    {
+        obs.global.push_back(timer(BuildingType::Barracks));
+        obs.global.push_back(timer(BuildingType::Guardhouse));
     }
 
     int action = -1;

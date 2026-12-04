@@ -727,3 +727,12 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   on (15/12, land 0.83). Guards on removes the Eigen2 (5 → 0) and Bergruft (7 → 2) defeats; the
   "guards on" run had *both* guards, so the long tests are now repeated with each guard alone
   (job `eval-guards-split`).
+- **Guards split (long tests):** SupplyGuard only 0.38 / land 0.59 / W/L 10/17; ExpansionGuard
+  only 0.33 / 0.55 / 10/22; both 0.47 / 0.83 / 15/12; supply v2 + ExpansionGuard 0.45 / 0.73 /
+  12/15. The learned supply decision (v2: 0.34 / 0.57 / 11/18) matches the SupplyGuard it imitates;
+  the rest of the gap is the ExpansionGuard, which only matters together with the supply chain.
+- **Supply v3:** the learned decision also covers the expansion phase (no military building yet):
+  it may then only choose Barracks/Guardhouse, labelled by the ExpansionGuard rule, with two more
+  timer inputs. The guard's blocking of watchtowers/fortresses before the first military building
+  is kept as a mask whenever a supply model is loaded. 5 DAgger rounds, agreement 0.84. Protocol
+  running (job `supply-dagger3`).
