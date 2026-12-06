@@ -922,3 +922,37 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   TueranTuer 0.73 -> 0.75. The two target maps improve (Feuertaufe land 0.12 -> 0.40), but the protocol
   maps lose 0.06-0.14, so overall worse. Not installed. The feature stays available (V8, tested);
   feature effect and retraining effect are not separated (no V7 control with the same small-map data).
+
+## 2026-12-07 · PPO audit: credit assignment, lambda, frozen build probability
+- **Audit** (`analysis/ppo_audit.py`, job `audit100k`): 120 sampled 100k episodes of the init policy
+  (ppof7mil_i60 + supply4), value nets fitted on half, advantages on the other half. Advantage of
+  BuildOrder *build* vs. *noOp*, paired within (episode, 5k-GF window), in units of the normalized
+  advantage:
+
+  | value net | lambda 0.95 | 0.99 | 0.998 | 1.0 (Monte Carlo) |
+  |---|---|---|---|---|
+  | MC-fitted | -0.051 (t -1.4) | +0.019 | +0.028 | +0.021 (t +1.2) |
+
+  lambda 0.95 minus lambda 1, paired by episode: -0.071 (t -2.3). So the default lambda 0.95 (≈1000 GF
+  credit horizon) systematically credits noOp over building, and the whole build-vs-noOp signal of 60
+  episodes is at t ≈ 1: one iteration of 40-44 episodes carries almost no information about the timing
+  decision. The value context (V(s, type) vs. V(s, none)) cancels in the BuildOrder advantage (zero-GF
+  lambda factor 1), so it is not a bias source.
+- **A/B** (job `audit-ab`, 100k, 6 train maps, 60 iterations from the same init, iteration 60 on the
+  protocol): `--freeze-build-prob 10` (new) trains only the type conditional on building and the
+  location; the build probability stays at the init's.
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) | train-time Phi it1-10 -> it51-60 |
+  |---|---|---|---|---|---|
+  | init (supply4) | 0.51, land 1.04 | **0.69**, land 1.43 | 0.44, W/L 35/52 | 0.39 | |
+  | lambda 0.95 (control) | 0.52, land 1.09 | 0.58, land 1.20 | 0.45, W/L 34/61 | 0.43 | -5.1 -> -6.4 |
+  | lambda 0.998 | 0.48 | 0.60 | 0.35, W/L 30/53 | 0.33 | -5.4 -> -6.1 |
+  | lambda 0.998 + frozen build prob | 0.49 | 0.54 | 0.42, W/L 32/57 | 0.32 | -5.7 -> -4.4 |
+  | same, 160 episodes/iteration | 0.53, land 1.06 | 0.56, land 1.18 | 0.44, W/L 40/60 | 0.39 | **-5.0 -> -3.3**, wins 2.1% -> 3.7% |
+
+  First PPO run that improves its own objective: frozen build probability + 4x batch. But it does
+  not carry over to the protocol: train maps unchanged, held-out drops like in every PPO variant
+  (0.69 -> 0.54-0.60), 400k and small maps unchanged. Nothing installed. Conclusions: (1) the timing
+  decision must not be trained with this signal (frozen build prob, or a far bigger batch); (2) the
+  remaining gap is shaped Phi vs. score plus overfitting to the 6 train maps -- next PPO attempts
+  need a reward closer to the score (land ratio / win) and held-out maps for checkpoint selection.

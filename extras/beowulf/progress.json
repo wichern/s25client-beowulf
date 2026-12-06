@@ -299,6 +299,12 @@
   ],
   "backlog": [
     {
+      "title": "PPO: reward closer to the score + held-out checkpoint selection (after the audit)",
+      "why": "Audit 2026-12-07: with --freeze-build-prob 10 and 160 episodes/iteration PPO finally improves its own shaped objective, but protocol train stays 0.51-0.53 and held-out drops 0.69 -> 0.56 (every PPO variant does this). Try: terminal reward from the land ratio at timeout / win (as the benchmark scores), smaller Phi shaping weight, eval on the 2 held-out maps every 10 iterations and pick the checkpoint by it, more maps in training.",
+      "effort": "M",
+      "status": "next"
+    },
+    {
       "title": "Small maps: Beowulf loses early (small-map score 0.22): diagnose and fix the HQ-attack failure",
       "why": "eval_protocol.sh --small (4 smallest 2-player land maps, 100k, 192 games): 0.22 [0.17,0.28], land 0.45, military 0.38 of AIJH; on Feuertaufe AIJH destroys Beowulf at 37-50k GF in most games. Independent of the early watchtower/fortress mask (off: 0.26). None of the 8 protocol maps is this small, so this weakness was invisible. Replay: .tmp/noteworthy/20261204-small-map-rush-loss. Check: troops at the border/HQ defence settings, military build share early, whether AIJH attacks before Beowulf has soldiers; then include small maps in PPO/IL data and track --small in the protocol. Result: AIJH mirror 0.48, so Beowulf-specific. Cause 1 (TueranTuer/Iceland1): AIJH attack logic attacks a full enemy HQ without strength check; Beowulf drains its HQ and surrenders. Fixed: --beowulf-warehouse-attack-check (default on): small 0.22 -> 0.39 [0.32,0.46], TueranTuer 0.23 -> 0.73, Iceland1 0.44 -> 0.60; protocol and 400k unchanged. Cause 2 (Feuertaufe/ZIMA) see next item.",
       "effort": "M",
@@ -330,9 +336,9 @@
     },
     {
       "title": "Why PPO makes its own objective worse: audit advantages/credit assignment on long episodes (return falls from it1 in ppo-long400k; every PPO run since ppof7mil only drifts)",
-      "why": "In ppo-long400k the mean training return gets worse from the first iterations on, the noOp rate rises and wins fall, i.e. the policy update moves against its own reward. Candidates: value targets/GAE across ~6700 BO decisions per 400k episode (gamma 0.9997 and lambda 0.95 per 50 GF: GAE looks ~1000 GF ahead, the terminal reward reaches the start of a 400k game with weight ~0.09), advantage noise with 44 episodes, the factorized BO log-prob (build/noOp Bernoulli) getting most of the gradient, KL to init too weak. Check: per-decision advantage sign vs. outcome, return of a frozen policy over iterations (noise floor), one run with lambda 0.99 / per-time discount, one with value-free Monte Carlo returns. Do this before any further PPO compute.",
+      "why": "In ppo-long400k the mean training return gets worse from the first iterations on, the noOp rate rises and wins fall, i.e. the policy update moves against its own reward. Candidates: value targets/GAE across ~6700 BO decisions per 400k episode (gamma 0.9997 and lambda 0.95 per 50 GF: GAE looks ~1000 GF ahead, the terminal reward reaches the start of a 400k game with weight ~0.09), advantage noise with 44 episodes, the factorized BO log-prob (build/noOp Bernoulli) getting most of the gradient, KL to init too weak. Check: per-decision advantage sign vs. outcome, return of a frozen policy over iterations (noise floor), one run with lambda 0.99 / per-time discount, one with value-free Monte Carlo returns. Do this before any further PPO compute. Done 2026-12-07 (PROGRESS.md): lambda 0.95 credits noOp over build (paired t -2.3 vs. Monte Carlo); build-vs-noOp signal per 60 episodes only t ~1. --freeze-build-prob + 160 episodes/iteration improves the training objective (Phi -5.0 -> -3.3) but not the protocol; held-out falls in every PPO variant.",
       "effort": "M",
-      "status": "next"
+      "status": "done"
     },
     {
       "title": "PPO on the deployed policy: factorized low-temperature sampling (build ~ Bernoulli(1-p_noOp), type ~ softmax(logits/tau), location ~ softmax(scores/tau)) in C++ and Python, so the trained policy is (nearly) the one the game plays",
