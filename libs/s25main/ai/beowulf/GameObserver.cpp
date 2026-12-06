@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace {
@@ -132,6 +133,8 @@ Observation GameObserver::observeBuildOrder() const
     fillPlayerEconomy(result);
     if(featureVersion_ >= FeatureVersion::V7)
         fillPlayerTrends(result);
+    if(featureVersion_ >= FeatureVersion::V8)
+        fillPlayerMilitarySpace(result);
 
     result.numCandidates = 0;
     result.candidateFeatureDim = 0;
@@ -664,6 +667,22 @@ void GameObserver::fillBuildLocationsCandidateStateV6(Observation& result, const
         result.candidates.push_back(1.f);
         result.candidates.push_back(sum / static_cast<float>(waresNeeded.size()));
     }
+}
+
+void GameObserver::fillPlayerMilitarySpace(Observation& result) const
+{
+    BuildLocations locations(world_, playerId_, false, std::numeric_limits<unsigned>::max());
+    locations.calculateForPlayer(BuildingQuality::Hut, true);
+    unsigned huts = 0, houses = 0, castles = 0;
+    for(const auto& [pt, bq] : locations.getAll())
+    {
+        huts += canUseBq(bq, BuildingQuality::Hut) ? 1 : 0;
+        houses += canUseBq(bq, BuildingQuality::House) ? 1 : 0;
+        castles += canUseBq(bq, BuildingQuality::Castle) ? 1 : 0;
+    }
+    result.global.push_back(normalizeLog(huts, MaxFreeMilitarySpots));
+    result.global.push_back(normalizeLog(houses, MaxFreeMilitarySpots));
+    result.global.push_back(normalizeLog(castles, MaxFreeMilitarySpots));
 }
 
 void GameObserver::fillPlayerTrends(Observation& result) const

@@ -41,6 +41,8 @@ class GameObserver
     static constexpr unsigned MaxLostSpotSize = 20;
     /// Sum over the spots within this radius of the building qualities a building would remove.
     static constexpr unsigned BlockedSpotsRadius = 2;
+    // V8
+    static constexpr unsigned MaxFreeMilitarySpots = 2000;
 
     static constexpr unsigned MaxEarlyGameDurationGf =
       100000; // after this GF, we consider the game to be in the "late" phase
@@ -118,6 +120,10 @@ private:
     void fillPlayerTerritory(Observation& result) const;
     /// V7: production of the last minutes, land/military trends, time since the last order per type.
     void fillPlayerTrends(Observation& result) const;
+    /// V8: free spots for a new military building by size (hut, house, castle): within the search area of
+    /// BuildLocations::calculateForPlayer, not next to another own military building, without road check.
+    /// On small maps the territory fills up with small military buildings and big ones no longer fit.
+    void fillPlayerMilitarySpace(Observation& result) const;
 
     void fillBuildLocationsCandidateState(Observation& result, const MapPoint& pt, BuildingType type) const;
 

@@ -769,9 +769,9 @@ BOOST_FIXTURE_TEST_CASE(FeaturesAreNormalized, BiggerWorldWithGCExecution)
         BOOST_TEST(((value >= 0.f && value <= 1.f) || value == -1.f));
 }
 
-// Feature sets V6/V7: sizes as in extras/beowulf/common/feature_names.py; all values in [0, 1] except the V7
+// Feature sets V6/V7/V8: sizes as in extras/beowulf/common/feature_names.py; all values in [0, 1] except the V7
 // trends (relative changes in [-1, 1]).
-BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7, BiggerWorldWithGCExecution)
+BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7V8, BiggerWorldWithGCExecution)
 {
     BOOST_REQUIRE(BuildingFactory::createBuilding(world, BuildingType::Barracks, hqPos + MapPoint(4, 0), curPlayer,
                                                   Nation::Romans));
@@ -786,7 +786,8 @@ BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7, BiggerWorldWithGCExecution)
         size_t buildOrder, buildLocationGlobal, candidate;
     };
     for(const Expected expected :
-        {Expected{beowulf::FeatureVersion::V6, 199, 82, 18}, Expected{beowulf::FeatureVersion::V7, 256, 82, 21}})
+        {Expected{beowulf::FeatureVersion::V6, 199, 82, 18}, Expected{beowulf::FeatureVersion::V7, 256, 82, 21},
+         Expected{beowulf::FeatureVersion::V8, 259, 82, 21}})
     {
         beowulf::GameObserver observer(world, curPlayer, 1234, expected.version);
         observer.setBuildHistory(&history);
@@ -794,6 +795,15 @@ BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7, BiggerWorldWithGCExecution)
         BOOST_TEST(buildOrder.global.size() == expected.buildOrder);
         for(const float value : buildOrder.global)
             BOOST_TEST((value >= -1.f && value <= 1.f));
+        if(expected.version == beowulf::FeatureVersion::V8)
+        {
+            // Free military spots (hut, house, castle): some around the HQ, fewer the bigger the building.
+            const float huts = buildOrder.global[256], houses = buildOrder.global[257],
+                        castles = buildOrder.global[258];
+            BOOST_TEST(huts > 0.f);
+            BOOST_TEST(houses <= huts);
+            BOOST_TEST(castles <= houses);
+        }
 
         const beowulf::Observation buildLocations = observer.observeBuildLocations(BuildingType::Sawmill);
         BOOST_TEST(buildLocations.global.size() == expected.buildLocationGlobal);

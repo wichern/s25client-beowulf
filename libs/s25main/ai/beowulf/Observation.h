@@ -16,10 +16,11 @@ enum class FeatureVersion : uint32_t
     V5 = 5,
     V6 = 6,
     V7 = 7,
+    V8 = 8,
 };
 constexpr bool isSupportedFeatureVersion(uint32_t version)
 {
-    return version >= static_cast<uint32_t>(FeatureVersion::V5) && version <= static_cast<uint32_t>(FeatureVersion::V7);
+    return version >= static_cast<uint32_t>(FeatureVersion::V5) && version <= static_cast<uint32_t>(FeatureVersion::V8);
 }
 
 /// @brief Observation structure for the game environment.

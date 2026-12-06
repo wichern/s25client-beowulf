@@ -168,7 +168,9 @@ def build_order_names(version: int = 5) -> List[str]:
     """BuildOrder global features of the given FeatureVersion."""
     return (_generic_names(version) + _inventory_names(version) + player_buildings_names()
             + player_territory_names() + _military_names(version) + _economy_names(version)
-            + _trend_names(version))
+            + _trend_names(version)
+            + (["free_military_spots[Hut]", "free_military_spots[House]", "free_military_spots[Castle]"]
+               if version >= 8 else []))
 
 
 def build_location_global_names(version: int = 5) -> List[str]:
