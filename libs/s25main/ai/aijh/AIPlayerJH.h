@@ -17,6 +17,7 @@
 
 class noFlag;
 class noShip;
+class nobBaseMilitary;
 class nobBaseWarehouse;
 namespace AIEvent {
 class Base;
@@ -68,6 +69,10 @@ public:
     virtual MapPoint chooseBuildingPosition(BuildingType /*type*/, MapPoint aijhChoice) { return aijhChoice; }
     /// A building site of `type` at `pt` was ordered.
     virtual void onConstructionOrdered(BuildingType /*type*/, MapPoint /*pt*/) {}
+    /// Whether to attack `target` with `attackersCount` available soldiers of total strength `attackersStrength`
+    /// (sum of HITPOINTS). Default: AIJH's rule (on Hard, only occupied military buildings weaker than that).
+    virtual bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
+                                    unsigned attackersStrength) const;
 
     /// Test whether the player should resign or not
     bool testDefeat();

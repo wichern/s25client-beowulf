@@ -9,6 +9,7 @@
 #include "ILocalGameState.h"
 #include "Replay.h"
 #include "ai/AIPlayer.h"
+#include "notifications/Subscription.h"
 #include "gameTypes/AIInfo.h"
 #include <boost/filesystem.hpp>
 #include <algorithm>
@@ -106,6 +107,11 @@ private:
     std::vector<unsigned> statsGf_;
     /// [step][player][metric]
     std::vector<std::vector<std::vector<float>>> statsSeries_;
+    /// Military diagnostics recorded with the metrics: [step][player][MilitarySeriesNames]
+    std::vector<std::vector<std::array<unsigned, 4>>> militarySeries_;
+    /// Military buildings each player lost (captured or destroyed by the enemy) so far.
+    std::array<unsigned, MAX_PLAYERS> lostMilitaryBuildings_{};
+    Subscription subBuildingNotes_;
 
     unsigned lastReportGf_ = 0;
     std::chrono::steady_clock::time_point gameStartTime_;

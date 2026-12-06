@@ -1603,16 +1603,24 @@ void AIPlayerJH::tryToAttack()
         if(attackersCount == 0)
             continue;
 
-        if((level == AI::Level::Hard) && (target->getGOT() == GO_Type::NobMilitary))
-        {
-            const auto* enemyTarget = static_cast<const nobMilitary*>(target);
-            if(attackersStrength <= enemyTarget->getSoldiersStrength() || enemyTarget->getNumTroops() == 0)
-                continue;
-        }
+        if(!isAttackWorthwhile(*target, attackersCount, attackersStrength))
+            continue;
 
         aii.Attack(dest, attackersCount, true);
         return;
     }
+}
+
+bool AIPlayerJH::isAttackWorthwhile(const nobBaseMilitary& target, unsigned /*attackersCount*/,
+                                    unsigned attackersStrength) const
+{
+    if((level == AI::Level::Hard) && (target.getGOT() == GO_Type::NobMilitary))
+    {
+        const auto& enemyTarget = static_cast<const nobMilitary&>(target);
+        if(attackersStrength <= enemyTarget.getSoldiersStrength() || enemyTarget.getNumTroops() == 0)
+            return false;
+    }
+    return true;
 }
 
 void AIPlayerJH::trySeaAttack()
@@ -1728,7 +1736,7 @@ void AIPlayerJH::trySeaAttack()
                     if(!testseaidswithattackers.empty())
                     {
                         undefendedTargets.push_back(milBld);
-                    }  // else - no attackers - do nothing
+                    } // else - no attackers - do nothing
                 } else // normal target - check is done after random shuffle so we dont have to check every possible
                        // target and instead only enough to get 1 good one
                 {

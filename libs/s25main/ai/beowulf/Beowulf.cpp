@@ -12,6 +12,7 @@
 #include "notifications/BuildingNote.h"
 #include "world/GameWorld.h"
 #include "gameData/BuildingProperties.h"
+#include "gameData/MilitaryConsts.h"
 
 namespace beowulf {
 
@@ -232,6 +233,23 @@ void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint pt)
         buildOrder_.spend(type);
         orderedSites_[pt] = type;
     }
+}
+
+bool Beowulf::isAttackWorthwhile(const nobBaseMilitary& target, const unsigned attackersCount,
+                                 const unsigned attackersStrength) const
+{
+    if(warehouseAttackCheck_)
+    {
+        if(const auto* warehouse = dynamic_cast<const nobBaseWarehouse*>(&target))
+        {
+            unsigned defendersStrength = 0;
+            for(unsigned rank = 0; rank < NUM_SOLDIER_RANKS; ++rank)
+                defendersStrength += HITPOINTS[rank] * warehouse->getNumRealFigures(SOLDIER_JOBS[rank]);
+            if(attackersStrength <= defendersStrength)
+                return false;
+        }
+    }
+    return AIPlayerJH::isAttackWorthwhile(target, attackersCount, attackersStrength);
 }
 
 } // namespace beowulf

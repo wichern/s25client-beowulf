@@ -85,6 +85,10 @@ public:
     /// The ExpansionGuard's mask (no watchtower/fortress before the first military building), active with
     /// the ExpansionGuard or a supply model. On by default; off only for measuring it.
     void setEarlyMilitaryMask(bool enabled) { earlyMilitaryMask_ = enabled; }
+    /// Don't attack an occupied headquarters/harbor/storehouse with less soldier strength than its
+    /// defenders (AIJH checks the strength only for military buildings, so early on small maps it keeps
+    /// sending soldiers against a full enemy HQ until its own HQ is empty). Off by default for now.
+    void setWarehouseAttackCheck(bool enabled) { warehouseAttackCheck_ = enabled; }
 
     bool usesBuildOrderModel() const { return useBuildOrderModel_ && buildOrder_.isLoaded(); }
     bool usesBuildLocationModel() const { return useBuildLocationModel_ && placement_.isLoaded(); }
@@ -104,6 +108,8 @@ protected:
     helpers::OptionalEnum<BuildingType> chooseMilitaryBuildingType(MapPoint pt) override;
     MapPoint chooseBuildingPosition(BuildingType type, MapPoint aijhChoice) override;
     void onConstructionOrdered(BuildingType type, MapPoint pt) override;
+    bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
+                            unsigned attackersStrength) const override;
 
 private:
     /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
@@ -128,6 +134,7 @@ private:
     ExpansionGuard expansionGuard_;
     bool expansionGuardEnabled_ = false;
     bool earlyMilitaryMask_ = true;
+    bool warehouseAttackCheck_ = false;
     SupplyGuard supplyGuard_;
     bool supplyGuardEnabled_ = false;
 };

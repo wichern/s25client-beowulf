@@ -9,10 +9,13 @@
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
 #include "Savegame.h"
+#include "buildings/nobBaseWarehouse.h"
+#include "buildings/nobMilitary.h"
 #include "buildings/nobUsual.h"
 #include "factories/AIFactory.h"
 #include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
+#include "notifications/BuildingNote.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
 #include "gameTypes/MapInfo.h"
@@ -81,6 +84,10 @@ HeadlessGame::HeadlessGame(const GlobalGameSettings& ggs, const bfs::path& map, 
         players_.push_back(AIFactory::create(world_.getPlayer(playerId).aiInfo, playerId, world_));
 
     world_.initAfterLoad();
+    subBuildingNotes_ = world_.getNotifications().subscribe<BuildingNote>([this](const BuildingNote& note) {
+        if(note.type == BuildingNote::Lost && note.player < lostMilitaryBuildings_.size())
+            ++lostMilitaryBuildings_[note.player];
+    });
 }
 
 HeadlessGame::~HeadlessGame()
@@ -165,8 +172,19 @@ void HeadlessGame::updateStats(unsigned gf)
         return;
     statsGf_.push_back(gf);
     auto& step = statsSeries_.emplace_back();
+    auto& milStep = militarySeries_.emplace_back();
     for(unsigned playerId = 0; playerId < world_.getNumPlayers(); ++playerId)
+    {
         step.push_back(metricsTracker_->get(world_, playerId));
+        const auto& buildings = world_.getPlayer(playerId).getBuildingRegister();
+        unsigned troops = 0, stored = 0;
+        for(const nobMilitary* bld : buildings.getMilitaryBuildings())
+            troops += bld->getNumTroops();
+        for(const nobBaseWarehouse* wh : buildings.getStorehouses())
+            stored += wh->getNumSoldiers();
+        milStep.push_back(std::array<unsigned, 4>{static_cast<unsigned>(buildings.getMilitaryBuildings().size()),
+                                                  troops, stored, lostMilitaryBuildings_[playerId]});
+    }
 }
 
 void HeadlessGame::close()
@@ -369,6 +387,17 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
         {
             std::vector<std::string> steps;
             for(const auto& step : statsSeries_)
+                steps.push_back(jsonArray(step.at(i)));
+            out << "      " << jsonArray(steps) << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
+        }
+        out << "    ]\n  }";
+        // "military_series": {"names": [4], "players": [P][T][4]}, same GFs as "series"
+        out << ",\n  \"military_series\": {\n    \"names\": [\"military_buildings\", \"troops_in_military_buildings\", "
+               "\"soldiers_in_storehouses\", \"military_buildings_lost\"],\n    \"players\": [\n";
+        for(unsigned i = 0; i < world_.getNumPlayers(); ++i)
+        {
+            std::vector<std::string> steps;
+            for(const auto& step : militarySeries_)
                 steps.push_back(jsonArray(step.at(i)));
             out << "      " << jsonArray(steps) << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
         }

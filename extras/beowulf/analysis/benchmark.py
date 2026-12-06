@@ -104,6 +104,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--beowulf-supply-guard", choices=["on", "off"], default=None,
                         help="Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain), "
                              "beowulf-battle default: off")
+    parser.add_argument("--beowulf-warehouse-attack-check", choices=["on", "off"], default=None,
+                        help="Beowulf: attack an occupied HQ/harbor/storehouse only with more strength than its "
+                             "defenders, beowulf-battle default: off")
     parser.add_argument("--beowulf-early-military-mask", choices=["on", "off"], default=None,
                         help="Beowulf: no watchtower/fortress before the first military building, beowulf-battle "
                              "default: on")
@@ -215,6 +218,8 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
             cmd += ["--beowulf-expansion-guard", args.beowulf_expansion_guard]
         if args.beowulf_supply_guard:
             cmd += ["--beowulf-supply-guard", args.beowulf_supply_guard]
+        if args.beowulf_warehouse_attack_check:
+            cmd += ["--beowulf-warehouse-attack-check", args.beowulf_warehouse_attack_check]
         if args.beowulf_early_military_mask:
             cmd += ["--beowulf-early-military-mask", args.beowulf_early_military_mask]
         if args.beowulf_buildorder_model:
