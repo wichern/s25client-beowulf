@@ -351,6 +351,16 @@ class PPOConfig:
     # Training-mode sampling (beowulf actor, GameSettings.policyTemperature): 0 = legacy softmax over the
     # allowed classes; T > 0 = factorized sampling close to the runtime decoding (see policy_logp_*).
     policy_temperature: float = 0.0
+    # > 0: no policy gradient for the build/noOp decision (BuildOrder steps contribute their type choice
+    # conditional on building, noOp steps nothing); the build probability is held at the reference
+    # policy's by a Bernoulli KL penalty with this weight. Needs policy_temperature > 0.
+    freeze_build_prob: float = 0.0
+
+
+def log_build_noop(logits: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """(log p(build), log p(noOp)) of the factorized BuildOrder sampling (policy_logp_buildorder, T > 0)."""
+    log_p_noop = torch.log_softmax(logits, dim=-1)[..., NUM_BUILDORDER_CLASSES - 1]
+    return torch.log(torch.clamp(-torch.expm1(log_p_noop), min=1e-30)), log_p_noop
 
 
 @dataclass
@@ -528,6 +538,17 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                      torch.tensor([t[2] for t in teacher], dtype=torch.long, device=dev))
     bc_sum, bc_count = 0.0, 0
 
+    old_log_build: Dict[int, float] = {}
+    if cfg.freeze_build_prob > 0:
+        # log p(build) of the rollout policy (= the policy before this update, see the sanity check below).
+        bo_idx = [i for i, s in enumerate(flat_steps) if s.kind == 0]
+        with torch.no_grad():
+            for start in range(0, len(bo_idx), 8192):
+                part = bo_idx[start:start + 8192]
+                g = torch.from_numpy(np.stack([flat_steps[i].policy_global for i in part]).astype(np.float32)).to(dev)
+                lb, _ = log_build_noop(bo_net(g))
+                old_log_build.update(zip(part, lb.cpu().numpy().tolist()))
+
     first_minibatch_of_run = True
     stop = False
     for epoch in range(cfg.epochs):
@@ -547,16 +568,35 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             sup_mb = [s for s in mb if s.kind == 2] if supply_net is not None else []
 
             new_logps, old_logps, ratios, clip_losses, entropies_bo, entropies_bl, kls = [], [], [], [], [], [], []
+            freeze_terms: List[torch.Tensor] = []
 
             if bo_mb:
                 g, mask, action = (t.to(dev) for t in _stack_buildorder(bo_mb))
-                dist = _masked_buildorder_dist(bo_net, g, mask, cfg.policy_temperature)
+                logits = bo_net(g)
+                dist = torch.distributions.Categorical(logits=policy_logp_buildorder(logits, mask, cfg.policy_temperature))
                 with torch.no_grad():
-                    ref_dist = _masked_buildorder_dist(ref_bo_net, g, mask, cfg.policy_temperature)
+                    ref_logits = ref_bo_net(g)
+                    ref_dist = torch.distributions.Categorical(
+                        logits=policy_logp_buildorder(ref_logits, mask, cfg.policy_temperature))
                 new_logp = dist.log_prob(action)
                 old_logp = torch.tensor([s.old_logp for s in bo_mb], dtype=torch.float32, device=dev)
                 adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 0]]
-                ratio = torch.exp(new_logp - old_logp)
+                if cfg.freeze_build_prob > 0:
+                    # Type choice conditional on building only: noOp steps have ratio 1 and no gradient
+                    # (their clip loss is the constant -adv), build steps drop the log p(build) factor.
+                    log_build, log_noop = log_build_noop(logits)
+                    is_build = action != NUM_BUILDORDER_CLASSES - 1
+                    bo_pos = [i for i, s in enumerate(mb) if s.kind == 0]
+                    old_lb = torch.tensor([old_log_build[int(idx[i])] for i in bo_pos], dtype=torch.float32, device=dev)
+                    log_ratio = torch.where(is_build, (new_logp - log_build) - (old_logp - old_lb),
+                                            torch.zeros_like(new_logp))
+                    ratio = torch.exp(log_ratio)
+                    with torch.no_grad():
+                        ref_lb, ref_ln = log_build_noop(ref_logits)
+                    bern_kl = (torch.exp(ref_ln) * (ref_ln - log_noop) + torch.exp(ref_lb) * (ref_lb - log_build))
+                    freeze_terms.append(bern_kl)
+                else:
+                    ratio = torch.exp(new_logp - old_logp)
                 clipped = torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv
                 clip_loss = -torch.min(ratio * adv, clipped)
                 entropy = dist.entropy()
@@ -645,6 +685,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
             if do_policy_step:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean
+                if freeze_terms:
+                    policy_loss = policy_loss + cfg.freeze_build_prob * torch.cat(freeze_terms).mean()
                 if teacher_t is not None:
                     # Imitation of the guard's forced builds (DAgger with a rule as the expert).
                     pick = torch.randint(0, teacher_t[0].shape[0], (min(cfg.bc_minibatch, teacher_t[0].shape[0]),),

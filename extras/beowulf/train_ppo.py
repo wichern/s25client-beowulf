@@ -200,6 +200,12 @@ def parse_args():
                     help="actor=beowulf: 0 = legacy softmax sampling; T > 0 = factorized sampling close to the "
                          "runtime decoding (build probability as at runtime, type/location/supply from "
                          "softmax(scores / T)); e.g. 0.3")
+    ap.add_argument("--freeze-build-prob", type=float, default=0.0, metavar="COEF",
+                    help="With --policy-temperature > 0: PPO trains only which type is built (conditional on "
+                         "building) and where; the build/noOp decision gets no policy gradient and is held at the "
+                         "initial policy's build probability by a Bernoulli KL penalty with this weight (e.g. 10). "
+                         "The ppo_audit.py advantages of build vs. noOp are below the noise of an iteration and "
+                         "biased towards noOp for lambda < ~0.99 (PROGRESS.md 2026-12-07). Default: 0 = off")
     ap.add_argument("--bc-coef", type=float, default=0.0,
                     help="Weight of the imitation loss on the guard's forced builds (default: 0 = off)")
     ap.add_argument("--teacher-buffer", type=int, default=20000,
@@ -432,6 +438,8 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
 
 def main():
     args = parse_args()
+    if args.freeze_build_prob and args.policy_temperature <= 0:
+        raise SystemExit("--freeze-build-prob needs the factorized sampling (--policy-temperature > 0)")
     set_seed(args.seed)
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -553,7 +561,7 @@ def main():
                     lr_value=args.lr_value, epochs=args.epochs, minibatch=args.minibatch,
                     max_grad_norm=args.max_grad_norm, target_kl=args.target_kl,
                     value_warmup_iters=args.value_warmup_iters, bc_coef=args.bc_coef,
-                    policy_temperature=args.policy_temperature)
+                    policy_temperature=args.policy_temperature, freeze_build_prob=args.freeze_build_prob)
     teacher_buffer: list = []
     guard_rng = np.random.default_rng(args.seed * 7919 + start_iteration)
 
