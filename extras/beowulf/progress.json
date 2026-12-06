@@ -330,7 +330,7 @@
     },
     {
       "title": "Why PPO makes its own objective worse: audit advantages/credit assignment on long episodes (return falls from it1 in ppo-long400k; every PPO run since ppof7mil only drifts)",
-      "why": "In ppo-long400k the mean training return gets worse from the first iterations on, the noOp rate rises and wins fall, i.e. the policy update moves against its own reward. Candidates: value targets/GAE across ~6700 BO decisions per 400k episode (gamma 0.9997, lambda 0.95: GAE sees ~20 decisions, the terminal reward is discounted to ~0.13 at the start), advantage noise with 44 episodes, the factorized BO log-prob (build/noOp Bernoulli) getting most of the gradient, KL to init too weak. Check: per-decision advantage sign vs. outcome, return of a frozen policy over iterations (noise floor), one run with lambda 0.99 / per-time discount, one with value-free Monte Carlo returns. Do this before any further PPO compute.",
+      "why": "In ppo-long400k the mean training return gets worse from the first iterations on, the noOp rate rises and wins fall, i.e. the policy update moves against its own reward. Candidates: value targets/GAE across ~6700 BO decisions per 400k episode (gamma 0.9997 and lambda 0.95 per 50 GF: GAE looks ~1000 GF ahead, the terminal reward reaches the start of a 400k game with weight ~0.09), advantage noise with 44 episodes, the factorized BO log-prob (build/noOp Bernoulli) getting most of the gradient, KL to init too weak. Check: per-decision advantage sign vs. outcome, return of a frozen policy over iterations (noise floor), one run with lambda 0.99 / per-time discount, one with value-free Monte Carlo returns. Do this before any further PPO compute.",
       "effort": "M",
       "status": "next"
     },
