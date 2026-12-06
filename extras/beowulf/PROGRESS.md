@@ -904,3 +904,21 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   unchanged. Benchmarks record the value; `make_replay.py` replays older ones with the check off
   (checked on both variants). Replay: `.tmp/noteworthy/20261206-tueran-win-hq-check` (the seed
   Beowulf lost at 16.2k GF before, now won at 13.8k).
+
+## 2026-12-06 · Small maps part 2: V8 input "free military spots" + small-map training — not adopted
+- New BO feature version V8 (259 inputs): log-normalized count of free military spots per size
+  (hut/house/castle) from `BuildLocations` over the own territory. Build-order IL retrained on the
+  v4 replays + 192 new replays of four further small maps (DICKEGRE, Bergschlumpf, AUG, PikeAndPoke;
+  not in the small eval set), then PPO 60 iterations on the 6 train + 4 small eval maps (job `f8small`,
+  same recipe as ppof7mil, supply4 model, warehouse check on).
+
+  | | 100k train | 100k held-out | 400k (192) | small maps (192) |
+  |---|---|---|---|---|
+  | baseline (supply4 + warehouse check) | 0.51, land 1.04 | 0.69, land 1.43 | 0.44, land 0.69, W/L 35/52 | 0.39, land 0.56 |
+  | f8s it30 | 0.43, land 0.89 | 0.57, land 1.31 | 0.48, land 0.86, W/L 41/44 | 0.33, land 0.57 |
+  | f8s it60 | 0.45, land 0.88 | 0.55, land 1.24 | 0.42, land 0.69, W/L 33/60 | 0.39, land 0.68 |
+
+  Per small map (it60 vs. baseline): Feuertaufe 0.06 -> 0.23, ZIMA 0.15 -> 0.17, Iceland1 0.60 -> 0.42,
+  TueranTuer 0.73 -> 0.75. The two target maps improve (Feuertaufe land 0.12 -> 0.40), but the protocol
+  maps lose 0.06-0.14, so overall worse. Not installed. The feature stays available (V8, tested);
+  feature effect and retraining effect are not separated (no V7 control with the same small-map data).
