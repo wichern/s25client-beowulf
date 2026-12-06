@@ -154,6 +154,13 @@ def parse_args():
     ap.add_argument("--terminal-coef", type=float, default=5.0,
                     help="Weight of the terminal +1/-1 win/loss bonus in the per-step reward "
                          "(default: 5.0)")
+    ap.add_argument("--timeout-land-reward", type=float, default=0.0, metavar="SCALE",
+                    help="actor=beowulf: a game that hits --max-gf ends with the terminal reward "
+                         "tanh(SCALE * log(own land / opponent land)) (times --terminal-coef) instead of a value "
+                         "bootstrap, like the benchmark scores a timeout by the land lead (e.g. 3). Default: 0 = off")
+    ap.add_argument("--shaping-scale", type=float, default=1.0,
+                    help="Factor on the potential Phi (metric weights and --relative-military-coef) of the shaped "
+                         "reward; the terminal rewards stay. Default: 1")
     ap.add_argument("--clip", type=float, default=0.2, help="PPO clip range (default: 0.2)")
     ap.add_argument("--ent-coef", type=float, default=1e-3, help="Entropy bonus coefficient (default: 1e-3)")
     ap.add_argument("--kl-coef", type=float, default=0.02,
@@ -293,12 +300,13 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "norm_gfs": norm_stats.gfs,
         "norm_mean": norm_stats.mean,
         "norm_std": norm_stats.std,
-        "weight_vec": weight_vec,
+        "weight_vec": weight_vec * args.shaping_scale,
         "seed": seed,
         "episode_index": episode_index,
         "policy_mode": policy_mode,
         "failed_site_penalty": args.failed_site_penalty,
-        "relative_military_coef": args.relative_military_coef,
+        "relative_military_coef": args.relative_military_coef * args.shaping_scale,
+        "timeout_land_reward": args.timeout_land_reward,
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
         "supply_guard": supply_guard,
@@ -355,7 +363,7 @@ EVAL_FIELDNAMES = ["iteration", "label", "mode", "map", "episodes", "wins", "los
                    "phi", "phi_se", "opp_phi", "opp_phi_se", "phi_diff", "phi_diff_se",
                    "country", "country_se", "opp_country", "military", "military_se", "opp_military",
                    "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
-                   "mean_sites_unconnectable", "noop_rate", "seconds"]
+                   "mean_sites_unconnectable", "noop_rate", "seconds", "score"]
 
 
 def run_eval(pool, args, policy_states, norm_stats, weight_vec, iteration, label, eval_csv_path):
@@ -403,6 +411,10 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
         "opp_military": _mean_se([_metric(e, "military", True) for e in episodes])[0],
         **{k: v for k, v in episode_diagnostics(episodes).items() if k in EVAL_FIELDNAMES},
         "seconds": seconds,
+        # As analysis/benchmark.py: wins plus timeouts with more land than the opponent.
+        "score": sum(1 for e in episodes if e.won or (e.truncated and not e.terminated
+                                                    and _metric(e, "country") > _metric(e, "country", True)))
+        / max(1, len(episodes)),
     }
     # Per-episode details for offline analysis (e.g. Phi decomposition per metric); per map only.
     if map_name != "ALL":
@@ -427,8 +439,8 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
         if is_new:
             w.writeheader()
         w.writerow(row)
-    print(f"  eval [{label} {mode} {map_name}] {len(episodes)} eps | W/L/T {row['wins']}/{row['losses']}/"
-          f"{row['truncations']} | phi {phi_m:+7.2f}±{phi_se:4.2f} opp {opp_m:+7.2f} "
+    print(f"  eval [{label} {mode} {map_name}] {len(episodes)} eps | score {row['score']:.2f} | W/L/T "
+          f"{row['wins']}/{row['losses']}/{row['truncations']} | phi {phi_m:+7.2f}±{phi_se:4.2f} opp {opp_m:+7.2f} "
           f"diff {diff_m:+7.2f}±{diff_se:4.2f} | country {country_m:6.0f} (opp {row['opp_country']:6.0f}) "
           f"military {military_m:6.1f} (opp {row['opp_military']:6.1f}) | sites q/a/f/u "
           f"{row['mean_sites_queued']:.0f}/{row['mean_sites_added']:.0f}/{row['mean_sites_failed']:.0f}/"

@@ -69,6 +69,14 @@ def relative_military_phi(own: np.ndarray, opponent: Optional[np.ndarray], coef:
     return float(coef * np.clip(np.log((own[m] + 10.0) / (opponent[m] + 10.0)), -2.0, 2.0))
 
 
+def timeout_land_reward(own: np.ndarray, opponent: np.ndarray, scale: float) -> float:
+    """tanh(scale * log(own land / opponent land)) from the "country" metric: +-1 like a win/loss for a
+    clear land lead at the end of a truncated game, ~0 for a draw."""
+    from .metrics import METRIC_NAMES
+    c = METRIC_NAMES.index("country")
+    return float(np.tanh(scale * np.log((own[c] + 1.0) / (opponent[c] + 1.0))))
+
+
 def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
                   norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
                   terminal_coef: float, phi_extra: float = 0.0) -> Tuple[float, float]:
@@ -262,6 +270,13 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
     metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rl_recs]
     final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
+    timeout_land_scale = float(task.get("timeout_land_reward", 0.0))
+    if timeout_land_scale > 0 and bootstrap_global is not None and len(rec.opponent_metrics):
+        # Score-like end of a truncated game (the benchmark counts a timeout as won if ahead on land):
+        # tanh(scale * log(own land / opponent land)) as terminal reward, no value bootstrap.
+        terminal_reward = timeout_land_reward(final_metrics, np.asarray(rec.opponent_metrics, dtype=np.float32),
+                                              timeout_land_scale)
+        bootstrap_global = None
     rel_coef = task.get("relative_military_coef", 0.0)
     opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rl_recs]
     opp_final = np.asarray(rec.opponent_metrics, dtype=np.float32)
