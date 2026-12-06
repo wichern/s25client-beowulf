@@ -87,7 +87,8 @@ public:
     void setEarlyMilitaryMask(bool enabled) { earlyMilitaryMask_ = enabled; }
     /// Don't attack an occupied headquarters/harbor/storehouse with less soldier strength than its
     /// defenders (AIJH checks the strength only for military buildings, so early on small maps it keeps
-    /// sending soldiers against a full enemy HQ until its own HQ is empty). Off by default for now.
+    /// sending soldiers against a full enemy HQ until its own HQ is empty). On by default; small maps
+    /// 0.22 -> 0.39 vs. AIJH, protocol maps unchanged.
     void setWarehouseAttackCheck(bool enabled) { warehouseAttackCheck_ = enabled; }
 
     bool usesBuildOrderModel() const { return useBuildOrderModel_ && buildOrder_.isLoaded(); }
@@ -134,7 +135,7 @@ private:
     ExpansionGuard expansionGuard_;
     bool expansionGuardEnabled_ = false;
     bool earlyMilitaryMask_ = true;
-    bool warehouseAttackCheck_ = false;
+    bool warehouseAttackCheck_ = true;
     SupplyGuard supplyGuard_;
     bool supplyGuardEnabled_ = false;
 };

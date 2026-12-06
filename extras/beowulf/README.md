@@ -37,6 +37,8 @@ is missing (and, before the first military building, a barracks or guardhouse). 
 since supply v4) and replaces both guards; only the
 guard's "no watchtower/fortress before the first military building" stays as a mask.
 `--beowulf-supply-model off` plays without it, `--beowulf-supply-model X.bin` uses another one.
+Attacks are AIJH's, with one difference: Beowulf attacks an occupied HQ/harbor/storehouse only
+with more soldier strength than its defenders (`--beowulf-warehouse-attack-check off` = AIJH's rule).
 The notes on Beowulf's own RoadBuilder/EconomyManager/attack code in [`AGENTS.md`](AGENTS.md)
 describe the architecture before this change. That code is now only used by `extras/s25py`'s
 `PpoPlayer`, which still has to be ported. Progress and measurements: [`PROGRESS.md`](PROGRESS.md).

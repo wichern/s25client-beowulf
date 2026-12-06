@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-04",
+  "updated": "2026-12-06",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
     "land_ratio": 1.0,
     "note": "Held-out score > 0.5 with the 95% CI excluding 0.5, and land ratio at the end > 1.0, on the frozen protocol (analysis/eval_protocol.sh)."
   },
-  "best_variant": "supply4_beowulf",
+  "best_variant": "whattack_beowulf",
   "upstream_base": "upstream/master",
   "phases": [
     {
@@ -299,8 +299,14 @@
   ],
   "backlog": [
     {
-      "title": "Small maps: Beowulf loses early rushes (small-map score 0.22; Feuertaufe 0.06, ZIMA 0.15, TueranTuer 0.23, Iceland1 0.44); diagnose with the replay, then add small maps to training/protocol",
-      "why": "eval_protocol.sh --small (4 smallest 2-player land maps, 100k, 192 games): 0.22 [0.17,0.28], land 0.45, military 0.38 of AIJH; on Feuertaufe AIJH destroys Beowulf at 37-50k GF in most games. Independent of the early watchtower/fortress mask (off: 0.26). None of the 8 protocol maps is this small, so this weakness was invisible. Replay: .tmp/noteworthy/20261204-small-map-rush-loss. Check: troops at the border/HQ defence settings, military build share early, whether AIJH attacks before Beowulf has soldiers; then include small maps in PPO/IL data and track --small in the protocol.",
+      "title": "Small maps: Beowulf loses early (small-map score 0.22): diagnose and fix the HQ-attack failure",
+      "why": "eval_protocol.sh --small (4 smallest 2-player land maps, 100k, 192 games): 0.22 [0.17,0.28], land 0.45, military 0.38 of AIJH; on Feuertaufe AIJH destroys Beowulf at 37-50k GF in most games. Independent of the early watchtower/fortress mask (off: 0.26). None of the 8 protocol maps is this small, so this weakness was invisible. Replay: .tmp/noteworthy/20261204-small-map-rush-loss. Check: troops at the border/HQ defence settings, military build share early, whether AIJH attacks before Beowulf has soldiers; then include small maps in PPO/IL data and track --small in the protocol. Result: AIJH mirror 0.48, so Beowulf-specific. Cause 1 (TueranTuer/Iceland1): AIJH attack logic attacks a full enemy HQ without strength check; Beowulf drains its HQ and surrenders. Fixed: --beowulf-warehouse-attack-check (default on): small 0.22 -> 0.39 [0.32,0.46], TueranTuer 0.23 -> 0.73, Iceland1 0.44 -> 0.60; protocol and 400k unchanged. Cause 2 (Feuertaufe/ZIMA) see next item.",
+      "effort": "M",
+      "status": "done"
+    },
+    {
+      "title": "Small maps part 2: military tokens expire on Feuertaufe/ZIMA (location model has no candidate where AIJH finds a spot); train BL (and BO) with small maps, or a map-aware fallback",
+      "why": "Feuertaufe 0.06, ZIMA 0.15 after the warehouse check. Guardhouse tokens 51 granted / 13 built, no candidate 25 times; fortress 14 / 1.7. Half the troops of AIJH at the border, 3x buildings lost, weapons later. --beowulf-nocandidate-fallback on: Feuertaufe 0.04 -> 0.25 (24 games) but worse on the protocol maps (2026-11-30). Learned fix preferred: small maps in IL/DAgger data and PPO maps, plus eval_protocol.sh --small in every evaluation.",
       "effort": "M",
       "status": "next"
     },

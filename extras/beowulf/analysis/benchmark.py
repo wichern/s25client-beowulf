@@ -106,7 +106,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                              "beowulf-battle default: off")
     parser.add_argument("--beowulf-warehouse-attack-check", choices=["on", "off"], default=None,
                         help="Beowulf: attack an occupied HQ/harbor/storehouse only with more strength than its "
-                             "defenders, beowulf-battle default: off")
+                             "defenders, beowulf-battle default: on (benchmarks before 2026-12-06 played without it)")
     parser.add_argument("--beowulf-early-military-mask", choices=["on", "off"], default=None,
                         help="Beowulf: no watchtower/fortress before the first military building, beowulf-battle "
                              "default: on")
@@ -160,6 +160,8 @@ def recorded_args(args: argparse.Namespace) -> dict:
     """benchmark_args.json: what was benchmarked. With the bundled supply model, also which one (its
     file changes when a new model is installed; make_replay.py restores it from git)."""
     data = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
+    # Recorded explicitly: make_replay.py treats a missing value as "off" (older benchmarks).
+    data["beowulf_warehouse_attack_check"] = args.beowulf_warehouse_attack_check or "on"
     if args.beowulf_supply_model == "bundled" and BUNDLED_SUPPLY_MODEL.exists():
         data["bundled_supply_model_sha"] = file_sha(BUNDLED_SUPPLY_MODEL)
     return data

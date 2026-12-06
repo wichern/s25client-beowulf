@@ -874,3 +874,33 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   small maps regardless of the mask** (Feuertaufe 0.06, ZIMA 0.15, TueranTuer 0.23, Iceland1 0.44);
   on Feuertaufe AIJH destroys it at 37-50k GF in most games. Replay:
   `.tmp/noteworthy/20261204-small-map-rush-loss`.
+
+## 2026-12-06 · Small maps: attacks on a full HQ
+
+- **AIJH mirror on the four small maps is balanced** (0.48 [0.41, 0.55]), so Beowulf's 0.22 is its
+  own weakness. Two failure modes, found with a new `military_series` in the battle result JSON
+  (military buildings, their troops, soldiers in storehouses, buildings lost):
+  1. **TueranTuer / Iceland1: Beowulf burns its HQ soldiers on the enemy HQ.** Losing all storehouses
+     means surrender (AIJH's testDefeat). Beowulf's HQ is empty at ~10k GF, AIJH's keeps 8-15; then
+     AIJH takes Beowulf's HQ (19 of 24 TueranTuer games lost at 12-19k GF while ahead on land).
+     AIJH's `tryToAttack` compares soldier strength only for military-building targets, so an HQ
+     with ~50 defenders is attacked as well; Beowulf expands faster towards the enemy, gets into
+     range first and loses the war of attrition.
+  2. **Feuertaufe / ZIMA: military build tokens expire.** Same number of military buildings as AIJH,
+     half the troops (14 vs. 28 at 30k GF), 3x the buildings lost. Guardhouse tokens: 51 granted, 13
+     built, 25 times the location model had no candidate where AIJH's search found a spot; fortress
+     14 granted, 1.7 built. `--beowulf-nocandidate-fallback on`: Feuertaufe 0.04 -> 0.25 (24 games),
+     but it lost more games on the protocol maps on 2026-11-30.
+- **Fix for 1, on by default:** virtual hook `AIPlayerJH::isAttackWorthwhile` (default = AIJH's own
+  rule; AIJH games bit-identical, 48/48 checked), Beowulf additionally requires more strength than an
+  occupied storehouse's soldiers (`--beowulf-warehouse-attack-check`, default on):
+
+  | | 100k train | 100k held-out | 400k (192) | small maps (192) |
+  |---|---|---|---|---|
+  | before (supply4) | 0.51, land 1.04 | 0.69, land 1.43 | 0.44, land 0.69, W/L 35/52 | 0.22 [0.17, 0.28], land 0.45 |
+  | warehouse check | 0.51, land 1.05 | 0.69, land 1.42 | 0.44, land 0.69, W/L 35/52 | **0.39 [0.32, 0.46]**, land 0.56 |
+
+  Per small map: TueranTuer 0.23 -> 0.73, Iceland1 0.44 -> 0.60, Feuertaufe 0.06 and ZIMA 0.15
+  unchanged. Benchmarks record the value; `make_replay.py` replays older ones with the check off
+  (checked on both variants). Replay: `.tmp/noteworthy/20261206-tueran-win-hq-check` (the seed
+  Beowulf lost at 16.2k GF before, now won at 13.8k).
