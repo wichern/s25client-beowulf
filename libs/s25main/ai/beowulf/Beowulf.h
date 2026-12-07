@@ -90,6 +90,8 @@ public:
     /// sending soldiers against a full enemy HQ until its own HQ is empty). On by default; small maps
     /// 0.22 -> 0.39 vs. AIJH, protocol maps unchanged.
     void setWarehouseAttackCheck(bool enabled) { warehouseAttackCheck_ = enabled; }
+    /// Location feature military_land_gain counts only usable land, no water (default on).
+    void setUsableLandGain(bool enabled) { placement_.setUsableLandGain(enabled); }
 
     bool usesBuildOrderModel() const { return useBuildOrderModel_ && buildOrder_.isLoaded(); }
     bool usesBuildLocationModel() const { return useBuildLocationModel_ && placement_.isLoaded(); }

@@ -22,6 +22,7 @@
 #include "network/GameMessage_Chat.h"
 #include "notifications/BuildingNote.h"
 #include "worldFixtures/WorldWithGCExecution.h"
+#include "worldFixtures/terrainHelpers.h"
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noGranite.h"
 #include "nodeObjs/noTree.h"
@@ -771,6 +772,29 @@ BOOST_FIXTURE_TEST_CASE(FeaturesAreNormalized, BiggerWorldWithGCExecution)
 
 // Feature sets V6/V7/V8: sizes as in extras/beowulf/common/feature_names.py; all values in [0, 1] except the V7
 // trends (relative changes in [-1, 1]).
+BOOST_FIXTURE_TEST_CASE(UsableLandLeavesOutWater, BiggerWorldWithGCExecution)
+{
+    const unsigned before = beowulf::GameObserver::countUsableLand(world, curPlayer);
+    BOOST_TEST(before > 0u);
+    // Water on all triangles of the nodes within radius 2 of an owned point: the inner nodes are surrounded
+    // by water only and no longer count; the outer ring still touches land.
+    const MapPoint lakeCenter = hqPos + MapPoint(5, 2);
+    BOOST_TEST_REQUIRE(world.getNode(lakeCenter).owner == curPlayer + 1);
+    const auto water = getWaterTerrain(world.getDescription());
+    for(const MapPoint pt : world.getPointsInRadiusWithCenter(lakeCenter, 2))
+    {
+        BOOST_TEST_REQUIRE(world.getNode(pt).owner == curPlayer + 1);
+        world.getNodeWriteable(pt).t1 = world.getNodeWriteable(pt).t2 = water;
+    }
+    BOOST_TEST(!beowulf::GameObserver::isUsableLand(world, lakeCenter));
+    unsigned lake = 0;
+    for(const MapPoint pt : world.getPointsInRadiusWithCenter(lakeCenter, 2))
+        lake += beowulf::GameObserver::isUsableLand(world, pt) ? 0u : 1u;
+    BOOST_TEST(lake >= 1u);
+    BOOST_TEST(lake < 19u); // the outer ring touches land
+    BOOST_TEST(beowulf::GameObserver::countUsableLand(world, curPlayer) == before - lake);
+}
+
 BOOST_FIXTURE_TEST_CASE(FeatureVersionsV6V7V8, BiggerWorldWithGCExecution)
 {
     BOOST_REQUIRE(BuildingFactory::createBuilding(world, BuildingType::Barracks, hqPos + MapPoint(4, 0), curPlayer,

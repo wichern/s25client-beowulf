@@ -119,6 +119,8 @@ struct EpisodeRecord
     std::vector<float> finalMetrics;
     std::vector<float> finalGlobal; ///< BuildOrder global at the end (value bootstrap)
     std::vector<float> opponentMetrics;
+    unsigned usableLand = 0;         ///< owned land without water/impassable terrain at the end
+    unsigned opponentUsableLand = 0; ///< same for the (first) opponent
     unsigned buildingSitesOrdered = 0; ///< build tokens spent
     unsigned buildingSitesRefunded = 0;
 };

@@ -8,6 +8,7 @@
 #include "GamePlayer.h"
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
+#include "ai/beowulf/GameObserver.h"
 #include "Savegame.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
@@ -372,7 +373,9 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
             out << (first ? "" : ", ") << '"' << statisticName(stat) << "\": " << player.getStatisticCurrentValue(stat);
             first = false;
         }
-        out << "}, " << playerDetailsJson(player) << "}" << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
+        // Owned land without water/impassable terrain (the Country statistic counts every owned node).
+        out << "}, \"usable_land\": " << beowulf::GameObserver::countUsableLand(world_, i) << ", "
+            << playerDetailsJson(player) << "}" << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
     }
     out << "  ]";
     if(!statsGf_.empty())

@@ -158,6 +158,9 @@ def parse_args():
                     help="actor=beowulf: a game that hits --max-gf ends with the terminal reward "
                          "tanh(SCALE * log(own land / opponent land)) (times --terminal-coef) instead of a value "
                          "bootstrap, like the benchmark scores a timeout by the land lead (e.g. 3). Default: 0 = off")
+    ap.add_argument("--timeout-land-metric", choices=["usable", "country"], default="usable",
+                    help="Land of --timeout-land-reward: usable (default; without water and impassable terrain) or "
+                         "country (the engine's land statistic, which counts owned water too)")
     ap.add_argument("--shaping-scale", type=float, default=1.0,
                     help="Factor on the potential Phi (metric weights and --relative-military-coef) of the shaped "
                          "reward; the terminal rewards stay. Default: 1")
@@ -307,6 +310,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "failed_site_penalty": args.failed_site_penalty,
         "relative_military_coef": args.relative_military_coef * args.shaping_scale,
         "timeout_land_reward": args.timeout_land_reward,
+        "timeout_land_metric": args.timeout_land_metric,
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
         "supply_guard": supply_guard,
@@ -363,7 +367,7 @@ EVAL_FIELDNAMES = ["iteration", "label", "mode", "map", "episodes", "wins", "los
                    "phi", "phi_se", "opp_phi", "opp_phi_se", "phi_diff", "phi_diff_se",
                    "country", "country_se", "opp_country", "military", "military_se", "opp_military",
                    "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
-                   "mean_sites_unconnectable", "noop_rate", "seconds", "score"]
+                   "mean_sites_unconnectable", "noop_rate", "seconds", "score", "usable_score", "usable_land_ratio"]
 
 
 def run_eval(pool, args, policy_states, norm_stats, weight_vec, iteration, label, eval_csv_path):
@@ -415,6 +419,11 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
         "score": sum(1 for e in episodes if e.won or (e.truncated and not e.terminated
                                                     and _metric(e, "country") > _metric(e, "country", True)))
         / max(1, len(episodes)),
+        # The same with usable land (no water) as the timeout criterion, and the mean usable-land ratio.
+        "usable_score": sum(1 for e in episodes if e.won or (e.truncated and not e.terminated
+                                                           and e.usable_land > e.opponent_usable_land))
+        / max(1, len(episodes)),
+        "usable_land_ratio": float(np.mean([(e.usable_land + 1.0) / (e.opponent_usable_land + 1.0) for e in episodes])),
     }
     # Per-episode details for offline analysis (e.g. Phi decomposition per metric); per map only.
     if map_name != "ALL":
@@ -439,7 +448,8 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
         if is_new:
             w.writeheader()
         w.writerow(row)
-    print(f"  eval [{label} {mode} {map_name}] {len(episodes)} eps | score {row['score']:.2f} | W/L/T "
+    print(f"  eval [{label} {mode} {map_name}] {len(episodes)} eps | score {row['score']:.2f} "
+          f"(usable {row['usable_score']:.2f}, land {row['usable_land_ratio']:.2f}) | W/L/T "
           f"{row['wins']}/{row['losses']}/{row['truncations']} | phi {phi_m:+7.2f}±{phi_se:4.2f} opp {opp_m:+7.2f} "
           f"diff {diff_m:+7.2f}±{diff_se:4.2f} | country {country_m:6.0f} (opp {row['opp_country']:6.0f}) "
           f"military {military_m:6.1f} (opp {row['opp_military']:6.1f}) | sites q/a/f/u "

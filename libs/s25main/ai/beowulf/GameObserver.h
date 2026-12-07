@@ -94,6 +94,14 @@ public:
                  FeatureVersion featureVersion = FeatureVersion::V5);
 
     FeatureVersion getFeatureVersion() const { return featureVersion_; }
+    /// Land a player can use: a node with at least one walkable terrain around it (not water, lava or
+    /// impassable snow). The engine's land statistic (Country) counts every owned node, water included.
+    static bool isUsableLand(const GameWorld& world, const MapPoint& pt);
+    /// Owned usable land (isUsableLand) of `playerId`.
+    static unsigned countUsableLand(const GameWorld& world, unsigned playerId);
+    /// Candidate feature military_land_gain counts only usable land (default; off = every node, as
+    /// before 2026-12-07, so that older games replay identically).
+    void setUsableLandGain(bool usable) { usableLandGain_ = usable; }
     /// Build history of the observed player (V7 "time since last order"); without one every type counts
     /// as never ordered.
     void setBuildHistory(const BuildHistory* history) { buildHistory_ = history; }
@@ -159,6 +167,7 @@ private:
     /// Share of the points within a military building's radius around pt not owned by us yet, i.e.
     /// the land it would conquer (0 for non-military types).
     float militaryLandGain(const MapPoint& pt, BuildingType type) const;
+    bool usableLandGain_ = true;
 
     /// Per-node facts used by the candidate features, computed on first use. Candidates lie close to
     /// each other, so their surroundings overlap a lot; this observer only lives for one observation.

@@ -112,6 +112,14 @@ def land_ratio(rows):
     return sum(r["land_a"] for r in rows) / max(sum(r["land_b"] for r in rows), 1)
 
 
+def usable_land_ratio(rows):
+    """land_ratio without water (only games whose result has usable_land)."""
+    rows = [r for r in rows if r.get("usable_a") is not None]
+    if not rows:
+        return math.nan
+    return sum(r["usable_a"] for r in rows) / max(sum(r["usable_b"] for r in rows), 1)
+
+
 def load_variant(vdir: Path):
     meta = read_json(vdir / "variant.json") or {"variant": vdir.name}
     train = {map_name(m) for m in meta.get("train_maps", [])}
@@ -128,7 +136,9 @@ def load_variant(vdir: Path):
             ca, cb = a["stats"].get("country", 0), b["stats"].get("country", 0)
             row = {"score": game_outcome(g, a["id"]), "land_a": ca, "land_b": cb,
                    "a_military": a["stats"].get("military", 0), "b_military": b["stats"].get("military", 0),
-                   "gf": g.get("gf", 0)}
+                   "gf": g.get("gf", 0),
+                   # Land without water (result JSONs since 2026-12-07); None for older games.
+                   "usable_a": a.get("usable_land"), "usable_b": b.get("usable_land")}
             for side, p in (("a", a), ("b", b)):
                 if "buildings" in p:
                     for idx, name in enumerate(ALL_BUILDING_TYPES):

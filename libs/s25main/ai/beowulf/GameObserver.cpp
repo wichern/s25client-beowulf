@@ -33,6 +33,7 @@
 #include "gameData/GameConsts.h"
 #include "gameData/JobConsts.h"
 #include "gameData/MapConsts.h"
+#include "gameData/TerrainDesc.h"
 #include "gameData/ShieldConsts.h"
 
 #include "GamePlayer.h"
@@ -886,10 +887,27 @@ float GameObserver::militaryLandGain(const MapPoint& pt, BuildingType type) cons
     unsigned notOwned = 0;
     for(const MapPoint& curPt : points)
     {
-        if(world_.getNode(curPt).owner != playerOwner)
+        if(world_.getNode(curPt).owner != playerOwner && (!usableLandGain_ || isUsableLand(world_, curPt)))
             ++notOwned;
     }
     return points.empty() ? 0.f : static_cast<float>(notOwned) / static_cast<float>(points.size());
+}
+
+bool GameObserver::isUsableLand(const GameWorld& world, const MapPoint& pt)
+{
+    return world.hasTerrain(pt, [](const TerrainDesc& desc) { return desc.is(ETerrain::Walkable); });
+}
+
+unsigned GameObserver::countUsableLand(const GameWorld& world, unsigned playerId)
+{
+    const auto owner = static_cast<uint8_t>(playerId + 1);
+    unsigned count = 0;
+    RTTR_FOREACH_PT(MapPoint, world.getSize())
+    {
+        if(world.getNode(pt).owner == owner && isUsableLand(world, pt))
+            ++count;
+    }
+    return count;
 }
 
 float GameObserver::normalizeLog(unsigned value, unsigned max)

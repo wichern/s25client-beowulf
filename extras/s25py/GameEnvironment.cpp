@@ -455,12 +455,14 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     record.gf = em.getCurrentGF();
     metricsTracker.update(world);
     record.finalMetrics = metricsTracker.get(world, me);
+    record.usableLand = beowulf::GameObserver::countUsableLand(world, me);
     record.finalGlobal = observeValueGlobal(record.gf);
     for(unsigned id = 0; id < world.getNumPlayers(); ++id)
     {
         if(id != me)
         {
             record.opponentMetrics = metricsTracker.get(world, id);
+            record.opponentUsableLand = beowulf::GameObserver::countUsableLand(world, id);
             break;
         }
     }

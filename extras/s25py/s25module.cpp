@@ -198,6 +198,8 @@ PYBIND11_MODULE(s25py, m)
       .def_readonly("final_metrics", &EpisodeRecord::finalMetrics)
       .def_readonly("final_global", &EpisodeRecord::finalGlobal)
       .def_readonly("opponent_metrics", &EpisodeRecord::opponentMetrics)
+      .def_readonly("usable_land", &EpisodeRecord::usableLand)
+      .def_readonly("opponent_usable_land", &EpisodeRecord::opponentUsableLand)
       .def_readonly("buildingSitesOrdered", &EpisodeRecord::buildingSitesOrdered)
       .def_readonly("buildingSitesRefunded", &EpisodeRecord::buildingSitesRefunded);
 

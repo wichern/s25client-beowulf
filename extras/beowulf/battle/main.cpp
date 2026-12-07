@@ -115,6 +115,7 @@ int main(int argc, char** argv)
         ("beowulf-expansion-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on | off (default)")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
         ("beowulf-warehouse-attack-check", po::value<std::string>()->default_value("on"),"Beowulf: attack an occupied HQ/harbor/storehouse only with more soldier strength than its defenders: on (default) | off")
+        ("beowulf-usable-land-gain", po::value<std::string>()->default_value("on"),"Beowulf: location feature military_land_gain counts only usable land, no water: on (default) | off (before 2026-12-07)")
         ("beowulf-early-military-mask", po::value<std::string>()->default_value("on"),"Beowulf: no watchtower/fortress before the first military building (with a supply model or the ExpansionGuard): on (default) | off")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
         ("beowulf-buildlocation-model", po::value<std::string>(),"Beowulf: build location model (.bin) instead of the bundled one (optional)")
@@ -241,13 +242,15 @@ int main(int argc, char** argv)
         const auto supplyGuard = options["beowulf-supply-guard"].as<std::string>();
         const auto earlyMilitaryMask = options["beowulf-early-military-mask"].as<std::string>();
         const auto warehouseAttackCheck = options["beowulf-warehouse-attack-check"].as<std::string>();
+        const auto usableLandGain = options["beowulf-usable-land-gain"].as<std::string>();
         if((buildOrder != "model" && buildOrder != "aijh") || (buildLocation != "model" && buildLocation != "aijh")
            || (expansionGuard != "on" && expansionGuard != "off") || (supplyGuard != "on" && supplyGuard != "off")
            || (earlyMilitaryMask != "on" && earlyMilitaryMask != "off")
-           || (warehouseAttackCheck != "on" && warehouseAttackCheck != "off"))
+           || (warehouseAttackCheck != "on" && warehouseAttackCheck != "off")
+           || (usableLandGain != "on" && usableLandGain != "off"))
         {
             bnw::cerr << "Invalid --beowulf-buildorder, --beowulf-buildlocation, --beowulf-expansion-guard, "
-                         "--beowulf-supply-guard, --beowulf-early-military-mask or --beowulf-warehouse-attack-check value"
+                         "--beowulf-supply-guard, --beowulf-early-military-mask, --beowulf-warehouse-attack-check or --beowulf-usable-land-gain value"
                       << std::endl;
             return 1;
         }
@@ -276,6 +279,7 @@ int main(int argc, char** argv)
                 beowulfAI->setSupplyGuardEnabled(supplyGuard == "on");
                 beowulfAI->setEarlyMilitaryMask(earlyMilitaryMask == "on");
                 beowulfAI->setWarehouseAttackCheck(warehouseAttackCheck == "on");
+                beowulfAI->setUsableLandGain(usableLandGain == "on");
                 if(options.count("beowulf-buildorder-model")
                    && !beowulfAI->loadBuildOrderModel(
                      RTTRCONFIG.expandPath(options["beowulf-buildorder-model"].as<std::string>())))

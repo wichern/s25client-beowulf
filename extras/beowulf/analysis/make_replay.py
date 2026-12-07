@@ -120,10 +120,14 @@ def main() -> int:
                  "beowulf_buildlocation_model": "--beowulf-buildlocation-model",
                  "beowulf_supply_model": "--beowulf-supply-model",
                  "beowulf_early_military_mask": "--beowulf-early-military-mask",
-                 "beowulf_warehouse_attack_check": "--beowulf-warehouse-attack-check"}
+                 "beowulf_warehouse_attack_check": "--beowulf-warehouse-attack-check",
+                 "beowulf_usable_land_gain": "--beowulf-usable-land-gain"}
     # The warehouse attack check is on by default since 2026-12-06; older benchmarks played without it.
     if bargs.get("beowulf_warehouse_attack_check") in (None, "None"):
         bargs = dict(bargs, beowulf_warehouse_attack_check="off")
+    # Water no longer counts in the land-gain feature since 2026-12-07.
+    if bargs.get("beowulf_usable_land_gain") in (None, "None"):
+        bargs = dict(bargs, beowulf_usable_land_gain="off")
     # Benchmarks from before the supply model was bundled recorded no beowulf_supply_model and played
     # without one; newer ones record "bundled" (= no flag).
     if bargs.get("beowulf_supply_model") in (None, "None"):

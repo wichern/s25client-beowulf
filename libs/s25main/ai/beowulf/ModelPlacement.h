@@ -45,6 +45,8 @@ public:
     /// std::nullopt if the model can't decide at all (e.g. its input dimensions don't match the
     /// observation), so the caller can fall back to another placement instead of building nothing.
     std::optional<MapPoint> select(const GameWorld& world, unsigned char playerId, BuildingType type);
+    /// See GameObserver::setUsableLandGain.
+    void setUsableLandGain(bool usable) { usableLandGain_ = usable; }
 
     /// How often select() found a spot / had none (then the caller builds nothing there).
     unsigned numSelected() const { return numSelected_; }
@@ -62,6 +64,7 @@ private:
     BuildLocationModel model_;
     std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by select()
     bool sampling_ = false;
+    bool usableLandGain_ = true;
     float policyTemperature_ = 0.f;
     DecisionListener listener_;
     unsigned numSelected_ = 0;

@@ -19,7 +19,8 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
       std::remove_if(recent_.begin(), recent_.end(), [gf](const auto& entry) { return entry.second + PendingGf < gf; }),
       recent_.end());
 
-    const GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    observer.setUsableLandGain(usableLandGain_);
     std::vector<MapPoint> candidatePoints;
     const Observation obs = observer.observeBuildLocations(type, &candidatePoints);
     if(candidatePoints.empty())

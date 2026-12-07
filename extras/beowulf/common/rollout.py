@@ -138,6 +138,8 @@ class EpisodeResult:
     type_counts: Optional[np.ndarray] = None  # [NUM_BUILDORDER_CLASSES], chosen BO actions
     opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
     opponent_final_phi: float = 0.0
+    usable_land: int = 0  # owned land without water at the end (beowulf actor only)
+    opponent_usable_land: int = 0
     # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
     # (policy_global, action_mask, action). Not policy samples, so not part of `steps`.
     teacher_steps: List[Tuple[np.ndarray, np.ndarray, int]] = field(default_factory=list)
@@ -271,11 +273,16 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rl_recs]
     final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
     timeout_land_scale = float(task.get("timeout_land_reward", 0.0))
+    usable_land, opponent_usable_land = int(getattr(rec, "usable_land", 0)), int(getattr(rec, "opponent_usable_land", 0))
     if timeout_land_scale > 0 and bootstrap_global is not None and len(rec.opponent_metrics):
         # Score-like end of a truncated game (the benchmark counts a timeout as won if ahead on land):
-        # tanh(scale * log(own land / opponent land)) as terminal reward, no value bootstrap.
-        terminal_reward = timeout_land_reward(final_metrics, np.asarray(rec.opponent_metrics, dtype=np.float32),
-                                              timeout_land_scale)
+        # tanh(scale * log(own land / opponent land)) as terminal reward, no value bootstrap. "usable" land
+        # leaves out water (the engine's land statistic counts it, so claiming a lake would pay).
+        if task.get("timeout_land_metric", "country") == "usable":
+            terminal_reward = float(np.tanh(timeout_land_scale * np.log((usable_land + 1.0) / (opponent_usable_land + 1.0))))
+        else:
+            terminal_reward = timeout_land_reward(final_metrics, np.asarray(rec.opponent_metrics, dtype=np.float32),
+                                                  timeout_land_scale)
         bootstrap_global = None
     rel_coef = task.get("relative_military_coef", 0.0)
     opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rl_recs]
@@ -318,6 +325,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         sites_added=int(rec.buildingSitesOrdered),
         sites_failed=int(rec.buildingSitesRefunded),
         sites_unconnectable=0,
+        usable_land=usable_land,
+        opponent_usable_land=opponent_usable_land,
         teacher_steps=teacher_steps,
         supply_steps=supply_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
