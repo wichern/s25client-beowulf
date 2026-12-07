@@ -1013,3 +1013,34 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   costs 0.06-0.16 (distribution shift of the location model); 60 PPO iterations don't recover it.
   So the default stays **off** (all current models; old games replay identically, checked on the
   Suempfe replay game). A usable-land model needs IL data regenerated with the feature on, then PPO.
+
+## 2026-12-08 · Human replays from GitHub issues: not usable for training
+- 28 replays (26 unique) the user collected from RTTR GitHub issue attachments (.tmp/human/raw,
+  sources in Fundstellen.csv). `replay-data-extraction` got `--stop-at-desync` (keep the data up to the
+  last verified checksum; replays of other game versions all desync at some point) and
+  `--players human|ai|all`; human players are labeled "human" in the dataset metadata.
+- Result: bug-report replays, not games. Recorded with 15 different game versions; 17 desync within
+  the first 12k GF. The ones that stay in sync long (up to 2.6M GF) have almost no build commands at all
+  (late savegame states, mostly 4-8 players on custom maps). Usable human build decisions in total:
+  ~180, all from the first 4-11k GF (Alex ~110 in PR test games, Tobbel 43, tim 23); 0.1% of the IL
+  data. Not used for training. Small hint: in the same games the human opened fewer sites early
+  (Alex 20-27 builds by ~5k GF vs. 26-43 per hard AIJH).
+- Useful human data would be fresh 1v1 games vs. AIJH (hard) on the protocol train maps, recorded with
+  a client whose game logic matches this branch (the upstream nightly 20261201 that plays our converted
+  replays), complete games of normal length. Also cleaner for provenance than third-party issue files.
+
+## 2026-12-08 · Site cap (rule as mask) on land3ns: 400k gets better
+- `--beowulf-max-open-sites N`: no new site while N own sites are open (incl. ordered), the model still
+  picks among the allowed types; `--beowulf-military-site-rule` (AIJH's military sites <= military
+  buildings + 3) never bound in a test game. On land3ns it60 (job `sitecap`):
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | no cap | 0.60, land 1.10 | 0.68, land 1.53 | 0.43, land 0.71, W/L 36/51 | **0.44**, land 0.67 |
+  | cap 8 | 0.60, land **1.29** | 0.67, land **1.64** | **0.53** [0.46, 0.60], land 0.86, W/L **55/44** | 0.36, land 0.56 |
+  | cap 10 | 0.60, land 1.22 | 0.64, land 1.40 | 0.48, land 0.77, W/L 36/44 | 0.33 |
+  | cap 12 | 0.58, land 1.20 | 0.69, land 1.54 | 0.44, land 0.71, W/L 41/49 | 0.39 |
+
+  Cap 8: much more land on the protocol maps and the first 400k result above 0.5 with more decisive
+  wins than losses, but the small maps lose 0.08. Follow-up (job `sitecap2`): cap 8 / cap 6 with the
+  military types exempt (`--beowulf-open-sites-exempt-military`), cap 6.
