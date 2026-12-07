@@ -51,6 +51,34 @@ void DatasetWriter::begin()
     metrics_.clear();
 }
 
+void DatasetWriter::truncate(unsigned gf)
+{
+    samples_.erase(std::remove_if(samples_.begin(), samples_.end(), [gf](const auto& s) { return s.gf >= gf; }),
+                   samples_.end());
+    buildOrderSamples_.erase(std::remove_if(buildOrderSamples_.begin(), buildOrderSamples_.end(),
+                                            [gf](const auto& s) { return s.gf >= gf; }),
+                             buildOrderSamples_.end());
+    if(!metricsGf_.empty())
+    {
+        const size_t stepSize = metrics_.size() / metricsGf_.size();
+        size_t keep = 0;
+        while(keep < metricsGf_.size() && metricsGf_[keep] < gf)
+            ++keep;
+        metricsGf_.resize(keep);
+        metrics_.resize(keep * stepSize);
+    }
+}
+
+void DatasetWriter::keepPlayers(const std::vector<bool>& keep)
+{
+    const auto drop = [&keep](unsigned player) { return player >= keep.size() || !keep[player]; };
+    samples_.erase(std::remove_if(samples_.begin(), samples_.end(), [&](const auto& s) { return drop(s.playerId); }),
+                   samples_.end());
+    buildOrderSamples_.erase(std::remove_if(buildOrderSamples_.begin(), buildOrderSamples_.end(),
+                                            [&](const auto& s) { return drop(s.playerId); }),
+                             buildOrderSamples_.end());
+}
+
 void DatasetWriter::addMetricsStep(unsigned gf, std::vector<float> metrics)
 {
     metricsGf_.push_back(gf);

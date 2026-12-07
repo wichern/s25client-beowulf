@@ -232,7 +232,7 @@ public:
         for(unsigned i = 0; i < world.getNumPlayers(); ++i)
         {
             const GamePlayer& player = world.getPlayer(i);
-            players.push_back({player.name, aiTypeName(player.aiInfo.type)});
+            players.push_back({player.name, player.isHuman() ? "human" : aiTypeName(player.aiInfo.type)});
         }
         return players;
     }
@@ -316,6 +316,8 @@ int main(int argc, char** argv)
     std::string replayPath;
     std::string outDirArg;
     unsigned featureVersion = static_cast<unsigned>(beowulf::FeatureVersion::V5);
+    bool stopAtDesync = false;
+    std::string playersArg;
 
     po::options_description desc("Allowed options");
     // clang-format off
@@ -328,6 +330,10 @@ int main(int argc, char** argv)
          "(default: RTTR's prefix/working directory)")
         ("feature-version", po::value<unsigned>(&featureVersion)->default_value(featureVersion),
          "Observation layout (beowulf::FeatureVersion: 5 or 6)")
+        ("stop-at-desync", po::bool_switch(&stopAtDesync),
+         "Replays of another game version: keep the data up to the last verified checksum instead of failing")
+        ("players", po::value<std::string>(&playersArg)->default_value("all"),
+         "Whose decisions become samples: all (default) | human | ai")
         ;
     // clang-format on
 
@@ -384,9 +390,29 @@ int main(int argc, char** argv)
         ReplaySimulatorBuildLocationObserver simulator(RTTRCONFIG.expandPath(replayPath), datasetWriter,
                                                        static_cast<beowulf::FeatureVersion>(featureVersion));
 
+        if(playersArg != "all" && playersArg != "human" && playersArg != "ai")
+        {
+            bnw::cerr << "Invalid --players value\n";
+            return 1;
+        }
         datasetWriter.begin();
+        simulator.setStopAtDesync(stopAtDesync);
         simulator.run();
-        datasetWriter.setPlayers(simulator.getPlayerDescs());
+        const auto playerDescs = simulator.getPlayerDescs();
+        datasetWriter.setPlayers(playerDescs);
+        if(const auto desync = simulator.desyncGF())
+        {
+            bnw::cout << "Desync at GF " << *desync << " (another game version): keeping the data before GF "
+                      << simulator.lastVerifiedGF() << '\n';
+            datasetWriter.truncate(simulator.lastVerifiedGF());
+        }
+        if(playersArg != "all")
+        {
+            std::vector<bool> keep;
+            for(const auto& desc : playerDescs)
+                keep.push_back((desc.ai == "human") == (playersArg == "human"));
+            datasetWriter.keepPlayers(keep);
+        }
         bnw::cout << "Build orders: " << simulator.getNumSucceededBuildOrders() << " succeeded, "
                   << simulator.getNumFailedBuildOrders() << " failed (rejected by the game; not used as samples)\n";
         bnw::cout << "Build location samples: " << datasetWriter.getNumBuildLocationSamples()

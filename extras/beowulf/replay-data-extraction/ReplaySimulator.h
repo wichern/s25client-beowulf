@@ -36,6 +36,13 @@ public:
 
     void run();
 
+    /// Stop at the first async checksum mismatch instead of throwing (a replay of another game version
+    /// desyncs at some point; everything before is the recorded game). Then desyncGF() is set and
+    /// lastVerifiedGF() is the last GF whose checksum matched: data from that GF on may be wrong.
+    void setStopAtDesync(bool stop) { stopAtDesync_ = stop; }
+    std::optional<unsigned> desyncGF() const { return desyncGF_; }
+    unsigned lastVerifiedGF() const { return lastVerifiedGF_; }
+
 protected:
     /// Called once per GF, before that GF's replay commands are executed.
     virtual void onGFStart(unsigned curGF);
@@ -64,6 +71,9 @@ private:
     /// Print a live-updating progress display (game frame, percent done, wall clock, GF/sec) similar to ai-battle.
     void printProgress();
 
+    bool stopAtDesync_ = false;
+    std::optional<unsigned> desyncGF_;
+    unsigned lastVerifiedGF_ = 0;
     boost::filesystem::path replayPath_;
     Replay replay_;
     MapInfo mapInfo_;

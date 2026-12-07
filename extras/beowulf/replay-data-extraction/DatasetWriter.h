@@ -62,6 +62,10 @@ public:
     /// Record one step of the metrics time series: 'metrics' holds numPlayers * NumEconomyMetrics
     /// values (player-major).
     void addMetricsStep(unsigned gf, std::vector<float> metrics);
+    /// Drop every sample and metrics step at or after `gf` (data after a replay desync).
+    void truncate(unsigned gf);
+    /// Keep only the samples of these players (e.g. the human ones).
+    void keepPlayers(const std::vector<bool>& keep);
     /// Count a build-location decision that could not become a sample because the chosen point was
     /// not among the candidates (or no search center existed). Written to the .json metadata.
     void addDroppedBuildLocationSample(BuildingType type) { ++droppedBuildLocationSamples_[type]; }

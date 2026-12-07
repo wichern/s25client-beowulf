@@ -176,8 +176,10 @@ void ReplaySimulator::run()
     auto nextReport = startTime_ + kProgressReportInterval;
     printProgress();
 
-    while(executeReplayCommandsForCurrentGF(nextReplayGF))
+    while(!desyncGF_ && executeReplayCommandsForCurrentGF(nextReplayGF))
     {
+        if(desyncGF_)
+            break;
         game_->runGF();
 
         if(std::chrono::steady_clock::now() > nextReport)
@@ -234,8 +236,18 @@ void ReplaySimulator::handleReplayCommand(const Replay::GameCommand& cmd, const 
     }
 
     const AsyncChecksum& replayChecksum = cmd.cmds.checksum;
-    if(replayChecksum.randChecksum != 0 && replayChecksum != expectedChecksum)
+    if(replayChecksum.randChecksum == 0)
+        return;
+    if(replayChecksum != expectedChecksum)
+    {
+        if(stopAtDesync_)
+        {
+            desyncGF_ = curGF;
+            return;
+        }
         throw std::runtime_error("Replay async checksum mismatch at GF " + std::to_string(curGF));
+    }
+    lastVerifiedGF_ = curGF;
 }
 
 unsigned ReplaySimulator::getCurrentGF() const
