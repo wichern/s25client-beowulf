@@ -1055,3 +1055,16 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Exempting military types is a disaster (military sites flood, the economy starves): the cap works
   *because* it limits military sites. Cap 6 is the best so far on train and 400k; held-out and small
   maps pay. Next (`sitecap3`): cap grows with boards in storage (`--beowulf-boards-per-extra-site`).
+- Follow-up `sitecap3` (land3ns it60, cap grows by 1 per K boards in storage):
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | cap 6 + 1 per 5 boards | 0.60, land 1.23 | 0.62, land 1.43 | 0.46, land 0.76, W/L 48/39 | 0.43 |
+  | cap 6 + 1 per 10 boards | 0.59, land 1.19 | 0.65, land 1.42 | 0.50, land 0.75, W/L 47/51 | 0.40 |
+  | cap 4 + 1 per 5 boards | 0.53, land 1.14 | 0.66, land 1.35 | 0.41, W/L 41/50 | 0.41 |
+
+  The board-dependent cap lands between "no cap" and "fixed cap": it gives back part of the small-map
+  loss but also most of the 400k gain. Averaged over the four columns all variants are within
+  0.53-0.55, so the cap mainly *moves* strength from small maps to long games; no variant is better
+  everywhere. Fixed cap 6 / cap 8 remain the best for long games (400k 0.57 / 0.53), the uncapped
+  land3ns for small maps. Not installed as default (user decision).

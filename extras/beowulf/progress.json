@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,
@@ -300,8 +300,14 @@
   "backlog": [
     {
       "title": "Too many concurrent building sites early (board shortage): Beowulf 14 vs. AIJH 8 open sites at 5-10k GF",
-      "why": "8 instrumented 100k games (land3ns it60): open sites B/A 13.9/8.0 at 5k, 13.9/9.1 at 10k, 11.6/8.8 at 20k with the same board output, so sites wait for boards. AIJH limits military sites to military buildings + 3 (BuildingPlanner::wantMoreMilitaryBlds) and every type to its wanted count; Beowulf's build/noOp decision has no such limit (and is frozen in the current PPO recipe). Options: mask new sites when open sites exceed a board-based budget (rule as mask), an open-sites/boards input, or let PPO train the build probability again with the land reward and a big batch.",
+      "why": "8 instrumented 100k games (land3ns it60): open sites B/A 13.9/8.0 at 5k, 13.9/9.1 at 10k, 11.6/8.8 at 20k with the same board output, so sites wait for boards. AIJH limits military sites to military buildings + 3 (BuildingPlanner::wantMoreMilitaryBlds) and every type to its wanted count; Beowulf's build/noOp decision has no such limit (and is frozen in the current PPO recipe). Options: mask new sites when open sites exceed a board-based budget (rule as mask), an open-sites/boards input, or let PPO train the build probability again with the land reward and a big batch. Result 2026-12-07 (PROGRESS.md, jobs sitecap/sitecap2/sitecap3): fixed cap 6 -> 400k 0.57 [0.50,0.64] (from 0.43), train 0.63, but small maps 0.44 -> 0.36; cap 8 similar (400k 0.53); military-exempt cap is a disaster (400k 0.14-0.24); board-dependent cap lands in between. The cap shifts strength from small maps to long games; installing cap 6 or 8 as default is a user decision. A learned alternative: give BO an open-sites/boards input or train the build probability again (later).",
       "effort": "S",
+      "status": "done (decision pending)"
+    },
+    {
+      "title": "Roadmap 2: learned attacks (when, which target, how many soldiers) as an ML decision",
+      "why": "Roadmap agreed with the user 2026-12-07 (vision: unexpected/human-like tactics). Today attacks are AIJH's TryAttack rule. Same principle as builds: rules mask nonsense (no free soldiers, target out of reach), the network chooses among allowed actions. Coarse decision every few hundred GF ('attack target X with N soldiers' or wait) instead of per-50-GF micro decisions, so the credit signal is denser. Start with IL from AIJH's attacks, then PPO with the land/win reward. Fastest path to visibly new tactics (timing attacks, strikes on weakly garrisoned buildings). Split out of the Phase 5 item.",
+      "effort": "L",
       "status": "next"
     },
     {
@@ -321,6 +327,35 @@
       "why": "land3ns it60 (100k, land-lead reward, no shaping, frozen build prob, 160 eps/it) is the first PPO gain on the protocol (train 0.60, held-out 0.68, small 0.44) but 400k is unchanged (0.43). Continue from land3ns it60 with --max-gf 200000/400000 (fewer episodes per iteration fit), and/or more 100k iterations while held-out keeps rising; include small maps in training.",
       "effort": "M",
       "status": "next"
+    },
+    {
+      "title": "Roadmap 3: Self-play league (older Beowulf versions + AIJH) and strategy fingerprints on the dashboard",
+      "why": "where new strategies can emerge; fingerprints make them visible Roadmap (2026-12-07): after learned attacks, so strategy and counter-strategy can develop instead of exploiting AIJH only.",
+      "effort": "M",
+      "status": "open"
+    },
+    {
+      "title": "Roadmap 4: spatial input (map patches as image/graph, CNN or attention) and larger networks",
+      "why": "Roadmap (2026-12-07): today's inputs are aggregated numbers plus per-candidate features; the network cannot see chokepoints, flanks or vulnerable roads. Bigger nets only pay off together with spatial input and spatially demanding decisions (where to attack, where to cut off). Needs a C++ feature extractor + inference cost check (frame time).",
+      "effort": "XL",
+      "status": "open"
+    },
+    {
+      "title": "Roadmap 5: own human games vs. AIJH as a style prior (IL, then RL with KL to the human policy)",
+      "why": "Roadmap (2026-12-07): human-like play comes from human data (AlphaStar recipe). The issue replays were unusable (~180 decisions, 15 game versions). Need 20-50 complete games by the user against AIJH on the current version; extraction tool already supports --players human and --stop-at-desync. Combine with fog of war (see Fair information): scouting, feints and surprise only make sense with hidden information.",
+      "effort": "L",
+      "status": "open"
+    },
+    {
+      "title": "Fair information: observation features only from what the player has seen (fog of war, prospected resources); then scouting (scout hut / lookout tower) and geologists become learnable decisions",
+      "why": "User question 2026-12-04 (why no scouts?). Finding: Beowulf's GameObserver reads the true map for nearly all features (territory owner, terrain, trees, stones, underground resources, enemy buildings within radius 10, militaryLandGain); only 'enemy military nearby' and the fogged fraction respect visibility. AIJH is omniscient the same way and never scouts. So scouts would add no information and only cost resources. Only relevant for fairness against humans / upstream acceptance, not for beating AIJH; low priority. User decision 2026-12-04: required for the final Beowulf (it must play fair in the end); do it after beating AIJH. New features should already be computable from visible/known information.",
+      "effort": "L",
+      "status": "later (required)"
+    },
+    {
+      "title": "Phase 5: coin distribution, economy settings; ant colony optimization for roads",
+      "why": "long-term scope",
+      "effort": "XL"
     },
     {
       "title": "PPO: reward closer to the score + held-out checkpoint selection (after the audit)",
@@ -489,11 +524,6 @@
       "effort": "M"
     },
     {
-      "title": "Self-play league (older Beowulf versions + AIJH) and strategy fingerprints on the dashboard",
-      "why": "where new strategies can emerge; fingerprints make them visible",
-      "effort": "M"
-    },
-    {
       "title": "Load models from the installed game data, versioned, with fallback",
       "why": "models are found via the source directory, which an installed game doesn't have",
       "effort": "M"
@@ -524,20 +554,9 @@
       "effort": "L"
     },
     {
-      "title": "Phase 5: learned attacks, coin distribution, economy settings; ant colony optimization for roads",
-      "why": "long-term scope",
-      "effort": "XL"
-    },
-    {
       "title": "PPO rollouts: don't wait for the slowest game (start the next episodes while stragglers finish)",
       "why": "at 250k GF one long game keeps an iteration waiting: CPU mostly idle at the end of each iteration (iteration 3 took 202 s instead of 110 s). Host has 32 GB, Windows itself uses ~12 GB, so more workers via a larger WSL cap is not an option.",
       "effort": "S"
-    },
-    {
-      "title": "Fair information: observation features only from what the player has seen (fog of war, prospected resources); then scouting (scout hut / lookout tower) and geologists become learnable decisions",
-      "why": "User question 2026-12-04 (why no scouts?). Finding: Beowulf's GameObserver reads the true map for nearly all features (territory owner, terrain, trees, stones, underground resources, enemy buildings within radius 10, militaryLandGain); only 'enemy military nearby' and the fogged fraction respect visibility. AIJH is omniscient the same way and never scouts. So scouts would add no information and only cost resources. Only relevant for fairness against humans / upstream acceptance, not for beating AIJH; low priority. User decision 2026-12-04: required for the final Beowulf (it must play fair in the end); do it after beating AIJH. New features should already be computable from visible/known information.",
-      "effort": "L",
-      "status": "later (required)"
     }
   ],
   "user_actions": [
