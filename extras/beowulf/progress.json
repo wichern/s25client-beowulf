@@ -299,10 +299,16 @@
   ],
   "backlog": [
     {
-      "title": "PPO: reward closer to the score + held-out checkpoint selection (after the audit)",
-      "why": "Audit 2026-12-07: with --freeze-build-prob 10 and 160 episodes/iteration PPO finally improves its own shaped objective, but protocol train stays 0.51-0.53 and held-out drops 0.69 -> 0.56 (every PPO variant does this). Try: terminal reward from the land ratio at timeout / win (as the benchmark scores), smaller Phi shaping weight, eval on the 2 held-out maps every 10 iterations and pick the checkpoint by it, more maps in training.",
+      "title": "PPO land3ns recipe on longer games (200k/400k) and more iterations; then decide installation",
+      "why": "land3ns it60 (100k, land-lead reward, no shaping, frozen build prob, 160 eps/it) is the first PPO gain on the protocol (train 0.60, held-out 0.68, small 0.44) but 400k is unchanged (0.43). Continue from land3ns it60 with --max-gf 200000/400000 (fewer episodes per iteration fit), and/or more 100k iterations while held-out keeps rising; include small maps in training.",
       "effort": "M",
       "status": "next"
+    },
+    {
+      "title": "PPO: reward closer to the score + held-out checkpoint selection (after the audit)",
+      "why": "Audit 2026-12-07: with --freeze-build-prob 10 and 160 episodes/iteration PPO finally improves its own shaped objective, but protocol train stays 0.51-0.53 and held-out drops 0.69 -> 0.56 (every PPO variant does this). Try: terminal reward from the land ratio at timeout / win (as the benchmark scores), smaller Phi shaping weight, eval on the 2 held-out maps every 10 iterations and pick the checkpoint by it, more maps in training. Done 2026-12-07: --timeout-land-reward 3 without shaping (land3ns it60): train 0.51 -> 0.60, held-out 0.69 -> 0.68, small 0.39 -> 0.44, 400k 0.44 -> 0.43.",
+      "effort": "M",
+      "status": "done"
     },
     {
       "title": "Small maps: Beowulf loses early (small-map score 0.22): diagnose and fix the HQ-attack failure",

@@ -956,3 +956,24 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   decision must not be trained with this signal (frozen build prob, or a far bigger batch); (2) the
   remaining gap is shaped Phi vs. score plus overfitting to the 6 train maps -- next PPO attempts
   need a reward closer to the score (land ratio / win) and held-out maps for checkpoint selection.
+
+## 2026-12-07 · PPO with a score-like reward: first PPO gain on the protocol (land3ns)
+- New `train_ppo.py --timeout-land-reward SCALE`: a game that hits --max-gf ends with terminal reward
+  tanh(SCALE * log(own land / opponent land)) x --terminal-coef instead of the value bootstrap (the
+  benchmark scores a timeout by the land lead); `--shaping-scale` weights the Phi shaping. eval.csv
+  now has the benchmark-like `score`; held-out maps (Eigen2/Suempfe, 16 games each) every 10 iterations.
+- Job `landreward`: init ppof7mil_i60 + supply4, 100k, 6 train maps, lambda 0.998,
+  `--freeze-build-prob 10`, 160 episodes/iteration, 60 iterations, `--timeout-land-reward 3`;
+  land3 = shaping 0.2, land3ns = no shaping. Best held-out checkpoint was iteration 60 for both.
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | init (supply4) | 0.51 [0.45, 0.56], land 1.04 | 0.69 [0.59, 0.77], land 1.43 | 0.44, land 0.69, W/L 35/52 | 0.39, land 0.56 |
+  | Phi reward (audit lam998fzb) | 0.53, land 1.06 | 0.56, land 1.18 | 0.44, W/L 40/60 | 0.39 |
+  | land3 (shaping 0.2) | 0.56 [0.50, 0.61], land 1.11 | 0.65, land 1.55 | 0.43, W/L 35/50 | 0.38 |
+  | **land3ns (no shaping)** | **0.60 [0.54, 0.65]**, land 1.10 | 0.68 [0.58, 0.76], land 1.53 | 0.43, land 0.71, W/L 36/51 | **0.44**, land 0.67 |
+
+  First PPO run that beats its init on the protocol: train +0.09 (CI now above 0.5), held-out kept
+  (land 1.43 -> 1.53), small maps +0.05, 400k unchanged (trained on 100k only). The shaped Phi was the
+  problem: the less of it, the better. Not installed yet. Replay: `.tmp/noteworthy/20261207-land3ns-suempfe-fast-win`
+  (Suempfe, outright win at 51k GF; the init only led on land at the 100k timeout).
