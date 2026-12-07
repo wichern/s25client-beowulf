@@ -121,7 +121,9 @@ def main() -> int:
                  "beowulf_supply_model": "--beowulf-supply-model",
                  "beowulf_early_military_mask": "--beowulf-early-military-mask",
                  "beowulf_warehouse_attack_check": "--beowulf-warehouse-attack-check",
-                 "beowulf_usable_land_gain": "--beowulf-usable-land-gain"}
+                 "beowulf_usable_land_gain": "--beowulf-usable-land-gain",
+                 "beowulf_max_open_sites": "--beowulf-max-open-sites",
+                 "beowulf_military_site_rule": "--beowulf-military-site-rule"}
     # The warehouse attack check is on by default since 2026-12-06; older benchmarks played without it.
     if bargs.get("beowulf_warehouse_attack_check") in (None, "None"):
         bargs = dict(bargs, beowulf_warehouse_attack_check="off")

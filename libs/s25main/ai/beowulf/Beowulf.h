@@ -90,6 +90,16 @@ public:
     /// sending soldiers against a full enemy HQ until its own HQ is empty). On by default; small maps
     /// 0.22 -> 0.39 vs. AIJH, protocol maps unchanged.
     void setWarehouseAttackCheck(bool enabled) { warehouseAttackCheck_ = enabled; }
+    /// Site budget (masks, the model still chooses among the allowed types): with `militaryRule`, no new
+    /// military site while there are at least as many military sites as military buildings + 3 (AIJH's
+    /// BuildingPlanner::wantMoreMilitaryBlds); with `maxOpenSites` > 0, no new site at all while that many
+    /// own sites are open (including ordered ones). Beowulf ran ~14 open sites at 5-10k GF vs. AIJH's 8-9
+    /// with the same board output. Both off by default.
+    void setSiteBudget(unsigned maxOpenSites, bool militaryRule)
+    {
+        maxOpenSites_ = maxOpenSites;
+        militarySiteRule_ = militaryRule;
+    }
     /// Location feature military_land_gain counts only usable land, no water (default off, see GameObserver).
     void setUsableLandGain(bool enabled) { placement_.setUsableLandGain(enabled); }
 
@@ -138,6 +148,10 @@ private:
     bool expansionGuardEnabled_ = false;
     bool earlyMilitaryMask_ = true;
     bool warehouseAttackCheck_ = true;
+    unsigned maxOpenSites_ = 0;
+    bool militarySiteRule_ = false;
+    /// True if the site budget (setSiteBudget) forbids a new site of `type` now.
+    bool isOverSiteBudget(const AIInterface& aii, BuildingType type) const;
     SupplyGuard supplyGuard_;
     bool supplyGuardEnabled_ = false;
 };

@@ -7,12 +7,14 @@
 #include "RttrConfig.h"
 #include "ai/AIInterface.h"
 #include "ai/random.h"
+#include "buildings/noBuildingSite.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
 #include "notifications/BuildingNote.h"
 #include "world/GameWorld.h"
 #include "gameData/BuildingProperties.h"
 #include "gameData/MilitaryConsts.h"
+#include <algorithm>
 
 namespace beowulf {
 
@@ -105,7 +107,7 @@ void Beowulf::onRunGF(const unsigned gf)
     const auto isAllowed = [this, &aii](BuildingType type) {
         // The ExpansionGuard's blocking (no watchtower/fortress before the first military building) is a
         // mask, also used with the learned supply decision (which imitates its forcing part).
-        return aii.canBuildBuildingtype(type)
+        return aii.canBuildBuildingtype(type) && !isOverSiteBudget(aii, type)
                && !(earlyMilitaryMask_ && (expansionGuardEnabled_ || supply_.isLoaded())
                     && expansionGuard_.isBlocked(aii, type));
     };
@@ -250,6 +252,27 @@ bool Beowulf::isAttackWorthwhile(const nobBaseMilitary& target, const unsigned a
         }
     }
     return AIPlayerJH::isAttackWorthwhile(target, attackersCount, attackersStrength);
+}
+
+bool Beowulf::isOverSiteBudget(const AIInterface& aii, BuildingType type) const
+{
+    if(maxOpenSites_ == 0 && !militarySiteRule_)
+        return false;
+    const auto& sites = aii.getBuildingSites();
+    if(maxOpenSites_ > 0 && sites.size() + orderedSites_.size() >= maxOpenSites_)
+        return true;
+    if(militarySiteRule_ && BuildingProperties::isMilitary(type))
+    {
+        auto militarySites = static_cast<unsigned>(
+          std::count_if(sites.begin(), sites.end(), [](const noBuildingSite* site) {
+              return BuildingProperties::isMilitary(site->getBuildingType());
+          }));
+        for(const auto& entry : orderedSites_)
+            militarySites += BuildingProperties::isMilitary(entry.second) ? 1u : 0u;
+        if(militarySites >= aii.getMilitaryBuildings().size() + 3)
+            return true;
+    }
+    return false;
 }
 
 } // namespace beowulf

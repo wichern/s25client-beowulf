@@ -107,6 +107,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--beowulf-warehouse-attack-check", choices=["on", "off"], default=None,
                         help="Beowulf: attack an occupied HQ/harbor/storehouse only with more strength than its "
                              "defenders, beowulf-battle default: on (benchmarks before 2026-12-06 played without it)")
+    parser.add_argument("--beowulf-max-open-sites", type=int, default=None,
+                        help="Beowulf: no new site while this many own sites are open, beowulf-battle default: 0 (off)")
+    parser.add_argument("--beowulf-military-site-rule", choices=["on", "off"], default=None,
+                        help="Beowulf: no new military site while military sites >= military buildings + 3, "
+                             "beowulf-battle default: off")
     parser.add_argument("--beowulf-usable-land-gain", choices=["on", "off"], default=None,
                         help="Beowulf: location feature military_land_gain without water, beowulf-battle default: off "
                              "(current models are trained with water counted)")
@@ -226,6 +231,10 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
             cmd += ["--beowulf-supply-guard", args.beowulf_supply_guard]
         if args.beowulf_warehouse_attack_check:
             cmd += ["--beowulf-warehouse-attack-check", args.beowulf_warehouse_attack_check]
+        if args.beowulf_max_open_sites is not None:
+            cmd += ["--beowulf-max-open-sites", str(args.beowulf_max_open_sites)]
+        if args.beowulf_military_site_rule:
+            cmd += ["--beowulf-military-site-rule", args.beowulf_military_site_rule]
         if args.beowulf_usable_land_gain:
             cmd += ["--beowulf-usable-land-gain", args.beowulf_usable_land_gain]
         if args.beowulf_early_military_mask:
