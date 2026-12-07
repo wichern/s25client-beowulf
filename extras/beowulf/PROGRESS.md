@@ -1044,3 +1044,14 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   Cap 8: much more land on the protocol maps and the first 400k result above 0.5 with more decisive
   wins than losses, but the small maps lose 0.08. Follow-up (job `sitecap2`): cap 8 / cap 6 with the
   military types exempt (`--beowulf-open-sites-exempt-military`), cap 6.
+- Follow-up `sitecap2` (land3ns it60):
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | cap 8, military exempt | 0.37, land 0.83 | 0.39 | 0.24, W/L 10/119 | 0.45 |
+  | cap 6 | **0.63** [0.57, 0.68], land 1.29 | 0.62, land 1.37 | **0.57** [0.50, 0.64], land 0.90, W/L 44/42 | 0.36 |
+  | cap 6, military exempt | 0.37 | 0.31 | 0.14, W/L 8/125 | 0.40 |
+
+  Exempting military types is a disaster (military sites flood, the economy starves): the cap works
+  *because* it limits military sites. Cap 6 is the best so far on train and 400k; held-out and small
+  maps pay. Next (`sitecap3`): cap grows with boards in storage (`--beowulf-boards-per-extra-site`).
