@@ -95,10 +95,12 @@ public:
     /// BuildingPlanner::wantMoreMilitaryBlds); with `maxOpenSites` > 0, no new site at all while that many
     /// own sites are open (including ordered ones). Beowulf ran ~14 open sites at 5-10k GF vs. AIJH's 8-9
     /// with the same board output. Both off by default.
-    void setSiteBudget(unsigned maxOpenSites, bool militaryRule)
+    /// With `exemptMilitary`, the maxOpenSites limit doesn't apply to military types (expansion goes on).
+    void setSiteBudget(unsigned maxOpenSites, bool militaryRule, bool exemptMilitary = false)
     {
         maxOpenSites_ = maxOpenSites;
         militarySiteRule_ = militaryRule;
+        openSitesExemptMilitary_ = exemptMilitary;
     }
     /// Location feature military_land_gain counts only usable land, no water (default off, see GameObserver).
     void setUsableLandGain(bool enabled) { placement_.setUsableLandGain(enabled); }
@@ -150,6 +152,7 @@ private:
     bool warehouseAttackCheck_ = true;
     unsigned maxOpenSites_ = 0;
     bool militarySiteRule_ = false;
+    bool openSitesExemptMilitary_ = false;
     /// True if the site budget (setSiteBudget) forbids a new site of `type` now.
     bool isOverSiteBudget(const AIInterface& aii, BuildingType type) const;
     SupplyGuard supplyGuard_;
