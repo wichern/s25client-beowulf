@@ -1068,3 +1068,22 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   0.53-0.55, so the cap mainly *moves* strength from small maps to long games; no variant is better
   everywhere. Fixed cap 6 / cap 8 remain the best for long games (400k 0.57 / 0.53), the uncapped
   land3ns for small maps. Not installed as default (user decision).
+
+## 2026-12-07 · Learned attacks, stage 1: imitation of AIJH's rule (base: land3ns it60 + site cap 6)
+- User decision: site cap 6 is the base for the attack work (not installed as default).
+- New `beowulf::ModelAttack`: at AIJH's attack cadence (100 GF) Beowulf chooses among "wait" and the
+  allowed targets (rules only mask: attackable, visible, near the border, available attackers, no
+  occupied warehouse with less strength). CandidateScorer in the BuildLocation model format over
+  [BuildOrder global || 20 target features]. AIJH's `tryToAttack` became a virtual hook (AIJH unchanged).
+  Without a model Beowulf keeps AIJH's rule. `--beowulf-attack-model`, s25py `attackModel`/`recordAttacks`.
+- `train_attack.py` (job `attack-il1`): 192 episodes x 200k GF on the 6 train maps, 70k decisions (6.6 %
+  attacks); validation agreement attack/wait 1.000, chosen target always one the rule would pick.
+- Protocol (job `atkil1`), same base with the IL attack model vs. the rule:
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | cap 6, rule attacks | 0.63, land 1.29 | 0.62, land 1.37 | 0.57 [0.50, 0.64], W/L 44/42 | 0.36 |
+  | cap 6, IL attack model | 0.63, land 1.28 | 0.62, land 1.19 | 0.52 [0.45, 0.59], W/L 49/47 | 0.35 |
+
+  Equivalent within the CIs (differences: deterministic target choice instead of random, all frontier
+  buildings searched). Good init for stage 2: PPO on the attack decision (coarser cadence, soldier count).

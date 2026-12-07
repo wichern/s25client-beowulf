@@ -302,13 +302,13 @@
       "title": "Too many concurrent building sites early (board shortage): Beowulf 14 vs. AIJH 8 open sites at 5-10k GF",
       "why": "8 instrumented 100k games (land3ns it60): open sites B/A 13.9/8.0 at 5k, 13.9/9.1 at 10k, 11.6/8.8 at 20k with the same board output, so sites wait for boards. AIJH limits military sites to military buildings + 3 (BuildingPlanner::wantMoreMilitaryBlds) and every type to its wanted count; Beowulf's build/noOp decision has no such limit (and is frozen in the current PPO recipe). Options: mask new sites when open sites exceed a board-based budget (rule as mask), an open-sites/boards input, or let PPO train the build probability again with the land reward and a big batch. Result 2026-12-07 (PROGRESS.md, jobs sitecap/sitecap2/sitecap3): fixed cap 6 -> 400k 0.57 [0.50,0.64] (from 0.43), train 0.63, but small maps 0.44 -> 0.36; cap 8 similar (400k 0.53); military-exempt cap is a disaster (400k 0.14-0.24); board-dependent cap lands in between. The cap shifts strength from small maps to long games; installing cap 6 or 8 as default is a user decision. A learned alternative: give BO an open-sites/boards input or train the build probability again (later).",
       "effort": "S",
-      "status": "done (decision pending)"
+      "status": "done (cap 6 chosen as base, not default)"
     },
     {
       "title": "Roadmap 2: learned attacks (when, which target, how many soldiers) as an ML decision",
-      "why": "Roadmap agreed with the user 2026-12-07 (vision: unexpected/human-like tactics). Today attacks are AIJH's TryAttack rule. Same principle as builds: rules mask nonsense (no free soldiers, target out of reach), the network chooses among allowed actions. Coarse decision every few hundred GF ('attack target X with N soldiers' or wait) instead of per-50-GF micro decisions, so the credit signal is denser. Start with IL from AIJH's attacks, then PPO with the land/win reward. Fastest path to visibly new tactics (timing attacks, strikes on weakly garrisoned buildings). Split out of the Phase 5 item.",
+      "why": "Roadmap agreed with the user 2026-12-07 (vision: unexpected/human-like tactics). Today attacks are AIJH's TryAttack rule. Same principle as builds: rules mask nonsense (no free soldiers, target out of reach), the network chooses among allowed actions. Coarse decision every few hundred GF ('attack target X with N soldiers' or wait) instead of per-50-GF micro decisions, so the credit signal is denser. Start with IL from AIJH's attacks, then PPO with the land/win reward. Fastest path to visibly new tactics (timing attacks, strikes on weakly garrisoned buildings). Split out of the Phase 5 item. Stage 1 done 2026-12-07: ModelAttack + IL of the rule (atkil1) plays equivalent to the rule (400k 0.52 vs 0.57, CIs overlap). Next: PPO on attack decisions (ppo.py kind 3 head, attack steps in rollout), then soldier count and coarser cadence.",
       "effort": "L",
-      "status": "next"
+      "status": "in progress"
     },
     {
       "title": "Water counts as land: barracks placed only to claim water (user, replay 2026-12-07)",
