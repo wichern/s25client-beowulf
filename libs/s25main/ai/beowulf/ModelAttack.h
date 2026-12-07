@@ -64,6 +64,9 @@ public:
         listener_ = std::move(listener);
         policyTemperature_ = policyTemperature;
     }
+    /// Sample the attack decision even when the other decisions use their runtime decoding (attack-only
+    /// reinforcement learning).
+    void setSamplingEnabled(bool sampling) { sampling_ = sampling; }
     /// Report decisions to the listener also without a model (rule labels). Off by default, so training
     /// runs of the other decisions keep AIJH's attacks and see no Attack records.
     void setRecordWithoutModel(bool record) { recordWithoutModel_ = record; }

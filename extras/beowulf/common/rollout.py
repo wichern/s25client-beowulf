@@ -96,7 +96,7 @@ def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward
 @dataclass
 class Step:
     """One recorded BuildOrder or BuildLocation decision."""
-    kind: int  # 0 = BuildOrder, 1 = BuildLocation
+    kind: int  # 0 = BuildOrder, 1 = BuildLocation, 2 = Supply, 3 = Attack (candidates = wait + targets)
     policy_global: np.ndarray  # [196] (BO) or [84] (BL)
     action_mask: Optional[np.ndarray]  # [41] bool, BO only
     candidates: Optional[np.ndarray]  # [C, LAYOUT.cand], BL only
@@ -138,6 +138,7 @@ class EpisodeResult:
     type_counts: Optional[np.ndarray] = None  # [NUM_BUILDORDER_CLASSES], chosen BO actions
     opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
     opponent_final_phi: float = 0.0
+    attacks: int = 0  # attacks Beowulf launched (attack decisions other than wait)
     usable_land: int = 0  # owned land without water at the end (beowulf actor only)
     opponent_usable_land: int = 0
     # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
@@ -215,6 +216,9 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     terminal_coef = task["terminal_coef"]
     sampling = task.get("policy_mode", "sample") == "sample"
     trains_supply = bool(files.get("supply_trained"))
+    trains_attack = bool(files.get("attack_trained"))
+    # Attack-only RL: the attack decision is sampled while BuildOrder/BuildLocation keep their runtime decoding.
+    attack_sample = bool(task.get("attack_sample", False))
 
     ppo_player_id = task["episode_index"] % 2
     settings = s25py.GameSettings()
@@ -233,7 +237,11 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         settings.supplyModel = files["supply"]
     elif task.get("supply_model"):
         settings.supplyModel = task["supply_model"]
-    settings.recordDecisions = bool(task.get("record_decisions", False))
+    settings.recordDecisions = bool(task.get("record_decisions", False)) or attack_sample
+    if files.get("attack"):
+        settings.attackModel = files["attack"]
+    settings.attackSampling = attack_sample
+    settings.maxOpenSites = int(task.get("max_open_sites", 0))
     settings.policyTemperature = float(task.get("policy_temperature", 0.0))
 
     t_start = time.time()
@@ -243,9 +251,12 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     supply_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
                      int(r.action), int(r.teacher_action), int(r.gf)) for r in rec.steps if r.kind == 2]
     # Supply decisions (kind 2) are PPO steps only if the learner trains the supply net.
-    # Attack decisions (kind 3) are not trained by PPO yet (train_attack.py imitates the rule).
-    rl_recs = [r for r in rec.steps if not r.teacher and r.kind != 3
-               and (r.kind != 2 or (trains_supply and sampling and r.action >= 0))]
+    # Attack decisions (kind 3) are PPO steps only if the learner trains the attack net and they were sampled.
+    attack_sampled = sampling or attack_sample
+    num_attacks = sum(1 for r in rec.steps if r.kind == 3 and r.action > 0)
+    rl_recs = [r for r in rec.steps if not r.teacher
+               and (r.kind != 2 or (trains_supply and sampling and r.action >= 0))
+               and (r.kind != 3 or (trains_attack and attack_sampled and r.action >= 0))]
     steps: List[Step] = []
     type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)
     noop = NUM_BUILDORDER_CLASSES - 1
@@ -258,6 +269,11 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
             if r.kind == 0:
                 type_counts[r.action] += 1
             steps.append(Step(kind=int(r.kind), policy_global=global_np, action_mask=mask_np, candidates=None,
+                              building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
+                              logp=float(r.log_prob), value=0.0, gf=int(r.gf)))
+        elif r.kind == 3:
+            cand = np.asarray(r.candidates, dtype=np.float32).reshape(r.numCandidates, r.candidateFeatureDim)
+            steps.append(Step(kind=3, policy_global=global_np, action_mask=None, candidates=cand,
                               building_type=-1, value_global=value_global, value_ctx=-1, action=int(r.action),
                               logp=float(r.log_prob), value=0.0, gf=int(r.gf)))
         else:
@@ -331,6 +347,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         teacher_steps=teacher_steps,
         supply_steps=supply_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
+        attacks=int(num_attacks),
         noop_steps=int(type_counts[noop]),
         type_counts=type_counts,
     )

@@ -268,8 +268,12 @@ def _collect_episode_task(task: dict) -> EpisodeResult:
 
 # --- Learner side of the torch-free rollout workers (common/rollout.py) -------------------------
 
+ATTACK_CANDIDATE_DIM = 20  # beowulf::ModelAttack::CandidateDim
+
+
 def export_policy_files(export_dir: str, bo_net: BuildOrderClassifier, bl_net: CandidateScorer,
-                        supply_net: Optional[BuildOrderClassifier] = None) -> Dict[str, object]:
+                        supply_net: Optional[BuildOrderClassifier] = None,
+                        attack_net: Optional[CandidateScorer] = None) -> Dict[str, object]:
     """Export the current policies as .bin for the C++ actor in the rollout workers (once per iteration
     instead of once per episode in every worker). Returns task["policy_files"]."""
     import os
@@ -285,6 +289,11 @@ def export_policy_files(export_dir: str, bo_net: BuildOrderClassifier, bl_net: C
         files["supply_trained"] = True
         export_buildorder_model(supply_net, files["supply"][:-4], supply_net.mlp[0].in_features,
                                 NUM_BUILDORDER_CLASSES, feature_version=LAYOUT.bo_version)
+    if attack_net is not None:
+        files["attack"] = os.path.join(export_dir, "attack_model.bin")
+        files["attack_trained"] = True
+        export_model(attack_net, files["attack"][:-4], LAYOUT.bo_global, ATTACK_CANDIDATE_DIM,
+                     feature_version=LAYOUT.bo_version)
     return files
 
 
@@ -454,10 +463,11 @@ def _stack_buildorder(steps: Sequence[FlatStep]) -> Tuple[torch.Tensor, torch.Te
     return g, mask, action
 
 
-def _stack_buildlocation(steps: Sequence[FlatStep]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+def _stack_buildlocation(steps: Sequence[FlatStep], cand_dim: Optional[int] = None
+                         ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     max_c = max(s.candidates.shape[0] for s in steps)
     g = torch.from_numpy(np.stack([s.policy_global for s in steps]).astype(np.float32))
-    cand = np.zeros((len(steps), max_c, LAYOUT.cand), dtype=np.float32)
+    cand = np.zeros((len(steps), max_c, cand_dim or LAYOUT.cand), dtype=np.float32)
     mask = np.zeros((len(steps), max_c), dtype=bool)
     for i, s in enumerate(steps):
         c = s.candidates.shape[0]
@@ -481,6 +491,7 @@ class UpdateStats:
     value_loss: float = 0.0
     entropy_bo: float = 0.0
     entropy_bl: float = 0.0
+    entropy_attack: float = 0.0
     approx_kl: float = 0.0
     clip_fraction: float = 0.0
     kl_ref: float = 0.0
@@ -503,7 +514,9 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
               flat_steps: List[FlatStep], cfg: PPOConfig, skip_policy: bool,
               teacher: Optional[Sequence[Tuple[np.ndarray, np.ndarray, int]]] = None,
               supply_net: Optional[BuildOrderClassifier] = None,
-              ref_supply_net: Optional[BuildOrderClassifier] = None) -> UpdateStats:
+              ref_supply_net: Optional[BuildOrderClassifier] = None,
+              attack_net: Optional[CandidateScorer] = None,
+              ref_attack_net: Optional[CandidateScorer] = None) -> UpdateStats:
     """One iteration's PPO update over all collected (flattened, GAE-annotated) steps.
 
     `skip_policy=True` (value warm-up) runs value-only updates; the policy forward/ratio/KL
@@ -522,7 +535,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
 
     stats = UpdateStats(explained_variance=ev)
     sums: Dict[str, float] = {k: 0.0 for k in
-                              ("policy_loss", "value_loss", "entropy_bo", "entropy_bl", "approx_kl",
+                              ("policy_loss", "value_loss", "entropy_bo", "entropy_bl", "entropy_attack", "approx_kl",
                                "clip_fraction", "kl_ref")}
     counts: Dict[str, int] = {k: 0 for k in sums}
 
@@ -566,6 +579,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             bo_mb = [s for s in mb if s.kind == 0]
             bl_mb = [s for s in mb if s.kind == 1]
             sup_mb = [s for s in mb if s.kind == 2] if supply_net is not None else []
+            att_mb = [s for s in mb if s.kind == 3] if attack_net is not None else []
+            entropies_att: List[torch.Tensor] = []
 
             new_logps, old_logps, ratios, clip_losses, entropies_bo, entropies_bl, kls = [], [], [], [], [], [], []
             freeze_terms: List[torch.Tensor] = []
@@ -645,6 +660,26 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                 entropies_bo.append(dist.entropy())
                 kls.append(categorical_kl(dist, ref_dist))
 
+            if att_mb:
+                g, cand, mask, action = (t.to(dev) for t in _stack_buildlocation(att_mb, ATTACK_CANDIDATE_DIM))
+                dist = _masked_buildlocation_dist(attack_net, g, cand, mask, cfg.policy_temperature)
+                with torch.no_grad():
+                    ref_dist = _masked_buildlocation_dist(ref_attack_net, g, cand, mask, cfg.policy_temperature)
+                new_logp = dist.log_prob(action)
+                old_logp = torch.tensor([s.old_logp for s in att_mb], dtype=torch.float32, device=dev)
+                adv = mb_adv[[i for i, s in enumerate(mb) if s.kind == 3]]
+                ratio = torch.exp(new_logp - old_logp)
+                clipped = torch.clamp(ratio, 1 - cfg.clip, 1 + cfg.clip) * adv
+                new_logps.append(new_logp)
+                old_logps.append(old_logp)
+                ratios.append(ratio)
+                clip_losses.append(-torch.min(ratio * adv, clipped))
+                entropies_att.append(dist.entropy())
+                kls.append(categorical_kl(dist, ref_dist))
+
+            if not ratios:  # no policy step in this minibatch (e.g. attack-only training, value steps only)
+                continue
+
             all_ratio = torch.cat(ratios)
             all_clip_loss = torch.cat(clip_losses)
             all_kl = torch.cat(kls)
@@ -669,7 +704,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             entropy_bl_mean = float(torch.cat(entropies_bl).mean().item()) if entropies_bl else 0.0
             kl_ref_mean = float(all_kl.mean().item())
             clip_loss_mean = all_clip_loss.mean()
-            all_entropy = torch.cat(entropies_bo + entropies_bl)
+            entropy_att_mean = float(torch.cat(entropies_att).mean().item()) if entropies_att else 0.0
+            all_entropy = torch.cat(entropies_bo + entropies_bl + entropies_att)
             entropy_mean = all_entropy.mean()
 
             do_policy_step = not skip_policy
@@ -701,7 +737,8 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
                     policy_loss.backward()
                 nn.utils.clip_grad_norm_(
                     list(bo_net.parameters()) + list(bl_net.parameters())
-                    + (list(supply_net.parameters()) if supply_net is not None else []), cfg.max_grad_norm)
+                    + (list(supply_net.parameters()) if supply_net is not None else [])
+                    + (list(attack_net.parameters()) if attack_net is not None else []), cfg.max_grad_norm)
                 policy_opt.step()
             else:
                 policy_loss = clip_loss_mean - cfg.ent_coef * entropy_mean + cfg.kl_coef * kl_ref_mean
@@ -724,6 +761,7 @@ def ppo_update(bo_net: BuildOrderClassifier, bl_net: CandidateScorer, value_net:
             sums["value_loss"] += float(value_loss.item())
             sums["entropy_bo"] += entropy_bo_mean
             sums["entropy_bl"] += entropy_bl_mean
+            sums["entropy_attack"] += entropy_att_mean
             sums["approx_kl"] += approx_kl
             sums["clip_fraction"] += clip_fraction
             sums["kl_ref"] += kl_ref_mean

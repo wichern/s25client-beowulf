@@ -421,6 +421,8 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             record.steps.push_back(std::move(step));
         };
         beowulfAI->setTrainingMode(sampling, recordDecision, settings.policyTemperature);
+        if(settings.attackSampling)
+            beowulfAI->setAttackSampling(true);
     }
 
     world.initAfterLoad();

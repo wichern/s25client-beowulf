@@ -128,6 +128,8 @@ public:
     /// Training mode: record attack decisions with AIJH's rule labels also without an attack model (the
     /// rule then attacks through ModelAttack's target search). Off by default.
     void setRecordAttackDecisions(bool record) { attack_.setRecordWithoutModel(record); }
+    /// Training mode: sample the attack decision also when the other decisions are not sampled.
+    void setAttackSampling(bool sampling) { attack_.setSamplingEnabled(sampling); }
 
 protected:
     void onRunGF(unsigned gf) override;

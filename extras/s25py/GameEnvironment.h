@@ -45,6 +45,9 @@ struct GameSettings
     /// runEpisode only: record the attack decisions with AIJH's rule labels also without an attack model
     /// (the rule then attacks through beowulf::ModelAttack's target search).
     bool recordAttacks = false;
+    /// runEpisode, recordDecisions only: sample the attack decision (softmax(scores / T)) even when the
+    /// episode is not sampled (attack-only reinforcement learning).
+    bool attackSampling = false;
     /// runEpisode only: Beowulf's site budget (beowulf::Beowulf::setSiteBudget; 0 = off).
     unsigned maxOpenSites = 0;
     /// runEpisode only: record decisions even when not sampling (the runtime decoding then records only

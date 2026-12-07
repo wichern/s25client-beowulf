@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.dataset import discover_npz
 from common.export import export_buildorder_model, export_model, load_buildorder_model, load_model
-from common.model import BuildOrderClassifier
+from common.model import BuildOrderClassifier, CandidateScorer
 from common.metrics import METRIC_NAMES
 from common.ppo import (
     LAYOUT, NUM_BUILDORDER_CLASSES, layout_from_models, set_layout,
@@ -110,6 +110,14 @@ def parse_args():
     ap.add_argument("--init-supply", default=None,
                     help="Exported-model prefix of a learned supply decision (train_supply.py) to train as a third "
                          "policy (default: none -- Beowulf plays without one)")
+    ap.add_argument("--init-attack", default=None,
+                    help="Exported-model prefix of a learned attack decision (train_attack.py) to train with PPO "
+                         "(default: none, AIJH's attack rule)")
+    ap.add_argument("--attack-only", action="store_true",
+                    help="Train only the attack decision: rollouts play BuildOrder/BuildLocation/supply in their "
+                         "runtime decoding and sample only the attacks (needs --init-attack)")
+    ap.add_argument("--max-open-sites", type=int, default=0,
+                    help="Beowulf's site budget in rollouts and evaluation (0 = off)")
     ap.add_argument("--hidden-bo", type=int, nargs="+", default=[256, 256],
                     help="BuildOrder policy hidden layer sizes (must match --init-buildorder's "
                          "architecture; default: 256 256)")
@@ -255,6 +263,10 @@ def parse_args():
     args.init_buildorder = _resolve(args.init_buildorder)
     if args.init_supply:
         args.init_supply = _resolve(args.init_supply)
+    if args.init_attack:
+        args.init_attack = _resolve(args.init_attack)
+    if args.attack_only and not args.init_attack:
+        raise SystemExit("--attack-only needs --init-attack")
     args.init_buildlocation = _resolve(args.init_buildlocation)
     args.norm_data_dir = _resolve(args.norm_data_dir)
     if args.norm_stats:
@@ -282,7 +294,7 @@ def map_label(map_path: str) -> str:
 
 
 def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, map_path,
-              policy_mode="sample", supply_guard=False):
+              policy_mode="sample", supply_guard=False, attack_sample=False):
     if args.actor == "beowulf":
         # Torch-free workers (common/rollout.py): the policies as .bin files, no network states.
         nets = {"policy_files": policy_states["files"]}
@@ -316,6 +328,8 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "supply_guard": supply_guard,
         "policy_temperature": args.policy_temperature,
         "supply_model": _resolve(args.supply_model) if args.supply_model else "",
+        "max_open_sites": args.max_open_sites,
+        "attack_sample": attack_sample,
     }
 
 
@@ -323,17 +337,18 @@ def cpu_state_dict(module: torch.nn.Module) -> dict:
     return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
 
 
-def policy_params(bo_net, bl_net, supply_net=None) -> list:
+def policy_params(bo_net, bl_net, supply_net=None, attack_net=None) -> list:
     return list(bo_net.parameters()) + list(bl_net.parameters()) + \
-        (list(supply_net.parameters()) if supply_net is not None else [])
+        (list(supply_net.parameters()) if supply_net is not None else []) + \
+        (list(attack_net.parameters()) if attack_net is not None else [])
 
 
-def policy_state_dict(args, bo_net, bl_net, value_net, supply_net=None) -> dict:
+def policy_state_dict(args, bo_net, bl_net, value_net, supply_net=None, attack_net=None) -> dict:
     """What the rollout tasks need of the current networks: .bin files for the beowulf actor (exported
     once here), state dicts for the legacy PpoPlayer actor."""
     if args.actor == "beowulf":
         return {"files": export_policy_files(os.path.join(args.out_dir, "rollout_policy"), bo_net, bl_net,
-                                             supply_net)}
+                                             supply_net, attack_net)}
     return {"bo": cpu_state_dict(bo_net), "bl": cpu_state_dict(bl_net), "value": cpu_state_dict(value_net)}
 
 
@@ -502,6 +517,15 @@ def main():
         supply_hidden = [layer["out"] for layer in supply_meta["layers"][:-1]]
         supply_net = BuildOrderClassifier(supply_dim, NUM_BUILDORDER_CLASSES, supply_hidden)
 
+    attack_net = ref_attack_net = None
+    if args.init_attack:
+        with open(args.init_attack + ".json") as f:
+            attack_meta = json.load(f)
+        attack_net = CandidateScorer(int(attack_meta["global_dim"]), int(attack_meta["candidate_dim"]),
+                                     hidden=[layer["out"] for layer in attack_meta["layers"][:-1]])
+        if int(attack_meta["global_dim"]) != LAYOUT.bo_global:
+            raise SystemExit(f"attack model global dim {attack_meta['global_dim']} != BuildOrder {LAYOUT.bo_global}")
+
     eval_csv_path = os.path.join(args.out_dir, "eval.csv")
     if args.eval_only:
         pool = RolloutPool(args.workers, args.build_dir, os.path.join(args.out_dir, "crashed_episodes.txt"))
@@ -511,7 +535,7 @@ def main():
             load_model(bl_net, os.path.join(model_dir, "buildlocation_model"), LAYOUT.bl_global,
                        LAYOUT.cand)
             # The value net is irrelevant for evaluation (only used for training targets).
-            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net)
+            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net, attack_net)
             run_eval(pool, args, policy_states, norm_stats, weight_vec, -1, model_dir, eval_csv_path)
         pool.close()
         return
@@ -533,7 +557,13 @@ def main():
             ref_supply_net.load_state_dict(ckpt["ref_supply_state"])
             supply_net.to(device)
             ref_supply_net.to(device)
-        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net), lr=args.lr_policy)
+        if attack_net is not None:
+            attack_net.load_state_dict(ckpt["attack_state"])
+            ref_attack_net = copy.deepcopy(attack_net)
+            ref_attack_net.load_state_dict(ckpt["ref_attack_state"])
+            attack_net.to(device)
+            ref_attack_net.to(device)
+        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net, attack_net), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
         policy_opt.load_state_dict(ckpt["policy_opt_state"])
         value_opt.load_state_dict(ckpt["value_opt_state"])
@@ -554,7 +584,12 @@ def main():
             supply_net.to(device)
             ref_supply_net = copy.deepcopy(supply_net)
             print(f"initialized the supply decision from {args.init_supply}.npz (global dim {supply_dim})")
-        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net), lr=args.lr_policy)
+        if attack_net is not None:
+            load_model(attack_net, args.init_attack, LAYOUT.bo_global, int(attack_meta["candidate_dim"]))
+            attack_net.to(device)
+            ref_attack_net = copy.deepcopy(attack_net)
+            print(f"initialized the attack decision from {args.init_attack}.npz")
+        policy_opt = torch.optim.Adam(policy_params(bo_net, bl_net, supply_net, attack_net), lr=args.lr_policy)
         value_opt = torch.optim.Adam(value_net.parameters(), lr=args.lr_value)
 
     if args.freeze_buildorder:
@@ -566,6 +601,16 @@ def main():
         p.requires_grad_(False)
     for p in ref_bl_net.parameters():
         p.requires_grad_(False)
+    if args.attack_only:
+        # No BuildOrder/BuildLocation/supply steps are recorded (runtime decoding); freeze them explicitly.
+        for net in (bo_net, bl_net) + ((supply_net,) if supply_net is not None else ()):
+            for p in net.parameters():
+                p.requires_grad_(False)
+        print("attack-only training: BuildOrder/BuildLocation frozen, rollouts in runtime decoding")
+    if ref_attack_net is not None:
+        for p in ref_attack_net.parameters():
+            p.requires_grad_(False)
+        ref_attack_net.eval()
     if ref_supply_net is not None:
         for p in ref_supply_net.parameters():
             p.requires_grad_(False)
@@ -594,7 +639,8 @@ def main():
         ["mean_buildings_placed", "mean_sites_queued", "mean_sites_added", "mean_sites_failed",
          "mean_sites_unconnectable", "mean_bo_steps", "noop_rate", "wins", "losses", "truncations", "policy_loss", "value_loss",
          "entropy_bo", "entropy_bl", "approx_kl", "clip_fraction", "kl_ref", "explained_variance",
-         "rollout_seconds", "update_seconds", "guard_prob", "guard_episodes", "teacher_steps", "bc_loss"]
+         "rollout_seconds", "update_seconds", "guard_prob", "guard_episodes", "teacher_steps", "bc_loss",
+         "mean_attacks", "entropy_attack"]
 
     # common/ppo.py's worker needs a fresh (spawn) interpreter per process -- never fork, since
     # forking after this process has already imported torch/numpy risks inheriting partially
@@ -625,7 +671,7 @@ def main():
 
         stop = GracefulStop()
         if args.eval_every > 0 and start_iteration == 1:
-            run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net),
+            run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net, attack_net),
                      norm_stats, weight_vec, 0, "init", eval_csv_path)
 
         for iteration in range(start_iteration, args.iterations + 1):
@@ -633,13 +679,15 @@ def main():
                 break
             phase = "warmup" if iteration <= args.value_warmup_iters else "ppo"
 
-            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net)
+            policy_states = policy_state_dict(args, bo_net, bl_net, value_net, supply_net, attack_net)
             anneal = args.teacher_anneal_iters or args.iterations
             frac = min(1.0, (iteration - 1) / max(1, anneal - 1))
             guard_prob = args.teacher_guard_prob[0] + frac * (args.teacher_guard_prob[1] - args.teacher_guard_prob[0])
             tasks = [make_task(args, policy_states, norm_stats, weight_vec,
                               args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, ep),
-                              supply_guard=bool(guard_rng.random() < guard_prob))
+                              supply_guard=bool(guard_rng.random() < guard_prob),
+                              policy_mode="runtime" if args.attack_only else "sample",
+                              attack_sample=args.attack_only)
                     for ep in range(args.episodes_per_iter)]
 
             t_rollout = time.time()
@@ -654,7 +702,8 @@ def main():
             teacher_buffer = (new_teacher + teacher_buffer)[:args.teacher_buffer]
             stats = ppo_update(bo_net, bl_net, value_net, ref_bo_net, ref_bl_net, policy_opt, value_opt,
                               flat_steps, cfg, skip_policy=(phase == "warmup"), teacher=teacher_buffer,
-                              supply_net=supply_net, ref_supply_net=ref_supply_net)
+                              supply_net=supply_net, ref_supply_net=ref_supply_net,
+                              attack_net=attack_net, ref_attack_net=ref_attack_net)
             update_seconds = time.time() - t_update
 
             n_ep = len(episodes)
@@ -702,6 +751,8 @@ def main():
                 "update_seconds": update_seconds, "guard_prob": guard_prob,
                 "guard_episodes": sum(1 for t in tasks if t.get("supply_guard")),
                 "teacher_steps": len(new_teacher), "bc_loss": stats.bc_loss,
+                "mean_attacks": float(np.mean([e.attacks for e in episodes])),
+                "entropy_attack": stats.entropy_attack,
             }
             writer.writerow(row)
             csv_file.flush()
@@ -714,7 +765,9 @@ def main():
                   f"pi_loss {stats.policy_loss:+7.4f} v_loss {stats.value_loss:7.4f} "
                   f"ent_bo {stats.entropy_bo:5.3f} ent_bl {stats.entropy_bl:5.3f} "
                   f"approx_kl {stats.approx_kl:+7.5f} clip% {stats.clip_fraction:5.3f} "
-                  f"kl_ref {stats.kl_ref:7.5f} ev {stats.explained_variance:+6.3f} "
+                  f"kl_ref {stats.kl_ref:7.5f} ev {stats.explained_variance:+6.3f} " +
+                  (f"attacks {row['mean_attacks']:.1f} ent_att {stats.entropy_attack:5.3f} "
+                   if attack_net is not None else "") +
                   f"| rollout {rollout_seconds:6.1f}s update {update_seconds:5.1f}s" +
                   (" [early-stopped]" if stats.stopped_early else "") +
                   (f" | guard {row['guard_episodes']}/{n_ep} teacher {len(new_teacher)} buf {len(teacher_buffer)} "
@@ -741,6 +794,11 @@ def main():
                         supply_net, os.path.join(export_dir, "supply_model"), supply_dim, NUM_BUILDORDER_CLASSES,
                         extra_meta={"kind": "supply", "trained_by": "ppo", "iteration": iteration},
                         feature_version=LAYOUT.bo_version)
+                if attack_net is not None:
+                    export_model(attack_net, os.path.join(export_dir, "attack_model"), LAYOUT.bo_global,
+                                 int(attack_meta["candidate_dim"]),
+                                 extra_meta={"kind": "attack", "trained_by": "ppo", "iteration": iteration},
+                                 feature_version=LAYOUT.bo_version)
                 print(f"  exported -> {export_dir}/ (buildorder/buildlocation/value"
                       f"{'/supply' if supply_net is not None else ''} model)")
 
@@ -756,6 +814,8 @@ def main():
                 "ref_bl_state": ref_bl_net.state_dict(),
                 **({"supply_state": supply_net.state_dict(), "ref_supply_state": ref_supply_net.state_dict()}
                    if supply_net is not None else {}),
+                **({"attack_state": attack_net.state_dict(), "ref_attack_state": ref_attack_net.state_dict()}
+                   if attack_net is not None else {}),
                 "policy_opt_state": policy_opt.state_dict(),
                 "value_opt_state": value_opt.state_dict(),
                 "args": vars(args),
@@ -770,7 +830,7 @@ def main():
                 break
 
             if args.eval_every > 0 and iteration % args.eval_every == 0:
-                run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net),
+                run_eval(pool, args, policy_state_dict(args, bo_net, bl_net, value_net, supply_net, attack_net),
                          norm_stats, weight_vec, iteration, f"iter_{iteration:04d}", eval_csv_path)
 
     pool.close()

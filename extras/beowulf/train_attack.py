@@ -69,6 +69,10 @@ def parse_args():
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--label-smoothing", type=float, default=0.0,
+                    help="Mix this much of a uniform distribution over all candidates into the rule's choice "
+                         "distribution, so the initial policy keeps exploring alternatives for RL (default: 0)")
+    ap.add_argument("--data-dir", default=None, help="Reuse the episodes of another run (default: <out-dir>/data)")
     ap.add_argument("--val-fraction", type=float, default=0.15, help="Episodes held out for validation")
     ap.add_argument("--build-dir", default="../../build_Release")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -137,7 +141,7 @@ def collect(args, data_dir: Path):
             print(f"[{i + 1}/{len(tasks)}, {time.time() - t0:.0f}s] {msg}", flush=True)
 
 
-def soft_targets(cand: np.ndarray, ncand: np.ndarray, label: np.ndarray) -> np.ndarray:
+def soft_targets(cand: np.ndarray, ncand: np.ndarray, label: np.ndarray, smoothing: float = 0.0) -> np.ndarray:
     """The rule's choice distribution per decision (see module docstring)."""
     t = np.zeros(cand.shape[:2], np.float32)
     for i in range(len(label)):
@@ -154,6 +158,9 @@ def soft_targets(cand: np.ndarray, ncand: np.ndarray, label: np.ndarray) -> np.n
             t[i, label[i]] = 1.0
         else:
             t[i, worth] = 1.0 / len(worth)
+    if smoothing > 0:
+        valid = np.arange(t.shape[1])[None, :] < ncand[:, None]
+        t = (1 - smoothing) * t + smoothing * valid / ncand[:, None]
     return t
 
 
@@ -180,7 +187,7 @@ def train(args, data_dir: Path):
 
     dev = torch.device(args.device)
     to = lambda a: torch.from_numpy(a).to(dev)  # noqa: E731
-    G, C, T = to(g), to(cand), to(soft_targets(cand, ncand, label))
+    G, C, T = to(g), to(cand), to(soft_targets(cand, ncand, label, args.label_smoothing).astype(np.float32))
     M = to(np.arange(MAX_CANDIDATES)[None, :] < ncand[:, None])
     VG, VC, VT = to(vg), to(vcand), to(soft_targets(vcand, vncand, vlabel))
     VM = to(np.arange(MAX_CANDIDATES)[None, :] < vncand[:, None])
@@ -199,13 +206,14 @@ def train(args, data_dir: Path):
             loss = loss_fn(VG, VC, VM, VT).item()
             pick = scores.argmax(-1)
             rule_attacks = VT[:, 0] < 0.5
+            entropy = torch.distributions.Categorical(logits=scores).entropy().mean().item()
             model_attacks = pick > 0
             agree = (rule_attacks == model_attacks).float().mean().item()
             # an attack the rule would also make (a target with positive rule probability)
             ok_target = (VT.gather(1, pick[:, None]).squeeze(1) > 0)[model_attacks].float().mean().item() \
                 if model_attacks.any() else float("nan")
         model.train()
-        return loss, agree, ok_target
+        return loss, agree, ok_target, entropy
 
     n = len(label)
     for epoch in range(args.epochs):
@@ -218,23 +226,25 @@ def train(args, data_dir: Path):
             loss.backward()
             opt.step()
             total += loss.item() * len(idx)
-        vloss, agree, ok_target = evaluate()
+        vloss, agree, ok_target, entropy = evaluate()
         print(f"epoch {epoch + 1}: train {total / n:.4f} val {vloss:.4f} attack/wait agreement {agree:.3f} "
-              f"target ok {ok_target:.3f}", flush=True)
+              f"target ok {ok_target:.3f} entropy {entropy:.3f}", flush=True)
 
     out = Path(args.out_dir) / "attack_model"
     bo_meta = json.load(open(args.init_buildorder + ".json"))
     export_model(model.cpu(), str(out), g.shape[1], CANDIDATE_DIM,
                  extra_meta={"kind": "attack", "trained_with": args.init_buildorder,
-                             "val_attack_wait_agreement": agree, "val_target_ok": ok_target},
+                             "val_attack_wait_agreement": agree, "val_target_ok": ok_target,
+                             "label_smoothing": args.label_smoothing, "val_entropy": entropy},
                  feature_version=int(bo_meta.get("feature_version", 5)))
     print(f"exported {out}.bin", flush=True)
 
 
 def main():
     args = parse_args()
-    data_dir = Path(args.out_dir) / "data"
+    data_dir = Path(args.data_dir) if args.data_dir else Path(args.out_dir) / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    Path(args.out_dir).mkdir(parents=True, exist_ok=True)
     collect(args, data_dir)
     train(args, data_dir)
 

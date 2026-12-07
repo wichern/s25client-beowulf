@@ -1087,3 +1087,14 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 
   Equivalent within the CIs (differences: deterministic target choice instead of random, all frontier
   buildings searched). Good init for stage 2: PPO on the attack decision (coarser cadence, soldier count).
+
+## 2026-12-07 · Learned attacks, stage 2: attack-only PPO (job `ppo-atk1`, running)
+- `train_ppo.py --init-attack PREFIX --attack-only --max-open-sites 6`: rollouts play BuildOrder/
+  BuildLocation/supply in their runtime decoding (as in real games) and sample only the attack decision
+  (s25py `attackSampling`); PPO head for kind-3 steps (CandidateScorer, wait + targets). ~130 attack
+  decisions and ~28 attacks per 200k-GF episode, i.e. a much denser credit signal than BuildOrder's.
+- Init `il1s10`: IL with label smoothing 0.1 (`train_attack.py --label-smoothing`): same argmax as il1
+  (agreement 1.000), sampling entropy 0.25 instead of 0.03, so PPO can explore.
+- Recipe: 6 train maps, 192 episodes x 200k GF per iteration, 60 iterations, gamma 0.9999 / lambda 0.9995
+  per 50 GF, terminal reward only (win/loss, timeout land lead tanh(3 log ratio)), T = 1, lr 1e-4,
+  kl 0.02 to the init. Held-out eval (Eigen2/Suempfe) at init: 0.53.
