@@ -117,6 +117,7 @@ int main(int argc, char** argv)
         ("beowulf-warehouse-attack-check", po::value<std::string>()->default_value("on"),"Beowulf: attack an occupied HQ/harbor/storehouse only with more soldier strength than its defenders: on (default) | off")
         ("beowulf-max-open-sites", po::value<unsigned>()->default_value(0),"Beowulf: no new building site while this many own sites are open (0 = off, default)")
         ("beowulf-open-sites-exempt-military", po::value<std::string>()->default_value("off"),"Beowulf: --beowulf-max-open-sites doesn't limit military sites: on | off (default)")
+        ("beowulf-boards-per-extra-site", po::value<unsigned>()->default_value(0),"Beowulf: every this many boards in storage raise --beowulf-max-open-sites by one (0 = off, default)")
         ("beowulf-military-site-rule", po::value<std::string>()->default_value("off"),"Beowulf: no new military site while military sites >= military buildings + 3 (AIJH's rule): on | off (default)")
         ("beowulf-usable-land-gain", po::value<std::string>()->default_value("off"),"Beowulf: location feature military_land_gain counts only usable land, no water: on | off (default; current models are trained with water counted)")
         ("beowulf-early-military-mask", po::value<std::string>()->default_value("on"),"Beowulf: no watchtower/fortress before the first military building (with a supply model or the ExpansionGuard): on (default) | off")
@@ -286,7 +287,8 @@ int main(int argc, char** argv)
                 beowulfAI->setWarehouseAttackCheck(warehouseAttackCheck == "on");
                 beowulfAI->setUsableLandGain(usableLandGain == "on");
                 beowulfAI->setSiteBudget(options["beowulf-max-open-sites"].as<unsigned>(), militarySiteRule == "on",
-                                         options["beowulf-open-sites-exempt-military"].as<std::string>() == "on");
+                                         options["beowulf-open-sites-exempt-military"].as<std::string>() == "on",
+                                         options["beowulf-boards-per-extra-site"].as<unsigned>());
                 if(options.count("beowulf-buildorder-model")
                    && !beowulfAI->loadBuildOrderModel(
                      RTTRCONFIG.expandPath(options["beowulf-buildorder-model"].as<std::string>())))

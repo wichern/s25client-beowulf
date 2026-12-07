@@ -259,9 +259,13 @@ bool Beowulf::isOverSiteBudget(const AIInterface& aii, BuildingType type) const
     if(maxOpenSites_ == 0 && !militarySiteRule_)
         return false;
     const auto& sites = aii.getBuildingSites();
-    if(maxOpenSites_ > 0 && sites.size() + orderedSites_.size() >= maxOpenSites_
-       && !(openSitesExemptMilitary_ && BuildingProperties::isMilitary(type)))
-        return true;
+    if(maxOpenSites_ > 0 && !(openSitesExemptMilitary_ && BuildingProperties::isMilitary(type)))
+    {
+        const unsigned limit =
+          maxOpenSites_ + (boardsPerExtraSite_ > 0 ? amountInStorage(GoodType::Boards) / boardsPerExtraSite_ : 0u);
+        if(sites.size() + orderedSites_.size() >= limit)
+            return true;
+    }
     if(militarySiteRule_ && BuildingProperties::isMilitary(type))
     {
         auto militarySites = static_cast<unsigned>(

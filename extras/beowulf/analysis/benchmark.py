@@ -111,6 +111,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="Beowulf: no new site while this many own sites are open, beowulf-battle default: 0 (off)")
     parser.add_argument("--beowulf-open-sites-exempt-military", choices=["on", "off"], default=None,
                         help="Beowulf: --beowulf-max-open-sites doesn't limit military sites, beowulf-battle default: off")
+    parser.add_argument("--beowulf-boards-per-extra-site", type=int, default=None,
+                        help="Beowulf: every this many boards in storage raise --beowulf-max-open-sites by one, "
+                             "beowulf-battle default: 0 (off)")
     parser.add_argument("--beowulf-military-site-rule", choices=["on", "off"], default=None,
                         help="Beowulf: no new military site while military sites >= military buildings + 3, "
                              "beowulf-battle default: off")
@@ -237,6 +240,8 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
             cmd += ["--beowulf-max-open-sites", str(args.beowulf_max_open_sites)]
         if args.beowulf_open_sites_exempt_military:
             cmd += ["--beowulf-open-sites-exempt-military", args.beowulf_open_sites_exempt_military]
+        if args.beowulf_boards_per_extra_site is not None:
+            cmd += ["--beowulf-boards-per-extra-site", str(args.beowulf_boards_per_extra_site)]
         if args.beowulf_military_site_rule:
             cmd += ["--beowulf-military-site-rule", args.beowulf_military_site_rule]
         if args.beowulf_usable_land_gain:
