@@ -152,6 +152,8 @@ def parse_args():
                          "this only looks a few hundred GF ahead)")
     ap.add_argument("--relative-military-coef", type=float, default=0.0,
                     help="extra reward potential coef * log(own / opponent military), clipped to +-2 (0 = off)")
+    ap.add_argument("--relative-land-coef", type=float, default=0.0,
+                    help="Extra shaping potential coef * log(own land / opponent land), clipped to +-2 (default: 0)")
     ap.add_argument("--failed-site-penalty", type=float, default=0.0,
                     help="Reward penalty per building site that failed to be placed or was demolished "
                          "again because it couldn't be connected (default: 0 = off)")
@@ -321,6 +323,7 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "policy_mode": policy_mode,
         "failed_site_penalty": args.failed_site_penalty,
         "relative_military_coef": args.relative_military_coef * args.shaping_scale,
+        "relative_land_coef": args.relative_land_coef * args.shaping_scale,
         "timeout_land_reward": args.timeout_land_reward,
         "timeout_land_metric": args.timeout_land_metric,
         "decision_interval_gf": args.decision_interval,

@@ -1098,3 +1098,11 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 - Recipe: 6 train maps, 192 episodes x 200k GF per iteration, 60 iterations, gamma 0.9999 / lambda 0.9995
   per 50 GF, terminal reward only (win/loss, timeout land lead tanh(3 log ratio)), T = 1, lr 1e-4,
   kl 0.02 to the init. Held-out eval (Eigen2/Suempfe) at init: 0.53.
+- Result `ppo-atk1` (60 iterations): the policy did not move. KL to the init 0.003, ~28 attacks per
+  episode throughout, in-run held-out eval 0.53 at every checkpoint (0.59 at it50 is noise). On 16k
+  recorded states the runtime argmax of it60 attacks in exactly the same states as the init and differs
+  only in 0.7 % of decisions (another worthwhile target). Not benchmarked. Cause: terminal-only reward
+  after 200k GF credits ~28 attacks per game with mostly noise.
+- Next (`ppo-atk2`): dense shaping for the attack decisions only through relative potentials
+  (`--relative-land-coef 3`, new: 3 log(own land / opponent land), plus relative military 1; all
+  absolute metric weights 0), shorter credit (gamma 0.9995, lambda 0.99 per 50 GF), lr 3e-4, ent 0.003.

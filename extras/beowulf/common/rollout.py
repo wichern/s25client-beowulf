@@ -69,6 +69,17 @@ def relative_military_phi(own: np.ndarray, opponent: Optional[np.ndarray], coef:
     return float(coef * np.clip(np.log((own[m] + 10.0) / (opponent[m] + 10.0)), -2.0, 2.0))
 
 
+def relative_land_phi(own: np.ndarray, opponent: Optional[np.ndarray], coef: float) -> float:
+    """Extra potential coef * log((own + c) / (opponent + c)) of the land ("country") metric, clipped to +-2:
+    the same quantity the timeout land reward scores at the end, as a dense signal between decisions
+    (e.g. whether an attack gained or lost land relative to the opponent)."""
+    if not coef or opponent is None or len(opponent) == 0:
+        return 0.0
+    from .metrics import METRIC_NAMES
+    m = METRIC_NAMES.index("country")
+    return float(coef * np.clip(np.log((own[m] + 50.0) / (opponent[m] + 50.0)), -2.0, 2.0))
+
+
 def timeout_land_reward(own: np.ndarray, opponent: np.ndarray, scale: float) -> float:
     """tanh(scale * log(own land / opponent land)) from the "country" metric: +-1 like a win/loss for a
     clear land lead at the end of a truncated game, ~0 for a draw."""
@@ -302,10 +313,14 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
                                                   timeout_land_scale)
         bootstrap_global = None
     rel_coef = task.get("relative_military_coef", 0.0)
+    land_coef = task.get("relative_land_coef", 0.0)
+
+    def relative_phi(own, opp):
+        return relative_military_phi(own, opp, rel_coef) + relative_land_phi(own, opp, land_coef)
     opp_metrics = [np.asarray(getattr(r, "opponent_metrics", []), dtype=np.float32) for r in rl_recs]
     opp_final = np.asarray(rec.opponent_metrics, dtype=np.float32)
     prev_phi = (phi_single(metrics[0], rl_recs[0].gf, norm_stats, weight_vec)
-                + relative_military_phi(metrics[0], opp_metrics[0], rel_coef)) if steps else \
+                + relative_phi(metrics[0], opp_metrics[0])) if steps else \
         phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
     for i, s in enumerate(steps):
         last = i + 1 == len(steps)
@@ -316,7 +331,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         s.next_gf = next_gf
         s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
                                            norm_stats, weight_vec, s.discount, terminal_coef,
-                                           relative_military_phi(next_metrics, next_opp, rel_coef))
+                                           relative_phi(next_metrics, next_opp))
     final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
 
     return EpisodeResult(
