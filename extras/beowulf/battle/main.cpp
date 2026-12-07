@@ -123,6 +123,7 @@ int main(int argc, char** argv)
         ("beowulf-early-military-mask", po::value<std::string>()->default_value("on"),"Beowulf: no watchtower/fortress before the first military building (with a supply model or the ExpansionGuard): on (default) | off")
         ("beowulf-buildorder-model", po::value<std::string>(),"Beowulf: build order model (.bin) instead of the bundled one (optional)")
         ("beowulf-buildlocation-model", po::value<std::string>(),"Beowulf: build location model (.bin) instead of the bundled one (optional)")
+        ("beowulf-attack-model", po::value<std::string>(),"Beowulf: learned attack decision model (.bin); default: AIJH's attack rule")
         ("beowulf-supply-model", po::value<std::string>(),"Beowulf: learned supply decision model (.bin) instead of the bundled one, or off (no supply decisions, as before it was bundled)")
         ("version", "Show version information and exit")
         ;
@@ -310,6 +311,13 @@ int main(int argc, char** argv)
                           RTTRCONFIG.expandPath(options["beowulf-supply-model"].as<std::string>())))
                 {
                     bnw::cerr << "Could not load the supply model" << std::endl;
+                    return 1;
+                }
+                if(options.count("beowulf-attack-model")
+                   && !beowulfAI->loadAttackModel(
+                     RTTRCONFIG.expandPath(options["beowulf-attack-model"].as<std::string>())))
+                {
+                    bnw::cerr << "Could not load the attack model" << std::endl;
                     return 1;
                 }
             }

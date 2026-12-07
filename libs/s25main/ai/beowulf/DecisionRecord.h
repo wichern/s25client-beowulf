@@ -23,7 +23,8 @@ struct DecisionRecord
     {
         BuildOrder,
         BuildLocation,
-        Supply ///< ModelSupply decision (BuildOrder observation and class layout)
+        Supply, ///< ModelSupply decision (BuildOrder observation and class layout)
+        Attack  ///< ModelAttack decision (BuildOrder global, candidates = wait + targets)
     };
     Kind kind = Kind::BuildOrder;
     unsigned gf = 0;

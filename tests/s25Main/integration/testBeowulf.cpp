@@ -11,6 +11,7 @@
 #include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
 #include "ai/beowulf/EconomyManager.h"
+#include "ai/beowulf/ModelAttack.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/beowulf/RoadBuilder.h"
 #include "ai/beowulf/SupplyGuard.h"
@@ -19,6 +20,7 @@
 #include "enum_cast.hpp"
 #include "factories/AIFactory.h"
 #include "factories/BuildingFactory.h"
+#include "figures/nofPassiveSoldier.h"
 #include "network/GameMessage_Chat.h"
 #include "notifications/BuildingNote.h"
 #include "worldFixtures/WorldWithGCExecution.h"
@@ -26,6 +28,7 @@
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noGranite.h"
 #include "nodeObjs/noTree.h"
+#include "gameData/SettingTypeConv.h"
 #include "gameTypes/BuildingCount.h"
 #include "gameData/BuildingProperties.h"
 #include <boost/filesystem/operations.hpp>
@@ -736,6 +739,80 @@ BOOST_FIXTURE_TEST_CASE(NoResourcesKeepsWoodcutterNearForester, BiggerWorldWithG
     BuildingFactory::createBuilding(world, BuildingType::Forester, bldPos + MapPoint(0, 4), curPlayer, Nation::Romans);
     demolishNoResources(world, curPlayer, bldPos, BuildingType::Woodcutter);
     BOOST_TEST(world.getSpecObj<noBuilding>(bldPos));
+}
+
+namespace {
+using AttackWorld = WorldWithGCExecution<2, 20, 12>;
+
+nobMilitary& addWatchtower(AttackWorld& fixture, unsigned player, MapPoint pos, unsigned numSoldiers, Job soldierJob)
+{
+    BOOST_TEST_REQUIRE((fixture.world.getBQ(pos, player) == BuildingQuality::Castle));
+    auto* bld = static_cast<nobMilitary*>(
+      BuildingFactory::createBuilding(fixture.world, BuildingType::Watchtower, pos, player, Nation::Romans));
+    BOOST_TEST_REQUIRE(bld);
+    for(unsigned i = 0; i < numSoldiers; i++)
+    {
+        auto& soldier = fixture.world.addFigure(
+          pos, std::make_unique<nofPassiveSoldier>(pos, player, bld, bld, getSoldierRank(soldierJob)));
+        fixture.world.getPlayer(player).increaseInventoryJob(soldier.getJobType(), 1);
+        soldier.walkToGoal();
+    }
+    BOOST_TEST_REQUIRE(bld->getNumTroops() == numSoldiers);
+    return *bld;
+}
+} // namespace
+
+// ModelAttack: targets near the border with available attackers, AIJH's worthwhile flag, the "wait"
+// candidate first, and the rule label when recording without a model.
+BOOST_FIXTURE_TEST_CASE(AttackOptionsAndRuleLabel, AttackWorld)
+{
+    std::array<MapPoint, 2> hq;
+    for(unsigned i = 0; i < 2; i++)
+    {
+        curPlayer = i;
+        hq[i] = world.getPlayer(i).getHQPos();
+        this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    }
+    curPlayer = 0;
+    const MapPoint ownPos = world.makeMapPoint(hq[0] + Position(0, 6));
+    const MapPoint weakPos = world.makeMapPoint(hq[1] + Position(0, 6));
+    addWatchtower(*this, 0, ownPos, 6, Job::General);
+    addWatchtower(*this, 1, weakPos, 1, Job::Private);
+    for(unsigned i = 0; i < 2; i++)
+    {
+        world.makeVisibleAroundPoint(ownPos, 1, i);
+        world.makeVisibleAroundPoint(weakPos, 1, i);
+        world.makeVisibleAroundPoint(hq[i], 1, 1 - i);
+    }
+
+    std::vector<gc::GameCommandPtr> gcs;
+    AIInterface aii(world, gcs, curPlayer);
+    const auto options = beowulf::ModelAttack::gatherOptions(world, aii);
+    const auto weak = std::find_if(options.begin(), options.end(), [&](const auto& o) { return o.pos == weakPos; });
+    BOOST_TEST_REQUIRE((weak != options.end()));
+    BOOST_TEST(weak->attackers > 0u);
+    BOOST_TEST(weak->defenders == 1u);
+    BOOST_TEST(weak->worthwhile);
+    for(const auto& option : options)
+        BOOST_TEST(option.target->getPlayer() == 1u);
+
+    beowulf::ModelAttack attack;
+    std::vector<beowulf::DecisionRecord> records;
+    attack.setSampling(false, [&](beowulf::DecisionRecord&& record) { records.push_back(std::move(record)); });
+    BOOST_TEST(!attack.isActive()); // recording rule decisions is opt-in
+    attack.setRecordWithoutModel(true);
+    BOOST_TEST(attack.isActive());
+    const auto chosen = attack.decide(world, aii, 1000, beowulf::FeatureVersion::V8);
+    BOOST_TEST_REQUIRE(records.size() == 1u);
+    const auto& record = records.front();
+    BOOST_TEST((record.kind == beowulf::DecisionRecord::Kind::Attack));
+    BOOST_TEST(record.observation.numCandidates == options.size() + 1u);
+    BOOST_TEST(record.observation.candidateFeatureDim == beowulf::ModelAttack::CandidateDim);
+    BOOST_TEST(record.observation.candidates[0] == 1.f); // wait
+    BOOST_TEST(record.action == -1);                    // no model
+    BOOST_TEST(record.teacherAction > 0);               // a worthwhile target exists -> the rule attacks
+    BOOST_TEST_REQUIRE(chosen.has_value());
+    BOOST_TEST(chosen->worthwhile);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

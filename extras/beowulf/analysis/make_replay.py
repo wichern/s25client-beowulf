@@ -119,6 +119,7 @@ def main() -> int:
                  "beowulf_buildorder_model": "--beowulf-buildorder-model",
                  "beowulf_buildlocation_model": "--beowulf-buildlocation-model",
                  "beowulf_supply_model": "--beowulf-supply-model",
+                 "beowulf_attack_model": "--beowulf-attack-model",
                  "beowulf_early_military_mask": "--beowulf-early-military-mask",
                  "beowulf_warehouse_attack_check": "--beowulf-warehouse-attack-check",
                  "beowulf_usable_land_gain": "--beowulf-usable-land-gain",

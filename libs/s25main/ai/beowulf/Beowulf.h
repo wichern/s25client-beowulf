@@ -7,6 +7,7 @@
 #include "ai/aijh/AIPlayerJH.h"
 #include "ai/beowulf/ExpansionGuard.h"
 #include "ai/beowulf/Helper.h"
+#include "ai/beowulf/ModelAttack.h"
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/ModelPlacement.h"
 #include "ai/beowulf/ModelSupply.h"
@@ -76,6 +77,7 @@ public:
         buildOrder_.setSampling(sampling, listener, policyTemperature);
         placement_.setSampling(sampling, listener, policyTemperature);
         supply_.setSampling(sampling, listener, policyTemperature);
+        attack_.setSampling(sampling, listener, policyTemperature);
     }
     /// Rule-based guards (off by default; the baselines were better without): the ExpansionGuard forces a
     /// cheap military building while there is none and blocks watchtowers/fortresses until then, the
@@ -119,6 +121,13 @@ public:
     /// model is loaded by default; without one Beowulf makes no supply decisions.
     bool loadSupplyModel(const boost::filesystem::path& file) { return supply_.load(file); }
     void unloadSupplyModel() { supply_.unload(); }
+    /// Learned attack decision (ModelAttack). No bundled model: without one (and without recording
+    /// decisions) Beowulf attacks with AIJH's rule.
+    bool loadAttackModel(const boost::filesystem::path& file) { return attack_.load(file); }
+    const ModelAttack& getAttack() const { return attack_; }
+    /// Training mode: record attack decisions with AIJH's rule labels also without an attack model (the
+    /// rule then attacks through ModelAttack's target search). Off by default.
+    void setRecordAttackDecisions(bool record) { attack_.setRecordWithoutModel(record); }
 
 protected:
     void onRunGF(unsigned gf) override;
@@ -128,6 +137,7 @@ protected:
     void onConstructionOrdered(BuildingType type, MapPoint pt) override;
     bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
                             unsigned attackersStrength) const override;
+    void tryToAttack() override;
 
 private:
     /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
@@ -146,6 +156,7 @@ private:
     BuildHistory buildHistory_;
     ModelPlacement placement_;
     ModelSupply supply_;
+    ModelAttack attack_;
     bool useBuildOrderModel_ = true;
     bool useBuildLocationModel_ = true;
     PlacementScope placementScope_ = PlacementScope::All;

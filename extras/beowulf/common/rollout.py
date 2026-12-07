@@ -243,7 +243,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     supply_steps = [(np.asarray(r.global_, dtype=np.float32), np.asarray(r.action_mask, dtype=np.float32) > 0.5,
                      int(r.action), int(r.teacher_action), int(r.gf)) for r in rec.steps if r.kind == 2]
     # Supply decisions (kind 2) are PPO steps only if the learner trains the supply net.
-    rl_recs = [r for r in rec.steps if not r.teacher
+    # Attack decisions (kind 3) are not trained by PPO yet (train_attack.py imitates the rule).
+    rl_recs = [r for r in rec.steps if not r.teacher and r.kind != 3
                and (r.kind != 2 or (trains_supply and sampling and r.action >= 0))]
     steps: List[Step] = []
     type_counts = np.zeros(NUM_BUILDORDER_CLASSES, dtype=np.int64)

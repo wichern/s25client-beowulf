@@ -73,6 +73,8 @@ public:
     /// (sum of HITPOINTS). Default: AIJH's rule (on Hard, only occupied military buildings weaker than that).
     virtual bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
                                     unsigned attackersStrength) const;
+    /// Land attacks, called every attack interval. Default: AIJH's rule (tries to attack the enemy).
+    virtual void tryToAttack();
 
     /// Test whether the player should resign or not
     bool testDefeat();
@@ -198,8 +200,6 @@ public:
     void checkForester();
     /// stop/resume granitemine production
     void checkGranitMine();
-    /// Tries to attack the enemy
-    void tryToAttack();
     /// sea attack
     void trySeaAttack();
     /// checks if there is at least 1 sea id connected to the harbor spot with at least 2 harbor spots! when

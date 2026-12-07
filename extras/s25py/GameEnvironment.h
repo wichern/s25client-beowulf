@@ -40,6 +40,13 @@ struct GameSettings
     bool expansionGuard = false;
     /// runEpisode only: learned supply decision model (.bin); empty = none.
     std::string supplyModel;
+    /// runEpisode only: learned attack decision model (.bin); empty = AIJH's attack rule.
+    std::string attackModel;
+    /// runEpisode only: record the attack decisions with AIJH's rule labels also without an attack model
+    /// (the rule then attacks through beowulf::ModelAttack's target search).
+    bool recordAttacks = false;
+    /// runEpisode only: Beowulf's site budget (beowulf::Beowulf::setSiteBudget; 0 = off).
+    unsigned maxOpenSites = 0;
     /// runEpisode only: record decisions even when not sampling (the runtime decoding then records only
     /// the ModelSupply decisions with their rule labels; BuildOrder/BuildLocation record only when sampling).
     bool recordDecisions = false;

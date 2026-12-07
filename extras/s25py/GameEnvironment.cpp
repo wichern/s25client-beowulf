@@ -370,6 +370,10 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     else if(!beowulfAI->loadSupplyModel(settings.supplyModel))
         throw std::runtime_error("Could not load the supply model " + settings.supplyModel);
     beowulfAI->setExpansionGuardEnabled(settings.expansionGuard);
+    if(!settings.attackModel.empty() && !beowulfAI->loadAttackModel(settings.attackModel))
+        throw std::runtime_error("Could not load the attack model " + settings.attackModel);
+    beowulfAI->setRecordAttackDecisions(settings.recordAttacks);
+    beowulfAI->setSiteBudget(settings.maxOpenSites, false);
     // The value input is a BuildOrder observation in the BuildOrder model's layout.
     const beowulf::FeatureVersion valueFeatureVersion = beowulfAI->getBuildOrder().getFeatureVersion();
     const auto observeValueGlobal = [&](unsigned gf) {
@@ -389,6 +393,7 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
                 case beowulf::DecisionRecord::Kind::BuildOrder: step.kind = 0; break;
                 case beowulf::DecisionRecord::Kind::BuildLocation: step.kind = 1; break;
                 case beowulf::DecisionRecord::Kind::Supply: step.kind = 2; break;
+                case beowulf::DecisionRecord::Kind::Attack: step.kind = 3; break;
             }
             step.gf = decision.gf;
             step.global = std::move(decision.observation.global);

@@ -53,6 +53,7 @@ Beowulf::Beowulf(const unsigned char playerId, const GameWorldBase& gwb, const A
     supply_.load(getDefaultSupplyModelPath());
     buildOrder_.setBuildHistory(&buildHistory_);
     supply_.setBuildHistory(&buildHistory_);
+    attack_.setBuildHistory(&buildHistory_);
     subBuildingNotes_ = gwb.getNotifications().subscribe<BuildingNote>([this, playerId](const BuildingNote& note) {
         if(note.player != playerId)
             return;
@@ -235,6 +236,20 @@ void Beowulf::onConstructionOrdered(const BuildingType type, const MapPoint pt)
         buildOrder_.spend(type);
         orderedSites_[pt] = type;
     }
+}
+
+void Beowulf::tryToAttack()
+{
+    if(!attack_.isActive())
+    {
+        AIPlayerJH::tryToAttack();
+        return;
+    }
+    const auto& world = static_cast<const GameWorld&>(getWorld());
+    AIInterface& aii = getInterface();
+    if(const auto option =
+         attack_.decide(world, aii, world.getEvMgr().getCurrentGF(), buildOrder_.getFeatureVersion()))
+        aii.Attack(option->pos, option->attackers, true);
 }
 
 bool Beowulf::isAttackWorthwhile(const nobBaseMilitary& target, const unsigned attackersCount,
