@@ -990,3 +990,26 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 - **Board shortage:** Beowulf runs 14 open sites at 5-10k GF vs. AIJH's 8-9 with the same board
   output; AIJH caps military sites at military buildings + 3, Beowulf's build decision has no cap.
 - All three are in the backlog (progress.json), ranked: water/usable land, site budget, demolitions.
+
+## 2026-12-08 · Water as land: usable-land count, feature and reward measured — default stays off
+- `GameObserver::isUsableLand/countUsableLand` (a node with walkable terrain around it); result JSONs
+  and the s25py episode record carry `usable_land` per player; dashboard `usable_land_ratio`.
+  `--beowulf-usable-land-gain on` makes the location feature military_land_gain ignore water;
+  `train_ppo.py --timeout-land-metric usable` (default) rewards the usable-land lead.
+- Measured (job `usable`; "land" = engine statistic with water, "usable" = without):
+
+  | | 100k train | 100k held-out | 400k (192) | small (192) |
+  |---|---|---|---|---|
+  | supply4 (feature as trained) | 0.51, land 1.04 | 0.69, land 1.43 | 0.44, land 0.69 | 0.39 |
+  | supply4, usable-land feature on | 0.50, usable 0.99 | 0.53, usable 1.24 | 0.37, usable 0.55 | 0.34 |
+  | land3ns it60 (feature as trained) | **0.60**, land 1.10 | 0.68, land 1.53 | 0.43, land 0.71 | **0.44** |
+  | land3ns it60, feature on | 0.54, usable 1.07 | 0.57, usable 1.26 | 0.41, usable 0.59 | 0.40 |
+  | usl3 it20 (PPO: usable reward + feature) | 0.54, usable 1.10 | 0.70, usable 1.53 | 0.41, usable 0.64 | 0.33 |
+  | usl3 it60 | 0.54, usable 1.06 | 0.59, usable 1.29 | 0.42, usable 0.69 | 0.38 |
+
+  Findings: (1) in aggregate Beowulf does not own more water than AIJH: usable-land ratio ≈ land
+  ratio (e.g. supply4u 0.99 vs. 1.00, land3nsu 1.07 vs. 1.07) -- water grabbing is a per-game visual
+  problem, not a scoring trick. (2) Switching the feature on for models trained with water counted
+  costs 0.06-0.16 (distribution shift of the location model); 60 PPO iterations don't recover it.
+  So the default stays **off** (all current models; old games replay identically, checked on the
+  Suempfe replay game). A usable-land model needs IL data regenerated with the feature on, then PPO.

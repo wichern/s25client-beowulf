@@ -64,7 +64,7 @@ private:
     BuildLocationModel model_;
     std::vector<std::pair<MapPoint, unsigned>> recent_; //< (point, gf) returned by select()
     bool sampling_ = false;
-    bool usableLandGain_ = true;
+    bool usableLandGain_ = false;
     float policyTemperature_ = 0.f;
     DecisionListener listener_;
     unsigned numSelected_ = 0;
