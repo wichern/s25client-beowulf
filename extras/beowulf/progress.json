@@ -299,6 +299,24 @@
   ],
   "backlog": [
     {
+      "title": "Water counts as land: barracks placed only to claim water (user, replay 2026-12-07)",
+      "why": "The engine's Country statistic counts every owned node including water (GameWorld::recalcTerritory sizeChanges), and so do the BL candidate feature military_land_gain (GameObserver::militaryLandGain) and the PPO land-lead reward (--timeout-land-reward) and the benchmark's timeout leader. So a barracks that only claims a lake looks like progress to the model and to the reward. Fix: usable-land count (walkable/buildable terrain) as a new metric + feature version (land gain without water), reward on usable land; report usable-land ratio in the benchmark next to the game's land statistic.",
+      "effort": "M",
+      "status": "next"
+    },
+    {
+      "title": "Too many concurrent building sites early (board shortage): Beowulf 14 vs. AIJH 8 open sites at 5-10k GF",
+      "why": "8 instrumented 100k games (land3ns it60): open sites B/A 13.9/8.0 at 5k, 13.9/9.1 at 10k, 11.6/8.8 at 20k with the same board output, so sites wait for boards. AIJH limits military sites to military buildings + 3 (BuildingPlanner::wantMoreMilitaryBlds) and every type to its wanted count; Beowulf's build/noOp decision has no such limit (and is frozen in the current PPO recipe). Options: mask new sites when open sites exceed a board-based budget (rule as mask), an open-sites/boards input, or let PPO train the build probability again with the land reward and a big batch.",
+      "effort": "S",
+      "status": "next"
+    },
+    {
+      "title": "Early demolitions: unconnectable sites and quickly depleted woodcutters/mines (user, replay 2026-12-07)",
+      "why": "Instrumented demolitions (8 games, before 25k GF): mostly AIJH's job system removing sites it cannot connect by road (Jobs.cpp, 'jh_job') and buildings without resources (woodcutter/hunter/quarry, even an iron mine at 7.5k GF). Per game it varies: Suempfe 38 Beowulf vs. 5 AIJH, Yy 18 vs. 4, but Bergruft 37 vs. 71. Military buildings demolished as useless (inland): Beowulf 82 vs. AIJH 28 over the whole games. Fix ideas: road reachability as a hard candidate mask (was 'cut unconnectable placements below 5%'), resource amount check for woodcutters/mines as a mask, fewer inland military buildings (relates to the small-maps item).",
+      "effort": "M",
+      "status": "open"
+    },
+    {
       "title": "PPO land3ns recipe on longer games (200k/400k) and more iterations; then decide installation",
       "why": "land3ns it60 (100k, land-lead reward, no shaping, frozen build prob, 160 eps/it) is the first PPO gain on the protocol (train 0.60, held-out 0.68, small 0.44) but 400k is unchanged (0.43). Continue from land3ns it60 with --max-gf 200000/400000 (fewer episodes per iteration fit), and/or more 100k iterations while held-out keeps rising; include small maps in training.",
       "effort": "M",

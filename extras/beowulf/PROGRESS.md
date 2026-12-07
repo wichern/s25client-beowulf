@@ -977,3 +977,16 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
   (land 1.43 -> 1.53), small maps +0.05, 400k unchanged (trained on 100k only). The shaped Phi was the
   problem: the less of it, the better. Not installed yet. Replay: `.tmp/noteworthy/20261207-land3ns-suempfe-fast-win`
   (Suempfe, outright win at 51k GF; the init only led on land at the 100k timeout).
+
+## 2026-12-07 · User replay review (land3ns Suempfe): water, early demolitions, board shortage
+- **Barracks for water:** the engine's land statistic (`Country`) counts owned water nodes; the same
+  holds for the location feature `military_land_gain`, the new land-lead PPO reward and the benchmark's
+  timeout leader. Claiming a lake therefore looks like progress to model, reward and evaluation.
+- **Early demolitions** (temporary instrumentation, 8 games, not committed): mostly sites AIJH's job
+  system removes because no road connects them, and woodcutters/hunters/quarries (one iron mine at
+  7.5k GF) without resources. Strongly map-dependent: Suempfe 38 (Beowulf) vs. 5 (AIJH) before 25k GF,
+  Yy 18 vs. 4, Bergruft 37 vs. 71. Over the whole games Beowulf demolishes 82 inland military buildings,
+  AIJH 28.
+- **Board shortage:** Beowulf runs 14 open sites at 5-10k GF vs. AIJH's 8-9 with the same board
+  output; AIJH caps military sites at military buildings + 3, Beowulf's build decision has no cap.
+- All three are in the backlog (progress.json), ranked: water/usable land, site budget, demolitions.
