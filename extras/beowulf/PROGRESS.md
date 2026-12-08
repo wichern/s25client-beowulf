@@ -1106,3 +1106,12 @@ Frozen protocol on both seed sets (5000 and 9000), 384 games per model:
 - Next (`ppo-atk2`): dense shaping for the attack decisions only through relative potentials
   (`--relative-land-coef 3`, new: 3 log(own land / opponent land), plus relative military 1; all
   absolute metric weights 0), shorter credit (gamma 0.9995, lambda 0.99 per 50 GF), lr 3e-4, ent 0.003.
+- Result `ppo-atk2` (40 iterations, dense relative land/military shaping): the sampled policy moved
+  (KL to init 0.019, entropy 0.27 -> 0.17, value net explains 87 % of the return variance), but only
+  towards the rule: p(attack | no worthwhile target) 0.063 -> 0.031, p(wait | worthwhile target) 0.050 ->
+  0.064, unworthwhile targets stay ~0. The runtime argmax is unchanged (same attack/wait in every
+  recorded state, other target in 0.7 %); in-run held-out eval 0.53-0.59 = noise. Not benchmarked.
+- Conclusion: within this action space ("attack target X with all available soldiers now, or wait")
+  AIJH's rule is a local optimum that PPO confirms instead of beating. New tactics need actions the rule
+  cannot express: how many soldiers (keep defenders, probe vs. all-in), concentrating troops before a
+  mass attack, target priority by land/economy value, not only per-target strength.
