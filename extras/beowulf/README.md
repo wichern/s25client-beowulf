@@ -1,5 +1,7 @@
 # beowulf
 
+Overview of all attempts, findings and the backlog: [`FINDINGS.md`](FINDINGS.md).
+
 Trains the ML parts of the **Beowulf** AI (`libs/s25main/ai/beowulf`): *what* to build next
 (BuildOrder) and *where* (BuildLocation). Details for deep dives and agents: [`AGENTS.md`](AGENTS.md).
 

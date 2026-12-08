@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-07",
+  "updated": "2026-12-08",
   "goal": "Beowulf: ML-driven build order + build location that beats AIJH and is mergeable upstream",
   "targets": {
     "score": 0.5,

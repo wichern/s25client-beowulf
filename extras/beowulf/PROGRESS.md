@@ -4,6 +4,8 @@ One entry per finished step: what was done, the result, and the decision it led 
 step states are in [`progress.json`](progress.json). The dashboard (`analysis/progress_dashboard.py`
 → `.tmp/progress/index.html`) shows both together with the benchmark numbers.
 
+Condensed overview of attempts, findings and the ranked backlog: [`FINDINGS.md`](FINDINGS.md).
+
 **Resuming after a shutdown:** `./jobs/jobs.py status`, then `./jobs/jobs.py resume`. Before
 shutting down, if possible: `./jobs/jobs.py stop`. Every job continues where it left off.
 
