@@ -16,6 +16,7 @@
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
 #include <boost/filesystem/path.hpp>
+#include <functional>
 #include <map>
 
 namespace beowulf {
@@ -67,6 +68,25 @@ public:
     /// Before granting a token, check with AIJH's position search that the type can be placed at all
     /// (an infeasible type passes its slot to the next-ranked one).
     void setFeasibilityCheck(bool enabled) { feasibilityCheck_ = enabled; }
+    void setArmorySiteCheck(bool enabled) { armorySiteCheck_ = enabled; }
+    void setArmoryPlacementExperiments(bool reserve, bool checkRoad)
+    {
+        reserveArmorySite_ = reserve;
+        checkArmoryRoad_ = checkRoad;
+    }
+    void setPreferProtectedMineSites(bool enabled) { preferProtectedMineSites_ = enabled; }
+    void setEarlyBrewing(bool well, bool brewery)
+    {
+        earlyWell_ = well;
+        earlyBrewery_ = brewery;
+    }
+    unsigned getProtectedMineSelections() const { return protectedMineSelections_; }
+    static constexpr unsigned MineSupplyStartGf = 100000;
+    void setMineSupplyExperiments(bool food, bool replacement)
+    {
+        mineFoodProduction_ = food;
+        replaceMiningSupply_ = replacement;
+    }
     /// When the location model has no candidate for a spot AIJH found valid, use AIJH's spot (instead of
     /// not building).
     void setNoCandidateFallback(bool enabled) { noCandidateFallback_ = enabled; }
@@ -75,7 +95,7 @@ public:
     void setTrainingMode(bool sampling, const DecisionListener& listener, float policyTemperature = 0.f)
     {
         buildOrder_.setSampling(sampling, listener, policyTemperature);
-        placement_.setSampling(sampling, listener, policyTemperature);
+        placement_.setSampling(sampling && !unifiedConstruction_, listener, policyTemperature);
         supply_.setSampling(sampling, listener, policyTemperature);
         attack_.setSampling(sampling, listener, policyTemperature);
     }
@@ -86,6 +106,8 @@ public:
     void setSupplyGuardEnabled(bool enabled) { supplyGuardEnabled_ = enabled; }
     /// The ExpansionGuard's mask (no watchtower/fortress before the first military building), active with
     /// the ExpansionGuard or a supply model. On by default; off only for measuring it.
+    /// Requires a loaded BuildOrder model with a wait action.
+    bool setUnifiedConstruction(bool enabled);
     void setEarlyMilitaryMask(bool enabled) { earlyMilitaryMask_ = enabled; }
     /// Don't attack an occupied headquarters/harbor/storehouse with less soldier strength than its
     /// defenders (AIJH checks the strength only for military buildings, so early on small maps it keeps
@@ -136,6 +158,7 @@ protected:
     bool isBuildingWanted(BuildingType type) const override;
     helpers::OptionalEnum<BuildingType> chooseMilitaryBuildingType(MapPoint pt) override;
     MapPoint chooseBuildingPosition(BuildingType type, MapPoint aijhChoice) override;
+    bool allowsBuildingAt(BuildingType type, MapPoint pos) override;
     void onConstructionOrdered(BuildingType type, MapPoint pt) override;
     bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
                             unsigned attackersStrength) const override;
@@ -144,9 +167,27 @@ protected:
 private:
     /// Queue AIJH build jobs for a newly granted token, like AIJH's planner does for wanted types.
     void queueJobsFor(BuildingType type);
+    void grantEarlyBrewingOrders(unsigned gf, const std::function<bool(BuildingType)>& isAllowed);
+    void grantMiningSupplyOrders(unsigned gf, const std::function<bool(BuildingType)>& isAllowed);
+    MapPoint chooseDefaultBuildingPosition(BuildingType type, MapPoint aijhChoice);
+    MapPoint preferProtectedMineSite(BuildingType type, MapPoint preferred);
     /// Whether AIJH's position search finds a spot for `type` around any anchor queueJobsFor would use.
     bool isFeasible(BuildingType type);
     bool feasibilityCheck_ = false;
+    bool armorySiteCheck_ = false;
+    void updateArmoryReservation(unsigned gf);
+    bool reserveArmorySite_ = false;
+    bool checkArmoryRoad_ = false;
+    bool firstArmoryBuilt_ = false;
+    MapPoint reservedArmory_ = MapPoint::invalid();
+    bool preferProtectedMineSites_ = false;
+    bool earlyWell_ = false;
+    bool earlyBrewery_ = false;
+    bool mineFoodProduction_ = false;
+    bool replaceMiningSupply_ = false;
+    helpers::EnumArray<unsigned, BuildingType> replacementTargets_{};
+    helpers::EnumArray<unsigned, BuildingType> nextReplacementGf_{};
+    unsigned protectedMineSelections_ = 0;
     bool noCandidateFallback_ = false;
 
     /// Building sites ordered with a token whose execution is still pending -> type. A rejected one
@@ -164,6 +205,7 @@ private:
     PlacementScope placementScope_ = PlacementScope::All;
     ExpansionGuard expansionGuard_;
     bool expansionGuardEnabled_ = false;
+    bool unifiedConstruction_ = false;
     bool earlyMilitaryMask_ = true;
     bool warehouseAttackCheck_ = true;
     unsigned maxOpenSites_ = 0;

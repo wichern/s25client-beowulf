@@ -14,6 +14,7 @@
 #include "nofAggressiveDefender.h"
 #include "nofDefender.h"
 #include "nofPassiveSoldier.h"
+#include "notifications/BuildingRemovalNote.h"
 #include "postSystem/PostMsgWithBuilding.h"
 #include "random/Random.h"
 #include "world/GameWorld.h"
@@ -226,6 +227,7 @@ void nofAttacker::walked()
                                                                           PostCategory::Military, *attacked_goal));
 
                     nobBaseMilitary* tmpGoal = attacked_goal; // Store in a temporary in case it gets reset by Destroy
+                    world->getNotifications().publish(BuildingRemovalNote{"attacker_razed", *tmpGoal, player});
                     tmpGoal->destroy();
                     delete tmpGoal;
                     attacked_goal = nullptr;

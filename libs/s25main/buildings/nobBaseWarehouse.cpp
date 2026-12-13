@@ -26,6 +26,9 @@
 #include "helpers/pointerContainerUtils.h"
 #include "network/GameClient.h"
 #include "nobMilitary.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/BrewingNote.h"
+#include "notifications/RecruitmentNote.h"
 #include "random/Random.h"
 #include "variant.h"
 #include "world/GameWorld.h"
@@ -533,6 +536,7 @@ void nobBaseWarehouse::handleRecrutingEvent()
 
     inventory.remove(GoodType::Beer, realRecruits);
     owner.decreaseInventoryWare(GoodType::Beer, realRecruits);
+    world->getNotifications().publish(RecruitmentNote{player, pos, realRecruits});
 
     // Evtl. versuchen nächsten zu rekrutieren
     tryRecruiting();
@@ -742,6 +746,8 @@ bool nobBaseWarehouse::freePlaceAtFlag()
 
 void nobBaseWarehouse::addWare(std::unique_ptr<Ware> ware)
 {
+    if(isArmoryMaterial(ware->type))
+        world->getNotifications().publish(ArmoryMaterialMovementNote{"stored", *ware, this});
     // Ware not dependent anymore (only if we had a goal)
     if(ware->getGoal())
     {
@@ -756,6 +762,9 @@ void nobBaseWarehouse::addWare(std::unique_ptr<Ware> ware)
     world->getPlayer(player).removeWare(*ware);
 
     inventory.add(type);
+    if(type == GoodType::Beer)
+        world->getNotifications().publish(
+          BeerTransportNote{"stored", player, ware->getObjId(), ware->getLocation(), this});
 
     checkUsesForNewWare(type);
 }

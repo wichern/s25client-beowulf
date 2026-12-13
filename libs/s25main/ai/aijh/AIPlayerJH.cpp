@@ -23,12 +23,16 @@
 #include "helpers/MaxEnumValue.h"
 #include "helpers/containerUtils.h"
 #include "network/GameMessages.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/BrewingNote.h"
 #include "notifications/BuildingNote.h"
+#include "notifications/BuildingRemovalNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
 #include "notifications/ResourceNote.h"
 #include "notifications/RoadNote.h"
 #include "notifications/ShipNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "pathfinding/PathConditionRoad.h"
 #include "nodeObjs/noAnimal.h"
 #include "nodeObjs/noFlag.h"
@@ -679,10 +683,10 @@ void AIPlayerJH::setFarmedNodes(const MapPoint pt, bool set)
 }
 
 MapPoint AIPlayerJH::findBestPosition(const MapPoint& pt, AIResource res, BuildingQuality size, unsigned radius,
-                                      int minimum)
+                                      int minimum, const std::function<bool(MapPoint)>& accept)
 {
     resourceMaps[res].updateAround(pt, radius);
-    return resourceMaps[res].findBestPosition(pt, size, radius, minimum);
+    return resourceMaps[res].findBestPosition(pt, size, radius, minimum, accept);
 }
 
 void AIPlayerJH::executeAIJob()
@@ -916,7 +920,8 @@ void AIPlayerJH::distributeMaxRankSoldiersByBlocking(unsigned limit, nobBaseWare
         }
     }
 }
-MapPoint AIPlayerJH::simpleFindPosition(const MapPoint& pt, BuildingQuality size, unsigned radius) const
+MapPoint AIPlayerJH::simpleFindPosition(const MapPoint& pt, BuildingQuality size, unsigned radius, bool diagnoseArmory,
+                                        const std::function<bool(MapPoint)>& accept) const
 {
     std::vector<MapPoint> pts = gwb.getPointsInRadius(pt, radius);
     for(const MapPoint& curPt : pts)
@@ -928,49 +933,83 @@ MapPoint AIPlayerJH::simpleFindPosition(const MapPoint& pt, BuildingQuality size
             if(size != BuildingQuality::Harbor)
                 continue;
         }
-        RTTR_Assert(aii.getBuildingQuality(curPt) == getAINode(curPt).bq);
-        if(canUseBq(aii.getBuildingQuality(curPt), size)) //(*nodes)[idx].bq; TODO: Update nodes BQ and use that
+        if(canUseBq(aii.getBuildingQuality(curPt), size) && accept(curPt))
             return curPt;
     }
 
+    if(diagnoseArmory)
+    {
+        ArmorySiteNote note{getPlayerId(), pt, 0, 0, 0, 0};
+        for(const MapPoint& candidate : pts)
+        {
+            if(!aii.isOwnTerritory(candidate))
+                continue;
+            ++note.owned;
+            if(!canUseBq(aii.getBuildingQuality(candidate), size))
+                continue;
+            ++note.rightQuality;
+            if(!aiMap[candidate].reachable)
+                continue;
+            ++note.reachable;
+            if(!aiMap[candidate].farmed)
+                ++note.unfarmed;
+        }
+        gwb.getNotifications().publish(note);
+    }
     return MapPoint::invalid();
 }
 
 MapPoint AIPlayerJH::findPositionForBuildingAround(BuildingType type, const MapPoint& around)
 {
     const MapPoint foundPos = findPositionByRules(type, around);
-    return foundPos.isValid() ? chooseBuildingPosition(type, foundPos) : foundPos;
+    const MapPoint chosen = foundPos.isValid() ? chooseBuildingPosition(type, foundPos) : foundPos;
+    if(type == BuildingType::Armory && !chosen.isValid())
+        gwb.getNotifications().publish(
+          ArmoryJobNote{foundPos.isValid() ? "model_position_failed" : "rule_position_failed", getPlayerId(), around});
+    if(type == BuildingType::Brewery && !chosen.isValid())
+        gwb.getNotifications().publish(BreweryOrderNote{
+          foundPos.isValid() ? "model_position_failed" : "rule_position_failed", getPlayerId(), around});
+    if(isMiningSupplyProducer(type) && !chosen.isValid())
+        gwb.getNotifications().publish(MiningOrderNote{
+          foundPos.isValid() ? "model_position_failed" : "rule_position_failed", getPlayerId(), type, around});
+    return chosen;
 }
 
 MapPoint AIPlayerJH::findPositionByRules(BuildingType type, const MapPoint& around)
 {
     constexpr unsigned searchRadius = 11;
+    const auto accept = [&](MapPoint pt) { return allowsBuildingAt(type, pt); };
+    const auto findResource = [&](AIResource resource, int minimum = 1) {
+        return findBestPosition(around, resource, BUILDING_SIZE[type], searchRadius, minimum, accept);
+    };
+    const auto findSimple = [&] {
+        return simpleFindPosition(around, BUILDING_SIZE[type], searchRadius, type == BuildingType::Armory, accept);
+    };
     MapPoint foundPos = MapPoint::invalid();
     switch(type)
     {
         case BuildingType::Woodcutter:
         {
-            foundPos = findBestPosition(around, AIResource::Wood, BUILDING_SIZE[type], searchRadius, 20);
+            foundPos = findResource(AIResource::Wood, 20);
             break;
         }
         case BuildingType::Forester:
             // ensure some distance to other foresters and an minimal amount of plantspace
             if(!construction->otherUsualBuildingInRadius(around, 12, BuildingType::Forester)
                && getDensity(around, AIResource::Plantspace, 7) > 15)
-                foundPos = findBestPosition(around, AIResource::Wood, BUILDING_SIZE[type], searchRadius, 0);
+                foundPos = findResource(AIResource::Wood, 0);
             break;
         case BuildingType::Hunter:
         {
             // check if there are any animals in range
             if(huntablesInRange(around, (2 << getBldPlanner().getNumBuildings(BuildingType::Hunter))))
-                foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius);
+                foundPos = findSimple();
             break;
         }
         case BuildingType::Quarry:
         {
             unsigned numQuarries = getBldPlanner().getNumBuildings(BuildingType::Quarry);
-            foundPos = findBestPosition(around, AIResource::Stones, BUILDING_SIZE[type], searchRadius,
-                                        std::min(40u, 1 + numQuarries * 10));
+            foundPos = findResource(AIResource::Stones, std::min(40u, 1 + numQuarries * 10));
             if(foundPos.isValid() && !validStoneinRange(foundPos))
             {
                 resourceMaps[AIResource::Stones].avoidPosition(foundPos);
@@ -981,23 +1020,13 @@ MapPoint AIPlayerJH::findPositionByRules(BuildingType type, const MapPoint& arou
         case BuildingType::Barracks:
         case BuildingType::Guardhouse:
         case BuildingType::Watchtower:
-        case BuildingType::Fortress:
-            foundPos = findBestPosition(around, AIResource::Borderland, BUILDING_SIZE[type], searchRadius);
-            break;
-        case BuildingType::GoldMine:
-            foundPos = findBestPosition(around, AIResource::Gold, BuildingQuality::Mine, searchRadius);
-            break;
-        case BuildingType::CoalMine:
-            foundPos = findBestPosition(around, AIResource::Coal, BuildingQuality::Mine, searchRadius);
-            break;
-        case BuildingType::IronMine:
-            foundPos = findBestPosition(around, AIResource::Ironore, BuildingQuality::Mine, searchRadius);
-            break;
-        case BuildingType::GraniteMine:
-            foundPos = findBestPosition(around, AIResource::Granite, BuildingQuality::Mine, searchRadius);
-            break;
+        case BuildingType::Fortress: foundPos = findResource(AIResource::Borderland); break;
+        case BuildingType::GoldMine: foundPos = findResource(AIResource::Gold); break;
+        case BuildingType::CoalMine: foundPos = findResource(AIResource::Coal); break;
+        case BuildingType::IronMine: foundPos = findResource(AIResource::Ironore); break;
+        case BuildingType::GraniteMine: foundPos = findResource(AIResource::Granite); break;
         case BuildingType::Fishery:
-            foundPos = findBestPosition(around, AIResource::Fish, BUILDING_SIZE[type], searchRadius);
+            foundPos = findResource(AIResource::Fish);
             if(foundPos.isValid() && !validFishInRange(foundPos))
             {
                 resourceMaps[AIResource::Fish].avoidPosition(foundPos);
@@ -1006,30 +1035,30 @@ MapPoint AIPlayerJH::findPositionByRules(BuildingType type, const MapPoint& arou
             break;
         case BuildingType::Storehouse:
             if(!construction->otherStoreInRadius(around, 15))
-                foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius);
+                foundPos = findSimple();
             break;
         case BuildingType::HarborBuilding:
-            foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius);
+            foundPos = findSimple();
             if(foundPos.isValid()
                && !harborPosRelevant(getWorld().getHarborPointID(foundPos))) // bad harborspot detected DO NOT USE
                 foundPos = MapPoint::invalid();
             break;
         case BuildingType::Shipyard:
-            foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius);
+            foundPos = findSimple();
             if(foundPos.isValid() && isInvalidShipyardPosition(foundPos))
                 foundPos = MapPoint::invalid();
             break;
         case BuildingType::Farm:
-            foundPos = findBestPosition(around, AIResource::Plantspace, BUILDING_SIZE[type], searchRadius, 85);
+            foundPos = findResource(AIResource::Plantspace, 85);
             if(foundPos.isValid())
-                foundPos = findBestPosition(around, AIResource::Plantspace, BUILDING_SIZE[type], searchRadius, 85);
+                foundPos = findResource(AIResource::Plantspace, 85);
             break;
         case BuildingType::Catapult:
-            foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius);
+            foundPos = findSimple();
             if(foundPos.isValid() && aii.isBuildingNearby(BuildingType::Catapult, foundPos, 7))
                 foundPos = MapPoint::invalid();
             break;
-        default: foundPos = simpleFindPosition(around, BUILDING_SIZE[type], searchRadius); break;
+        default: foundPos = findSimple(); break;
     }
     return foundPos;
 }
@@ -1315,6 +1344,12 @@ void AIPlayerJH::handleNoMoreResourcesReachable(const MapPoint pt, BuildingType 
                     return;
             }
         }
+    }
+    if(bld == BuildingType::CoalMine || bld == BuildingType::IronMine)
+    {
+        const auto* mine = gwb.getSpecObj<nobUsual>(pt);
+        if(mine && mine->getBuildingType() == bld)
+            gwb.getNotifications().publish(BuildingRemovalNote{"ai_no_resources", *mine, getPlayerId()});
     }
     aii.DestroyBuilding(pt);
     // fishery cant find fish? set fish value at location to 0 so we dont have to calculate the value for this location
@@ -1736,7 +1771,7 @@ void AIPlayerJH::trySeaAttack()
                     if(!testseaidswithattackers.empty())
                     {
                         undefendedTargets.push_back(milBld);
-                    } // else - no attackers - do nothing
+                    }  // else - no attackers - do nothing
                 } else // normal target - check is done after random shuffle so we dont have to check every possible
                        // target and instead only enough to get 1 good one
                 {

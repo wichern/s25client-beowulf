@@ -6,6 +6,7 @@
 #include "EventManager.h"
 #include "SoundManager.h"
 #include "buildings/nobUsual.h"
+#include "notifications/SupplyProducerNote.h"
 #include "world/GameWorld.h"
 #include "gameData/JobConsts.h"
 
@@ -33,6 +34,8 @@ bool nofWorkman::startWorking()
     workplace->is_working = true;
     // Waren verbrauchen
     workplace->consumeWares();
+    if(isSupplyProducer(workplace->getBuildingType()))
+        world->getNotifications().publish(SupplyProducerNote{"work_started", *workplace});
     return true;
 }
 
@@ -41,6 +44,8 @@ void nofWorkman::handleStateWaiting1()
     current_ev = nullptr;
     if(!startWorking())
     {
+        if(isSupplyProducer(workplace->getBuildingType()))
+            world->getNotifications().publish(SupplyProducerNote{"idle_resource", *workplace});
         state = State::WaitingForWaresOrProductionStopped;
         workplace->startNotWorking();
     }
@@ -56,6 +61,8 @@ void nofWorkman::handleStateWaiting2()
         tryToWork();
     } else
     {
+        if(isSupplyProducer(workplace->getBuildingType()))
+            world->getNotifications().publish(SupplyProducerNote{"output_ready", *workplace, *ware});
         // und diese raustragen
         startWalking(Direction::SouthEast);
         state = State::CarryoutWare;

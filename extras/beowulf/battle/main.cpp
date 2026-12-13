@@ -98,6 +98,19 @@ int main(int argc, char** argv)
         ("replay", po::value(&replay_path),"Filename to write replay to (optional)")
         ("save", po::value(&savegame_path),"Filename to write savegame to (optional)")
         ("result-json", po::value(&result_json_path),"Filename to write a JSON game result (winner, per-player statistics) to (optional)")
+        ("trace-brewing", po::bool_switch(),"Trace brewery lifecycle, ingredient supplies and beer delivery")
+        ("trace-recruitment", po::bool_switch(),"Trace recruits and military equipment in warehouses")
+        ("trace-armories", po::bool_switch(),"Include armory lifecycle events in --result-json")
+        ("trace-military-defense", po::value<unsigned>()->default_value(0), "Trace military defense through this game frame (0 = off)")
+        ("trace-building-removal", po::bool_switch(),"Trace mine and iron smelter removals and their military or demolition triggers")
+        ("beowulf-early-well", po::bool_switch(),"Give the first well an early construction permit")
+        ("beowulf-mine-food", po::bool_switch(),"Prioritize hungry coal and iron mines and supplement food production")
+        ("beowulf-mine-replacement", po::bool_switch(),"Replace lost mines and smelters up to their earlier operating count")
+        ("beowulf-early-brewery", po::bool_switch(),"Give the first brewery an early construction permit when a farm is planned")
+        ("beowulf-protected-mine-sites", po::bool_switch(),"Prefer nearby protected coal and iron mine sites")
+        ("beowulf-prioritize-mine-guards", po::bool_switch(),"Assign available soldiers to frontier mine guards first")
+        ("trace-supply-producers", po::bool_switch(),"Include coal mines, iron mines and smelters in the diagnostic JSON")
+        ("trace-armory-causes", po::bool_switch(),"Include armory job decisions and iron logistics in --result-json")
         ("lua", po::value(&lua_path),"Lua script to execute during the game (optional)")
         ("random_init", po::value(&random_init),"Seed value for the random number generator (optional)")
         ("random_ai_init", po::value(&random_ai_init),"Seed value for the AI random number generator (optional)")
@@ -113,6 +126,14 @@ int main(int argc, char** argv)
         ("beowulf-nocandidate-fallback", po::value<std::string>()->default_value("off"),"Beowulf: use AIJH's spot when the location model has no candidate: on | off (default)")
         ("beowulf-buildlocation-scope", po::value<std::string>()->default_value("all"),"Beowulf: buildings the location model places, the others use AIJH's spot: all (default) | military | economy (diagnostics)")
         ("beowulf-expansion-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based ExpansionGuard (cheap military building first): on | off (default)")
+        ("beowulf-reserve-armory-site", po::bool_switch(),"Set aside an early site for the first armory")
+        ("beowulf-armory-road-check", po::bool_switch(),"Check a route to the storage network before placing an armory")
+        ("beowulf-armory-site-check", po::bool_switch(),"Beowulf: check for a feasible armory site before granting a build token")
+        ("beowulf-tool-reserve", po::bool_switch(),"Beowulf: make tools on demand and maintain one spare axe, saw, pickaxe and crucible")
+        ("beowulf-tool-demand", po::bool_switch(),"Beowulf: make tools for uncovered jobs and explicit orders")
+        ("trace-tools", po::bool_switch(),"Include tool production starts and uncovered jobs in --result-json")
+        ("beowulf-iron-demand", po::bool_switch(),"Beowulf: allocate iron using local and incoming stock rather than rotating priority")
+        ("beowulf-unified-construction", po::bool_switch(),"Beowulf: use one policy for waiting and all construction orders")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
         ("beowulf-warehouse-attack-check", po::value<std::string>()->default_value("on"),"Beowulf: attack an occupied HQ/harbor/storehouse only with more soldier strength than its defenders: on (default) | off")
         ("beowulf-max-open-sites", po::value<unsigned>()->default_value(0),"Beowulf: no new building site while this many own sites are open (0 = off, default)")
@@ -244,6 +265,12 @@ int main(int argc, char** argv)
         const auto buildOrder = options["beowulf-buildorder"].as<std::string>();
         const auto buildLocation = options["beowulf-buildlocation"].as<std::string>();
         const auto expansionGuard = options["beowulf-expansion-guard"].as<std::string>();
+        if(options["beowulf-unified-construction"].as<bool>()
+           && options["beowulf-buildorder"].as<std::string>() == "aijh")
+        {
+            bnw::cerr << "Unified construction requires --beowulf-buildorder model" << std::endl;
+            return 1;
+        }
         const auto supplyGuard = options["beowulf-supply-guard"].as<std::string>();
         const auto earlyMilitaryMask = options["beowulf-early-military-mask"].as<std::string>();
         const auto warehouseAttackCheck = options["beowulf-warehouse-attack-check"].as<std::string>();
@@ -257,7 +284,8 @@ int main(int argc, char** argv)
            || (militarySiteRule != "on" && militarySiteRule != "off"))
         {
             bnw::cerr << "Invalid --beowulf-buildorder, --beowulf-buildlocation, --beowulf-expansion-guard, "
-                         "--beowulf-supply-guard, --beowulf-early-military-mask, --beowulf-warehouse-attack-check, --beowulf-usable-land-gain or --beowulf-military-site-rule value"
+                         "--beowulf-supply-guard, --beowulf-early-military-mask, --beowulf-warehouse-attack-check, "
+                         "--beowulf-usable-land-gain or --beowulf-military-site-rule value"
                       << std::endl;
             return 1;
         }
@@ -269,6 +297,20 @@ int main(int argc, char** argv)
                 beowulfAI->setBuildOrderDecisionInterval(options["beowulf-decision-interval"].as<unsigned>());
                 beowulfAI->setExpiredTokenCooldown(options["beowulf-token-cooldown"].as<unsigned>());
                 beowulfAI->setFeasibilityCheck(options["beowulf-feasibility-check"].as<std::string>() == "on");
+                beowulfAI->setArmorySiteCheck(options["beowulf-armory-site-check"].as<bool>());
+                beowulfAI->setArmoryPlacementExperiments(options["beowulf-reserve-armory-site"].as<bool>(),
+                                                         options["beowulf-armory-road-check"].as<bool>());
+                game.setIronDemandAllocation(playerId, options["beowulf-iron-demand"].as<bool>());
+                beowulfAI->setPreferProtectedMineSites(options["beowulf-protected-mine-sites"].as<bool>());
+                beowulfAI->setEarlyBrewing(options["beowulf-early-well"].as<bool>(),
+                                           options["beowulf-early-brewery"].as<bool>());
+                const bool mineFood = options["beowulf-mine-food"].as<bool>();
+                game.setMineFoodPriorityFromGf(playerId, mineFood ? beowulf::Beowulf::MineSupplyStartGf : 0);
+                beowulfAI->setMineSupplyExperiments(mineFood, options["beowulf-mine-replacement"].as<bool>());
+                game.setPrioritizeMineGuards(playerId, options["beowulf-prioritize-mine-guards"].as<bool>());
+                const bool toolReserve = options["beowulf-tool-reserve"].as<bool>();
+                game.setDemandToolProduction(playerId, toolReserve || options["beowulf-tool-demand"].as<bool>(),
+                                             toolReserve);
                 beowulfAI->setNoCandidateFallback(options["beowulf-nocandidate-fallback"].as<std::string>() == "on");
                 beowulfAI->setUseBuildOrderModel(buildOrder == "model");
                 beowulfAI->setUseBuildLocationModel(buildLocation == "model");
@@ -297,6 +339,11 @@ int main(int argc, char** argv)
                     bnw::cerr << "Could not load the build order model" << std::endl;
                     return 1;
                 }
+                if(!beowulfAI->setUnifiedConstruction(options["beowulf-unified-construction"].as<bool>()))
+                {
+                    bnw::cerr << "Unified construction requires a BuildOrder model with a wait action" << std::endl;
+                    return 1;
+                }
                 if(options.count("beowulf-buildlocation-model")
                    && !beowulfAI->loadBuildLocationModel(
                      RTTRCONFIG.expandPath(options["beowulf-buildlocation-model"].as<std::string>())))
@@ -323,6 +370,21 @@ int main(int argc, char** argv)
             }
         }
         game.setStatsInterval(options["stats-interval"].as<unsigned>());
+        game.traceMilitaryDefense(options["trace-military-defense"].as<unsigned>());
+        if(options["trace-brewing"].as<bool>())
+            game.traceBrewing();
+        if(options["trace-recruitment"].as<bool>())
+            game.traceRecruitment();
+        if(options["trace-building-removal"].as<bool>())
+            game.traceBuildingRemoval();
+        if(options["trace-supply-producers"].as<bool>())
+            game.traceSupplyProducers();
+        if(options["trace-tools"].as<bool>())
+            game.traceTools();
+        if(options["trace-armory-causes"].as<bool>())
+            game.traceArmoryCauses();
+        else if(options["trace-armories"].as<bool>())
+            game.traceArmories();
 
         const unsigned maxGF = options["maxGF"].as<unsigned>();
         game.run(maxGF);

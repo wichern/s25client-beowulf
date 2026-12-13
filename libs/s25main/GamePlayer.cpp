@@ -23,9 +23,12 @@
 #include "buildings/nobUsual.h"
 #include "figures/nofCarrier.h"
 #include "figures/nofFlagWorker.h"
+#include "figures/nofMetalworker.h"
 #include "helpers/containerUtils.h"
 #include "helpers/mathFuncs.h"
 #include "lua/LuaInterfaceGame.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/MilitaryDefenseNote.h"
 #include "notifications/ToolNote.h"
 #include "pathfinding/RoadPathFinder.h"
 #include "postSystem/DiplomacyPostQuestion.h"
@@ -43,6 +46,7 @@
 #include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
 #include "gameData/GoodConsts.h"
+#include "gameData/JobConsts.h"
 #include "gameData/SettingTypeConv.h"
 #include "gameData/ShieldConsts.h"
 #include "gameData/ToolConsts.h"
@@ -897,7 +901,16 @@ static bool isWareFineWithEmergencyProtocol(GoodType goodType, const noBaseBuild
 Ware* GamePlayer::orderWare(const GoodType ware, noBaseBuilding& goal)
 {
     /// Gibt es ein Lagerhaus mit dieser Ware?
-    nobBaseWarehouse* wh = findWarehouse(goal, FW::HasMinWares(ware, 1), false, true);
+    const bool traceMaterial = isArmoryMaterial(ware) && goal.getBuildingType() == BuildingType::Armory;
+    unsigned routeLength = std::numeric_limits<unsigned>::max();
+    nobBaseWarehouse* wh =
+      findWarehouse(goal, FW::HasMinWares(ware, 1), false, true, traceMaterial ? &routeLength : nullptr);
+    if(traceMaterial)
+    {
+        const auto& shares = distribution[ware].percent_buildings;
+        world.getNotifications().publish(ArmoryMaterialOrderNote{
+          getPlayerId(), goal, ware, wh, routeLength, shares[BuildingType::Armory], shares[BuildingType::Metalworks]});
+    }
 
     if(wh)
     {
@@ -932,6 +945,8 @@ Ware* GamePlayer::orderWare(const GoodType ware, noBaseBuilding& goal)
         if(bestWare)
         {
             bestWare->setNewGoalForLostWare(goal);
+            if(traceMaterial)
+                world.getNotifications().publish(ArmoryMaterialMovementNote{"reclaimed", *bestWare, &goal, bestLength});
             return bestWare;
         }
     }
@@ -1048,6 +1063,11 @@ noBaseBuilding* GamePlayer::findClientForWare(const Ware& ware)
 
     // Warentyp herausfinden
     GoodType gt = ware.type;
+    const bool ironDemand = gt == GoodType::Iron && ironDemandAllocation_;
+    const bool boostMineFood = mineFoodPriorityFromGf_
+                               && (gt == GoodType::Fish || gt == GoodType::Bread || gt == GoodType::Meat)
+                               && world.getEvMgr().getCurrentGF() >= mineFoodPriorityFromGf_;
+    const unsigned warePenalty = ironDemand ? 120 : 30;
     // All food is considered fish in the distribution table
     Distribution& wareDistribution =
       (gt == GoodType::Bread || gt == GoodType::Meat) ? distribution[GoodType::Fish] : distribution[gt];
@@ -1100,11 +1120,11 @@ noBaseBuilding* GamePlayer::findClientForWare(const Ware& ware)
                 if(!bld->isConnected())
                     continue;
 
-                unsigned points = bld->calcDistributionPoints(gt);
+                unsigned points = bld->calcDistributionPoints(gt, warePenalty);
                 if(!points)
                     continue; // Ware not needed
 
-                if(!wareDistribution.goals.empty())
+                if(!ironDemand && !wareDistribution.goals.empty())
                 {
                     if(bld->getBuildingType()
                        == static_cast<BuildingType>(wareDistribution.goals[wareDistribution.selected_goal]))
@@ -1114,6 +1134,10 @@ noBaseBuilding* GamePlayer::findClientForWare(const Ware& ware)
                     else
                         points = 0;
                 }
+
+                if(boostMineFood && (bldType == BuildingType::CoalMine || bldType == BuildingType::IronMine)
+                   && bld->hasWorker() && !bld->waresAvailable())
+                    points += 700;
 
                 unsigned distance = world.calcDistance(start->getPos(), bld->getPos()) / 2;
                 possibleClients.push_back(ClientForWare(bld, points > distance ? points - distance : 0, points));
@@ -1165,7 +1189,15 @@ noBaseBuilding* GamePlayer::findClientForWare(const Ware& ware)
         }
     }
 
-    if(bestBld && !wareDistribution.goals.empty())
+    if(isArmoryMaterial(gt))
+    {
+        std::optional<BuildingType> preferred;
+        if(!ironDemand && !wareDistribution.goals.empty())
+            preferred = static_cast<BuildingType>(wareDistribution.goals[wareDistribution.selected_goal]);
+        world.getNotifications().publish(
+          ArmoryMaterialAllocationNote{ware, bestBld, bestPoints, preferred, warePenalty});
+    }
+    if(bestBld && !ironDemand && !wareDistribution.goals.empty())
         wareDistribution.selected_goal =
           (wareDistribution.selected_goal + 907) % unsigned(wareDistribution.goals.size());
 
@@ -1330,10 +1362,46 @@ void GamePlayer::orderTroops(nobMilitary& goal, std::array<unsigned, NUM_SOLDIER
     } while(total_max && sum && wh);
 }
 
+bool GamePlayer::isMineGuard(const nobMilitary& building) const
+{
+    if(building.isNewBuilt() || building.getFrontierDistance() != FrontierDistance::Near)
+        return false;
+    const auto inRadius = [&](const nobUsual* mine) {
+        return world.calcDistance(building.getPos(), mine->getPos()) <= building.getMilitaryRadius();
+    };
+    for(BuildingType type : {BuildingType::CoalMine, BuildingType::IronMine})
+    {
+        const auto& mines = buildings.getBuildings(type);
+        if(std::any_of(mines.begin(), mines.end(), inRadius))
+            return true;
+    }
+    return false;
+}
+
+void GamePlayer::regulateMineGuards(const unsigned* availableSoldiers)
+{
+    for(nobMilitary* building : buildings.getMilitaryBuildings())
+    {
+        if(!isMineGuard(*building))
+            continue;
+        const unsigned previouslyOrdered = building->getNumOrderedTroops();
+        building->regulateTroops();
+        if(building->getNumOrderedTroops() > previouslyOrdered)
+            world.getNotifications().publish(MilitaryDefenseNote{"mine_priority_order", *building});
+        if(availableSoldiers && !*availableSoldiers)
+            return;
+    }
+}
+
 void GamePlayer::regulateAllTroops()
 {
+    if(prioritizeMineGuards_)
+        regulateMineGuards(nullptr);
     for(nobMilitary* milBld : buildings.getMilitaryBuildings())
-        milBld->regulateTroops();
+    {
+        if(!prioritizeMineGuards_ || !isMineGuard(*milBld))
+            milBld->regulateTroops();
+    }
 }
 
 void GamePlayer::recalcMilitaryFlags()
@@ -1345,6 +1413,12 @@ void GamePlayer::recalcMilitaryFlags()
 void GamePlayer::newSoldiersAvailable(const unsigned& soldierCount)
 {
     RTTR_Assert(soldierCount > 0);
+    if(prioritizeMineGuards_)
+    {
+        regulateMineGuards(&soldierCount);
+        if(!soldierCount)
+            return;
+    }
     // solange laufen lassen, bis soldierCount = 0, d.h. der Soldat irgendwohin geschickt wurde
     // Zuerst nach unbesetzten Militärgebäude schauen
     for(nobMilitary* milBld : buildings.getMilitaryBuildings())
@@ -1361,7 +1435,7 @@ void GamePlayer::newSoldiersAvailable(const unsigned& soldierCount)
     // Als nächstes Gebäude in Grenznähe
     for(nobMilitary* milBld : buildings.getMilitaryBuildings())
     {
-        if(milBld->getFrontierDistance() == FrontierDistance::Near)
+        if(milBld->getFrontierDistance() == FrontierDistance::Near && (!prioritizeMineGuards_ || !isMineGuard(*milBld)))
         {
             milBld->regulateTroops();
             // Used that soldier? Go out
@@ -1435,6 +1509,63 @@ void GamePlayer::changeMilitarySettings(const MilitarySettings& military_setting
     regulateAllTroops();
     /// Die Verteidigungsliste muss erneuert werden
     refreshDefenderList();
+}
+
+GamePlayer::ToolProductionNeeds GamePlayer::getToolProductionNeeds() const
+{
+    ToolProductionNeeds needs;
+    auto& needed = needs.uncoveredJobs;
+    for(const auto& pending : jobs_wanted)
+    {
+        const auto tool = JOB_CONSTS[pending.job].tool;
+        if(!tool)
+            continue;
+        const int index = helpers::indexOf(TOOL_TO_GOOD, *tool);
+        if(index >= 0)
+            ++needed[static_cast<Tool>(index)];
+    }
+
+    helpers::EnumArray<unsigned, Tool> producing{};
+    for(const auto* shop : buildings.getBuildings(BuildingType::Metalworks))
+    {
+        const auto* worker = static_cast<const nofMetalworker*>(shop->getWorker());
+        if(!worker)
+            continue;
+        const auto tool = worker->getToolInProduction();
+        if(tool)
+        {
+            const int index = helpers::indexOf(TOOL_TO_GOOD, *tool);
+            if(index >= 0)
+                ++producing[static_cast<Tool>(index)];
+        }
+    }
+
+    if(toolReserve_)
+    {
+        for(const auto tool : {Tool::Axe, Tool::Saw, Tool::PickAxe, Tool::Crucible})
+        {
+            const unsigned available = global_inventory[TOOL_TO_GOOD[tool]] + producing[tool];
+            // Keep one spare in addition to the tools needed by waiting jobs.
+            needs.missingReserve[tool] = available <= needed[tool];
+        }
+    }
+    for(const auto tool : helpers::enumRange<Tool>())
+    {
+        const unsigned available = global_inventory[TOOL_TO_GOOD[tool]] + producing[tool];
+        needed[tool] -= std::min(needed[tool], available);
+    }
+    return needs;
+}
+
+bool GamePlayer::hasToolDemand() const
+{
+    const auto needs = getToolProductionNeeds();
+    for(const auto tool : helpers::enumRange<Tool>())
+    {
+        if(needs.uncoveredJobs[tool] || needs.missingReserve[tool] || getToolsOrdered(tool))
+            return true;
+    }
+    return false;
 }
 
 void GamePlayer::changeToolsSettings(const ToolSettings& tools_settings,

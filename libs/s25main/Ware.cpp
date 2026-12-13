@@ -11,6 +11,8 @@
 #include "buildings/noBuilding.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobHarborBuilding.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/BrewingNote.h"
 #include "world/GameWorld.h"
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noRoadNode.h"
@@ -30,7 +32,11 @@ Ware::Ware(const GoodType type, noBaseBuilding* goal, noRoadNode* location)
     // Ware in den Index mit eintragen
     world->getPlayer(location->getPlayer()).registerWare(*this);
     if(goal)
+    {
         goal->takeWare(this);
+        if(isArmoryMaterial(this->type) && goal->getBuildingType() == BuildingType::Armory)
+            world->getNotifications().publish(ArmoryMaterialMovementNote{"dispatched", *this, goal});
+    }
 }
 
 Ware::~Ware() = default;
@@ -104,11 +110,25 @@ void Ware::setGoal(noBaseBuilding* newGoal)
 
 void Ware::recalcRoute()
 {
-    // Nächste Richtung nehmen
+    const bool traceMaterial = isArmoryMaterial(type) && goal && goal->getBuildingType() == BuildingType::Armory;
+    const bool traceBeer = type == GoodType::Beer && location && goal;
+    unsigned length = std::numeric_limits<unsigned>::max();
     if(location && goal)
-        next_dir = world->findPathForWareOnRoads(*location, *goal, nullptr, &next_harbor);
+        next_dir = world->findPathForWareOnRoads(*location, *goal, (traceMaterial || traceBeer) ? &length : nullptr,
+                                                 &next_harbor);
     else
         next_dir = RoadPathDirection::None;
+    if(traceMaterial)
+        world->getNotifications().publish(
+          ArmoryMaterialMovementNote{next_dir == RoadPathDirection::None ? "no_route" : "route", *this, goal, length});
+
+    if(traceBeer)
+    {
+        const bool hasRoute = next_dir != RoadPathDirection::None;
+        world->getNotifications().publish(BeerTransportNote{hasRoute ? "route" : "no_route", location->getPlayer(),
+                                                            getObjId(), location, goal,
+                                                            hasRoute ? std::optional<unsigned>(length) : std::nullopt});
+    }
 
     // Evtl gibts keinen Weg mehr? Dann wieder zurück ins Lagerhaus (wenns vorher überhaupt zu nem Ziel ging)
     if(next_dir == RoadPathDirection::None && goal)
@@ -243,6 +263,8 @@ void Ware::waitAtFlag(noFlag& flag)
 {
     state = State::WaitAtFlag;
     location = &flag;
+    if(isArmoryMaterial(type) && goal && goal->getBuildingType() == BuildingType::Armory)
+        world->getNotifications().publish(ArmoryMaterialMovementNote{"at_flag", *this, goal});
 }
 
 void Ware::waitInWarehouse(nobBaseWarehouse& wh)
@@ -255,6 +277,8 @@ void Ware::carry(noRoadNode& nextGoal)
 {
     state = State::Carried;
     location = &nextGoal;
+    if(isArmoryMaterial(type) && goal && goal->getBuildingType() == BuildingType::Armory)
+        world->getNotifications().publish(ArmoryMaterialMovementNote{"carried_to", *this, goal});
 }
 
 /// Gibt dem Ziel der Ware bekannt, dass diese nicht mehr kommen kann
@@ -263,6 +287,8 @@ void Ware::notifyGoalAboutLostWare()
     // Meinem Ziel Bescheid sagen, dass ich weg vom Fenster bin (falls ich ein Ziel habe!)
     if(goal)
     {
+        if(isArmoryMaterial(type) && goal->getBuildingType() == BuildingType::Armory)
+            world->getNotifications().publish(ArmoryMaterialMovementNote{"lost", *this, goal});
         goal->wareLost(*this);
         goal = nullptr;
         next_dir = RoadPathDirection::None;
@@ -272,6 +298,8 @@ void Ware::notifyGoalAboutLostWare()
 /// Wenn die Ware vernichtet werden muss
 void Ware::wareLost(const unsigned char player)
 {
+    if(type == GoodType::Beer)
+        world->getNotifications().publish(BeerTransportNote{"lost", player, getObjId(), location, goal});
     location = nullptr;
     // Inventur verringern
     world->getPlayer(player).decreaseInventoryWare(type, 1);

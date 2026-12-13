@@ -11,6 +11,7 @@
 #include "helpers/OptionalEnum.h"
 #include "gameTypes/MapCoordinates.h"
 #include <boost/container/static_vector.hpp>
+#include <functional>
 #include <list>
 #include <memory>
 #include <queue>
@@ -67,6 +68,7 @@ public:
     /// (its feasibility checks passed). Invalid = don't build (the job fails as if no spot was found).
     /// Default: AIJH's spot.
     virtual MapPoint chooseBuildingPosition(BuildingType /*type*/, MapPoint aijhChoice) { return aijhChoice; }
+    virtual bool allowsBuildingAt(BuildingType /*type*/, MapPoint /*pos*/) { return true; }
     /// A building site of `type` at `pt` was ordered.
     virtual void onConstructionOrdered(BuildingType /*type*/, MapPoint /*pt*/) {}
     /// Whether to attack `target` with `attackersCount` available soldiers of total strength `attackersStrength`
@@ -155,10 +157,11 @@ public:
                             helpers::OptionalEnum<Direction> excludeDir, std::vector<const noFlag*> oldFlags);
     /// Finds the best position for a specific resource in an area using the resource maps,
     /// satisfying the minimum value, returns false if no such position is found
-    MapPoint findBestPosition(const MapPoint& pt, AIResource res, BuildingQuality size, unsigned radius,
-                              int minimum = 1);
+    MapPoint findBestPosition(const MapPoint& pt, AIResource res, BuildingQuality size, unsigned radius, int minimum,
+                              const std::function<bool(MapPoint)>& accept);
     /// Finds a position for the desired building size
-    MapPoint simpleFindPosition(const MapPoint& pt, BuildingQuality size, unsigned radius) const;
+    MapPoint simpleFindPosition(const MapPoint& pt, BuildingQuality size, unsigned radius, bool diagnoseArmory,
+                                const std::function<bool(MapPoint)>& accept) const;
     /// Find a position for a specific building around a given point
     MapPoint findPositionForBuildingAround(BuildingType type, const MapPoint& around);
     /// AIJH's own rules of findPositionForBuildingAround (resource maps, feasibility checks), without the

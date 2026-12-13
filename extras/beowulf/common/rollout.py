@@ -24,6 +24,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .metrics import METRIC_NAMES
 from .returns import NormStats, phi_single
 
 NUM_BUILDING_TYPES = 40
@@ -88,6 +89,33 @@ def timeout_land_reward(own: np.ndarray, opponent: np.ndarray, scale: float) -> 
     return float(np.tanh(scale * np.log((own[c] + 1.0) / (opponent[c] + 1.0))))
 
 
+# Each milestone pays once per game. Its reward falls linearly to zero at the deadline.
+# Weapons in the engine's production statistic include swords and shields.
+SUPPLY_MILESTONES = (
+    ((("produced_boards", 30),), 25_000, 0.15),
+    ((("produced_food", 10),), 35_000, 0.10),
+    ((("mined_coal", 4), ("produced_iron", 4)), 45_000, 0.25),
+    ((("produced_weapons", 2),), 55_000, 0.40),
+    ((("produced_beer", 4), ("produced_weapons", 4)), 70_000, 0.50),
+)
+
+
+def supply_milestone_rewards(metrics: np.ndarray, frames: np.ndarray, scale: float) -> np.ndarray:
+    """Assign the first observation of each new milestone to the preceding decision."""
+    rewards = np.zeros(len(frames) - 1, dtype=np.float64)
+    for targets, deadline, weight in SUPPLY_MILESTONES:
+        before_deadline = int(np.searchsorted(frames, deadline))
+        if before_deadline < 2:
+            continue
+        columns = [METRIC_NAMES.index(name) for name, _ in targets]
+        thresholds = [value for _, value in targets]
+        reached = np.flatnonzero(np.all(metrics[:before_deadline, columns] >= thresholds, axis=1))
+        if len(reached) and reached[0] > 0:
+            i = reached[0]
+            rewards[i - 1] += scale * weight * (1.0 - frames[i] / deadline)
+    return rewards
+
+
 def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
                   norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
                   terminal_coef: float, phi_extra: float = 0.0) -> Tuple[float, float]:
@@ -150,6 +178,7 @@ class EpisodeResult:
     opponent_final_metrics: Optional[np.ndarray] = None  # first non-PPO player, at episode end
     opponent_final_phi: float = 0.0
     attacks: int = 0  # attacks Beowulf launched (attack decisions other than wait)
+    supply_bonus: float = 0.0
     usable_land: int = 0  # owned land without water at the end (beowulf actor only)
     opponent_usable_land: int = 0
     # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
@@ -253,6 +282,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         settings.attackModel = files["attack"]
     settings.attackSampling = attack_sample
     settings.maxOpenSites = int(task.get("max_open_sites", 0))
+    if task.get("unified_construction"):
+        settings.unifiedConstruction = True
     settings.policyTemperature = float(task.get("policy_temperature", 0.0))
 
     t_start = time.time()
@@ -322,6 +353,10 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     prev_phi = (phi_single(metrics[0], rl_recs[0].gf, norm_stats, weight_vec)
                 + relative_phi(metrics[0], opp_metrics[0])) if steps else \
         phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
+    supply_scale = task.get("supply_milestone_reward", 0.0)
+    supply_rewards = (supply_milestone_rewards(np.stack([*metrics, final_metrics]),
+                                             np.array([s.gf for s in steps] + [int(rec.gf)]), supply_scale)
+                      if steps and supply_scale else None)
     for i, s in enumerate(steps):
         last = i + 1 == len(steps)
         next_gf = int(rec.gf) if last else int(rl_recs[i + 1].gf)
@@ -332,6 +367,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
                                            norm_stats, weight_vec, s.discount, terminal_coef,
                                            relative_phi(next_metrics, next_opp))
+        if supply_rewards is not None:
+            s.reward += float(supply_rewards[i])
     final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
 
     return EpisodeResult(
@@ -363,6 +400,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         supply_steps=supply_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
         attacks=int(num_attacks),
+        supply_bonus=float(supply_rewards.sum()) if supply_rewards is not None else 0.0,
         noop_steps=int(type_counts[noop]),
         type_counts=type_counts,
     )

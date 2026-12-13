@@ -12,6 +12,28 @@
 
 namespace beowulf {
 
+bool ModelPlacement::isPending(const GameWorld& world, MapPoint pt, unsigned gf) const
+{
+    return std::any_of(recent_.begin(), recent_.end(), [&](const auto& entry) {
+        return entry.second + PendingGf >= gf && world.calcDistance(pt, entry.first) <= 2;
+    });
+}
+
+bool ModelPlacement::hasUsableCandidate(const GameWorld& world, unsigned char playerId, BuildingType type) const
+{
+    const unsigned gf = world.getEvMgr().getCurrentGF();
+    GameObserver observer(world, playerId, gf, model_.getFeatureVersion());
+    observer.setUsableLandGain(usableLandGain_);
+    std::vector<MapPoint> candidates;
+    const auto obs = observer.observeBuildLocations(type, &candidates);
+    if(candidates.empty())
+        return false;
+    // A scorer that cannot read the observation uses AIJH's position.
+    if(model_.score(obs, type).size() != candidates.size())
+        return true;
+    return std::any_of(candidates.begin(), candidates.end(), [&](MapPoint pt) { return !isPending(world, pt, gf); });
+}
+
 std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned char playerId, BuildingType type)
 {
     const unsigned gf = world.getEvMgr().getCurrentGF();
@@ -37,17 +59,13 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
         return std::nullopt;
     }
 
-    const auto isPending = [&](const MapPoint& pt) {
-        return std::any_of(recent_.begin(), recent_.end(),
-                           [&](const auto& entry) { return world.calcDistance(pt, entry.first) <= 2; });
-    };
     if(sampling_)
     {
         // Training mode: sample among the candidates that aren't next to a pending spot.
         std::vector<unsigned> allowed;
         for(unsigned i = 0; i < candidatePoints.size(); ++i)
         {
-            if(!isPending(candidatePoints[i]))
+            if(!isPending(world, candidatePoints[i], gf))
                 allowed.push_back(i);
         }
         if(allowed.empty())
@@ -95,7 +113,7 @@ std::optional<MapPoint> ModelPlacement::select(const GameWorld& world, unsigned 
     for(const unsigned idx : order)
     {
         const MapPoint pt = candidatePoints[idx];
-        if(!isPending(pt))
+        if(!isPending(world, pt, gf))
         {
             recent_.emplace_back(pt, gf);
             ++numSelected_;

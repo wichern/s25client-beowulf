@@ -6,9 +6,9 @@
 
 #include "ai/beowulf/BuildLocationModel.h"
 #include "ai/beowulf/DecisionRecord.h"
+#include "helpers/EnumArray.h"
 #include "gameTypes/BuildingType.h"
 #include "gameTypes/MapCoordinates.h"
-#include "helpers/EnumArray.h"
 #include <boost/filesystem/path.hpp>
 #include <optional>
 #include <utility>
@@ -45,6 +45,7 @@ public:
     /// std::nullopt if the model can't decide at all (e.g. its input dimensions don't match the
     /// observation), so the caller can fall back to another placement instead of building nothing.
     std::optional<MapPoint> select(const GameWorld& world, unsigned char playerId, BuildingType type);
+    bool hasUsableCandidate(const GameWorld& world, unsigned char playerId, BuildingType type) const;
     /// See GameObserver::setUsableLandGain.
     void setUsableLandGain(bool usable) { usableLandGain_ = usable; }
 
@@ -59,6 +60,7 @@ public:
     const helpers::EnumArray<TypeCounts, BuildingType>& perType() const { return perType_; }
 
 private:
+    bool isPending(const GameWorld& world, MapPoint pt, unsigned gf) const;
     static constexpr unsigned PendingGf = 200;
 
     BuildLocationModel model_;

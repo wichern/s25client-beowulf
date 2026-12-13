@@ -228,6 +228,7 @@ PYBIND11_MODULE(s25py, m)
       .def_readwrite("attackSampling", &GameSettings::attackSampling)
       .def_readwrite("maxOpenSites", &GameSettings::maxOpenSites)
       .def_readwrite("recordDecisions", &GameSettings::recordDecisions)
+      .def_readwrite("unifiedConstruction", &GameSettings::unifiedConstruction)
       .def_readwrite("policyTemperature", &GameSettings::policyTemperature)
       .def_readwrite("saveReplay", &GameSettings::saveReplay);
 }

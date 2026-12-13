@@ -12,6 +12,7 @@
 #include "addons/const_addons.h"
 #include "buildings/nobUsual.h"
 #include "network/GameClient.h"
+#include "notifications/ArmoryNote.h"
 #include "ogl/glArchivItem_Bitmap_Player.h"
 #include "world/GameWorld.h"
 #include "gameData/JobConsts.h"
@@ -117,7 +118,9 @@ helpers::OptionalEnum<GoodType> nofArmorer::produceWare()
     sword_shield = !sword_shield;
 
     if(sword_shield)
+    {
+        world->getNotifications().publish(ArmoryNote{ArmoryNote::SwordReady, player, workplace->getPos()});
         return GoodType::Sword;
-    else
+    } else
         return SHIELD_TYPES[world->getPlayer(player).nation];
 }

@@ -11,6 +11,8 @@
 #include "ai/AIPlayer.h"
 #include "notifications/Subscription.h"
 #include "gameTypes/AIInfo.h"
+#include "gameTypes/GoodTypes.h"
+#include "gameTypes/MapCoordinates.h"
 #include <boost/filesystem.hpp>
 #include <algorithm>
 #include <array>
@@ -49,6 +51,20 @@ public:
     /// Record the beowulf::EconomyMetric time series of all players every 'intervalGf' GF (0 = off).
     /// It is written into the result JSON as "series".
     void setStatsInterval(unsigned intervalGf) { statsInterval_ = intervalGf; }
+
+    /// Include armory lifecycle events in the JSON result.
+    void traceArmories();
+    void traceArmoryCauses();
+    void traceSupplyProducers();
+    void traceBuildingRemoval();
+    void traceMilitaryDefense(unsigned lastGf);
+    void traceRecruitment();
+    void traceBrewing();
+    void setIronDemandAllocation(unsigned player, bool enabled);
+    void setMineFoodPriorityFromGf(unsigned player, unsigned gf);
+    void setPrioritizeMineGuards(unsigned player, bool enabled);
+    void setDemandToolProduction(unsigned player, bool enabled, bool reserve);
+    void traceTools();
 
     /// Access to the AI players, e.g. to configure them before run().
     AIPlayer& getAIPlayer(unsigned playerId) { return *players_.at(playerId); }
@@ -111,6 +127,53 @@ private:
     std::vector<std::vector<std::array<unsigned, 4>>> militarySeries_;
     /// Military buildings each player lost (captured or destroyed by the enemy) so far.
     std::array<unsigned, MAX_PLAYERS> lostMilitaryBuildings_{};
+    struct ArmoryEvent
+    {
+        unsigned gf;
+        unsigned player;
+        MapPoint pos;
+        const char* event;
+        GoodType ware;
+        bool inputsReady;
+    };
+    void recordArmoryEvent(unsigned player, MapPoint pos, const char* event, GoodType ware = GoodType::Nothing,
+                           bool inputsReady = false);
+    std::vector<ArmoryEvent> armoryEvents_;
+    std::vector<std::string> armoryDiagnostics_;
+    Subscription subArmoryJobs_;
+    Subscription subArmorySites_;
+    Subscription subArmoryMaterialOrders_;
+    Subscription subMaterialAllocation_;
+    Subscription subMaterialMovement_;
+    Subscription subArmoryNotes_;
+    std::vector<std::string> supplyProducerEvents_;
+    Subscription subSupplyProducer_;
+    void recordMiningStocks(unsigned gf);
+    std::vector<std::string> miningStocks_;
+    std::vector<std::string> miningOrderEvents_;
+    Subscription subMiningOrders_;
+    bool traceRegularSupply_ = false;
+    void subscribeSupplyProducers();
+    void recordBrewingStocks(unsigned gf);
+    std::vector<std::string> brewingEvents_;
+    std::vector<std::string> brewingStocks_;
+    std::vector<std::string> beerTransportEvents_;
+    Subscription subBreweryOrders_;
+    Subscription subBeerTransport_;
+    std::vector<std::string> buildingRemovalEvents_;
+    Subscription subBuildingRemoval_;
+    unsigned militaryDefenseLastGf_ = 0;
+    std::vector<std::string> militaryDefenseEvents_;
+    std::vector<std::string> militaryDefenseSamples_;
+    Subscription subMilitaryDefense_;
+    void recordMilitaryDefenseSample(unsigned gf);
+    void recordRecruitmentStocks(unsigned gf);
+    std::vector<std::string> recruitmentEvents_;
+    std::vector<std::string> recruitmentStocks_;
+    Subscription subRecruitment_;
+    Subscription subToolWork_;
+    std::vector<std::string> toolWorkEvents_;
+    std::vector<std::vector<unsigned>> uncoveredToolJobs_;
     Subscription subBuildingNotes_;
 
     unsigned lastReportGf_ = 0;

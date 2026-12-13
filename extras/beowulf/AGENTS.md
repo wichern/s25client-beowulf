@@ -3,6 +3,10 @@
 Short human-facing overview: see `README.md`. This file holds the details: learning problems,
 dataset layout, all options, model formats, debugging, and open items.
 
+For the unified construction and WIRLAND experiments, start with
+[WIRLAND_FINDINGS.md](WIRLAND_FINDINGS.md). It records checkpoint IDs,
+paired results, local trace locations, and the next learning question.
+
 Two Beowulf decisions are learned:
 
 - **BuildLocation** — which build location a player picks among the candidate locations that

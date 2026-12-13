@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "CatapultStone.h"
+#include "notifications/BuildingRemovalNote.h"
 
 #include "EventManager.h"
 #include "Loader.h"
@@ -107,7 +108,10 @@ void CatapultStone::handleEvent(const unsigned /*id*/)
                 milBld->hitOfCatapultStone();
                 // If there are no troops left, destroy it
                 if(milBld->getNumTroops() == 0)
+                {
+                    world->getNotifications().publish(BuildingRemovalNote{"catapult", *milBld, std::nullopt});
                     world->destroyNO(milBld->getPos());
+                }
             }
         } else
         {

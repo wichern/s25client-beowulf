@@ -50,9 +50,10 @@ struct GameSettings
     bool attackSampling = false;
     /// runEpisode only: Beowulf's site budget (beowulf::Beowulf::setSiteBudget; 0 = off).
     unsigned maxOpenSites = 0;
-    /// runEpisode only: record decisions even when not sampling (the runtime decoding then records only
-    /// the ModelSupply decisions with their rule labels; BuildOrder/BuildLocation record only when sampling).
+    /// runEpisode only: also record decisions during runtime decoding (Supply or unified BuildOrder).
     bool recordDecisions = false;
+    /// runEpisode only: sample one action (wait or a building type) for all construction.
+    bool unifiedConstruction = false;
     /// runEpisode, sampling only: 0 = legacy softmax sampling, T > 0 = factorized sampling close to the
     /// runtime decoding (build probability as at runtime, type/location/supply from softmax(scores / T)).
     float policyTemperature = 0.f;

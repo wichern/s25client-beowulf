@@ -146,6 +146,8 @@ public:
     void regulateTroops();
     /// Gibt aktuelle Besetzung zurück
     unsigned getNumTroops() const { return troops.size(); }
+    unsigned getNumOrderedTroops() const { return ordered_troops.size(); }
+    unsigned getNumTroopsOnMission() const { return troops_on_mission.size(); }
     auto getTroops() const { return helpers::nonNullPtrSpan(troops); }
     bool isInTroops(const nofPassiveSoldier& soldier) const;
 

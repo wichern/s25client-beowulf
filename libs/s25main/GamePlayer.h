@@ -193,6 +193,24 @@ public:
 
     /// Gibt Inventory-Settings zurück
     const Inventory& getInventory() const { return global_inventory; }
+    /// Per-player setting for headless allocation experiments.
+    void setIronDemandAllocation(bool enabled) { ironDemandAllocation_ = enabled; }
+    void setMineFoodPriorityFromGf(unsigned gf) { mineFoodPriorityFromGf_ = gf; }
+    void setPrioritizeMineGuards(bool enabled) { prioritizeMineGuards_ = enabled; }
+    void setDemandToolProduction(bool enabled, bool reserve = false)
+    {
+        demandToolProduction_ = enabled;
+        toolReserve_ = enabled && reserve;
+    }
+    bool usesDemandToolProduction() const { return demandToolProduction_; }
+    struct ToolProductionNeeds
+    {
+        helpers::EnumArray<unsigned, Tool> uncoveredJobs{};
+        helpers::EnumArray<bool, Tool> missingReserve{};
+    };
+    /// Waiting jobs and optional reserves, after counting stock and tools already being made.
+    ToolProductionNeeds getToolProductionNeeds() const;
+    bool hasToolDemand() const;
 
     /// Setzt neue Militäreinstellungen
     void changeMilitarySettings(const MilitarySettings& military_settings);
@@ -394,6 +412,13 @@ private:
     MilitarySettings militarySettings_;
     /// Werkzeugeinstellungen (in der Reihenfolge wie im Fenster!)
     ToolSettings toolsSettings_;
+    bool ironDemandAllocation_ = false;
+    unsigned mineFoodPriorityFromGf_ = 0;
+    bool prioritizeMineGuards_ = false;
+    bool isMineGuard(const nobMilitary& building) const;
+    void regulateMineGuards(const unsigned* availableSoldiers);
+    bool demandToolProduction_ = false;
+    bool toolReserve_ = false;
     // qx:tools
     helpers::EnumArray<uint8_t, Tool> tools_ordered;
 

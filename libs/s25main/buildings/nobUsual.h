@@ -91,7 +91,7 @@ public:
     void consumeWares();
 
     /// Berechnet Punktewertung für Ware type
-    unsigned calcDistributionPoints(GoodType type);
+    unsigned calcDistributionPoints(GoodType type, unsigned warePenalty = 30);
 
     /// Wird aufgerufen, wenn eine neue Ware zum dem Gebäude geliefert wird (nicht wenn sie bestellt wurde vom Gebäude!)
     void takeWare(Ware* ware) override;

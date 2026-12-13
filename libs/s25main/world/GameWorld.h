@@ -35,7 +35,8 @@ class GameWorld : public GameWorldBase
     std::unique_ptr<TradePathCache> tradePathCache;
 
     /// Destroys player belongings if that pint does not belong to the player anymore
-    void destroyPlayerRests(MapPoint pt, unsigned char newOwner, const noBaseBuilding* exception);
+    void destroyPlayerRests(MapPoint pt, unsigned char newOwner, const noBaseBuilding* exception,
+                            TerritoryChangeReason reason);
 
     /// Return if there are deco-objects that can be removed when building roads
     bool hasRemovableObjForRoad(MapPoint pt) const;

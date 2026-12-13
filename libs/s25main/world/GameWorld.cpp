@@ -23,9 +23,11 @@
 #include "helpers/reverse.h"
 #include "lua/LuaInterfaceGame.h"
 #include "notifications/BuildingNote.h"
+#include "notifications/BuildingRemovalNote.h"
 #include "notifications/ExpeditionNote.h"
 #include "notifications/NodeNote.h"
 #include "notifications/RoadNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "pathfinding/PathConditionHuman.h"
 #include "pathfinding/PathConditionRoad.h"
 #include "postSystem/PostMsgWithBuilding.h"
@@ -109,6 +111,12 @@ void GameWorld::DestroyFlag(const MapPoint pt, unsigned char playerId)
         }
 
         // Demolish, also the building
+        if(building->getType() == NodalObjectType::Building || building->getType() == NodalObjectType::Buildingsite)
+        {
+            const auto& attached = static_cast<const noBaseBuilding&>(*building);
+            if(isMiningSupplyProducer(attached.getBuildingType()) || attached.getMilitaryRadius())
+                getNotifications().publish(BuildingRemovalNote{"own_flag", attached, playerId, nullptr, pt});
+        }
         flag->destroyAttachedBuilding();
 
         destroyNO(pt, false);
@@ -185,7 +193,8 @@ void GameWorld::DestroyBuilding(const MapPoint pt, const unsigned char player)
         // Ist das Gebäude auch von dem Spieler, der es abreißen will?
         if(nbb->getPlayer() != player)
         {
-            getNotifications().publish(BuildingNote(BuildingNote::DestructionFailed, player, pt, nbb->getBuildingType()));
+            getNotifications().publish(
+              BuildingNote(BuildingNote::DestructionFailed, player, pt, nbb->getBuildingType()));
             return;
         }
 
@@ -201,6 +210,8 @@ void GameWorld::DestroyBuilding(const MapPoint pt, const unsigned char player)
             }
         }
 
+        if(isMiningSupplyProducer(nbb->getBuildingType()) || nbb->getMilitaryRadius())
+            getNotifications().publish(BuildingRemovalNote{"own_building", *nbb, player});
         destroyNO(pt);
         // Bauplätze drumrum neu berechnen
         recalcBQAroundPointBig(pt);
@@ -438,7 +449,7 @@ void GameWorld::recalcTerritory(const noBaseBuilding& building, TerritoryChangeR
     for(const MapPoint& curMapPt : ptsToHandle)
     {
         // Do not destroy the triggering building or its flag
-        destroyPlayerRests(curMapPt, getNode(curMapPt).owner, &building);
+        destroyPlayerRests(curMapPt, getNode(curMapPt).owner, &building, reason);
 
         if(gi)
             gi->GI_UpdateMinimap(curMapPt);
@@ -674,7 +685,8 @@ void GameWorld::cleanTerritoryRegion(TerritoryRegion& region, TerritoryChangeRea
     }
 }
 
-void GameWorld::destroyPlayerRests(const MapPoint pt, unsigned char newOwner, const noBaseBuilding* exception)
+void GameWorld::destroyPlayerRests(const MapPoint pt, unsigned char newOwner, const noBaseBuilding* exception,
+                                   TerritoryChangeReason reason)
 {
     noBase* no = getNode(pt).obj;
     if(!no || no == exception)
@@ -705,8 +717,26 @@ void GameWorld::destroyPlayerRests(const MapPoint pt, unsigned char newOwner, co
         return;
     }
 
+    const bool destroysBuilding = noType != NodalObjectType::Flag || !exception || no != exception->getFlag();
+    if(destroysBuilding
+       && (noCheckMil->getType() == NodalObjectType::Building
+           || noCheckMil->getType() == NodalObjectType::Buildingsite))
+    {
+        const auto& victim = static_cast<const noBaseBuilding&>(*noCheckMil);
+        if(exception && isMiningSupplyProducer(victim.getBuildingType()))
+        {
+            const char* cause =
+              reason == TerritoryChangeReason::Captured ?
+                "territory_capture" :
+                reason == TerritoryChangeReason::Build ? "territory_occupation" : "territory_destroyed";
+            const auto owner = newOwner ? std::optional<unsigned>(newOwner - 1u) : std::nullopt;
+            getNotifications().publish(
+              BuildingRemovalNote{cause, victim, exception->getPlayer(), exception, pt, owner});
+        }
+    }
+
     // If it is a flag, destroy the building
-    if(noType == NodalObjectType::Flag && (!exception || no != exception->getFlag()))
+    if(noType == NodalObjectType::Flag && destroysBuilding)
         static_cast<noFlag*>(no)->destroyAttachedBuilding();
 
     destroyNO(pt, false);

@@ -23,6 +23,7 @@
 #include "helpers/reverse.h"
 #include "network/GameClient.h"
 #include "notifications/BuildingNote.h"
+#include "notifications/MilitaryDefenseNote.h"
 #include "ogl/glArchivItem_Bitmap.h"
 #include "ogl/glArchivItem_Bitmap_Player.h"
 #include "pathfinding/FindPathReachable.h"
@@ -799,6 +800,7 @@ void nobMilitary::gotWorker(Job /*job*/, noFigure& worker)
     auto& soldier = static_cast<nofPassiveSoldier&>(worker);
     RTTR_Assert(soldier.getPlayer() == player);
     ordered_troops.insert(&soldier);
+    world->getNotifications().publish(MilitaryDefenseNote{"reinforcement_ordered", *this, &soldier});
 }
 
 void nobMilitary::cancelOrders()
@@ -856,8 +858,11 @@ void nobMilitary::addPassiveSoldier(std::unique_ptr<nofPassiveSoldier> soldier)
     RTTR_Assert(soldier->getPlayer() == player);
     RTTR_Assert(troops.size() < getMaxTroopsCt());
 
-    ordered_troops.erase(soldier.get());
+    const bool reinforcement = ordered_troops.erase(soldier.get()) != 0;
+    const auto* arrived = soldier.get();
     troops.insert(std::move(soldier));
+    world->getNotifications().publish(
+      MilitaryDefenseNote{reinforcement ? "reinforcement_arrived" : "soldier_returned", *this, arrived});
 
     // Wurde dieses Gebäude zum ersten Mal besetzt?
     if(new_built)
@@ -904,6 +909,11 @@ void nobMilitary::soldierLost(nofSoldier* soldier)
 void nobMilitary::sendAttacker(nofPassiveSoldier*& passiveSoldier, nobBaseMilitary& goal,
                                const nobHarborBuilding* harbor)
 {
+    if(const auto* target = dynamic_cast<const nobMilitary*>(&goal))
+        world->getNotifications().publish(MilitaryDefenseNote{goal.isUnderAttack() ? "attack_join" : "attack_start",
+                                                              *target, passiveSoldier, this, player});
+    if(isUnderAttack())
+        world->getNotifications().publish(MilitaryDefenseNote{"departed_to_attack", *this, passiveSoldier});
     auto attacker = std::make_unique<nofAttacker>(*passiveSoldier, goal, harbor);
     passiveSoldier->leftBuilding();
     helpers::extractPtr(troops, passiveSoldier)->destroy();
@@ -960,6 +970,8 @@ nofAggressiveDefender* nobMilitary::sendAggressiveDefender(nofAttacker& attacker
     nofPassiveSoldier* soldier = chooseSoldier();
     if(soldier)
     {
+        if(const auto* target = dynamic_cast<const nobMilitary*>(attacker.getAttackedGoal()))
+            world->getNotifications().publish(MilitaryDefenseNote{"relief_launched", *target, soldier, this});
         // neuen aggressiven Verteidiger daraus erzeugen
         auto defender = std::make_unique<nofAggressiveDefender>(*soldier, attacker);
         soldier->leftBuilding();
@@ -1063,6 +1075,7 @@ std::unique_ptr<nofDefender> nobMilitary::provideDefender(nofAttacker& attacker)
     if(!soldier)
         return nullptr;
 
+    world->getNotifications().publish(MilitaryDefenseNote{"defender_called", *this, soldier});
     auto defender = std::make_unique<nofDefender>(*soldier, attacker);
 
     auto oldSoldier = helpers::extractPtr(troops, soldier);
@@ -1075,6 +1088,7 @@ std::unique_ptr<nofDefender> nobMilitary::provideDefender(nofAttacker& attacker)
 void nobMilitary::capture(const unsigned char new_owner)
 {
     RTTR_Assert(isBeingCaptured());
+    world->getNotifications().publish(MilitaryDefenseNote{"capture", *this, nullptr, nullptr, new_owner});
 
     // Goldmünzen in der Inventur vom alten Spieler abziehen und dem neuen hinzufügen
     world->getPlayer(player).decreaseInventoryWare(GoodType::Coins, numCoins);
@@ -1575,7 +1589,10 @@ void nobMilitary::unlinkAggressor(nofAttacker& soldier)
     far_away_capturers.remove(&soldier);
 
     if(aggressors.empty())
+    {
+        world->getNotifications().publish(MilitaryDefenseNote{"attack_end", *this, &soldier});
         regulateTroops();
+    }
 }
 
 void nobMilitary::capturingSoldierArrived()

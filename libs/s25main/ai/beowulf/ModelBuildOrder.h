@@ -33,6 +33,7 @@ public:
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
     bool isLoaded() const { return model_.isLoaded(); }
+    bool hasNoOp() const { return model_.hasNoOp(); }
     FeatureVersion getFeatureVersion() const { return model_.getFeatureVersion(); }
     /// Build history of the player for the observations (FeatureVersion::V7), owned by the host.
     void setBuildHistory(const BuildHistory* history) { buildHistory_ = history; }
@@ -45,6 +46,8 @@ public:
     /// e.g. no coal in reach for a coal mine), so the decision goes to a type that can be built.
     /// 0 = off.
     void setExpiredTokenCooldown(unsigned gf) { expiredTokenCooldownGf_ = gf; }
+    /// Use one categorical draw per interval for both training and play.
+    void setSingleDecision(bool enabled) { singleDecision_ = enabled; }
     /// Training mode (reinforcement learning): instead of the runtime decoding, sample up to
     /// MaxBuildsPerDecision classes per decision from softmax(scores) over the allowed classes incl.
     /// "build nothing" (stopping at it), and report every draw to `listener`.
@@ -61,7 +64,8 @@ public:
     /// granted types (empty most of the time).
     /// `isFeasible` (optional, may be expensive) is asked only for the types about to be granted, in
     /// ranking order: an infeasible type is skipped without using up a build draw, so the slot goes to the
-    /// next-ranked type. At most MaxFeasibilityChecks per decision.
+    /// next-ranked type. At most MaxFeasibilityChecks per decision in ranked mode.
+    /// In single-decision mode, an infeasible sampled action grants no token.
     std::vector<BuildingType> update(const GameWorld& world, unsigned char playerId, unsigned gf,
                                      const std::function<bool(BuildingType)>& isAllowed,
                                      const std::function<bool(BuildingType)>& isFeasible = {});
@@ -105,6 +109,7 @@ private:
     const BuildHistory* buildHistory_ = nullptr;
     float temperature_ = 0.f;
     bool sampling_ = false;
+    bool singleDecision_ = false;
     float policyTemperature_ = 0.f;
     DecisionListener listener_;
     unsigned decisionIntervalGf_ = BuildOrderDecisionIntervalGf;

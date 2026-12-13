@@ -15,6 +15,7 @@
 #include "network/GameClient.h"
 #include "notifications/NotificationManager.h"
 #include "notifications/ToolNote.h"
+#include "notifications/ToolWorkNote.h"
 #include "ogl/glArchivItem_Bitmap_Player.h"
 #include "postSystem/PostMsg.h"
 #include "random/Random.h"
@@ -120,6 +121,8 @@ bool nofMetalworker::areWaresAvailable() const
 {
     if(!nofWorkman::areWaresAvailable())
         return false;
+    if(world->getPlayer(player).usesDemandToolProduction())
+        return world->getPlayer(player).hasToolDemand();
     // If produce nothing on zero is disabled we will always produce something ->OK
     if(world->getGGS().getSelection(AddonId::METALWORKSBEHAVIORONZERO) == 0)
         return true;
@@ -138,11 +141,56 @@ bool nofMetalworker::areWaresAvailable() const
 
 bool nofMetalworker::startWorking()
 {
+    const GamePlayer& owner = world->getPlayer(player);
     nextProducedTool = getOrderedTool();
+    const bool explicitOrder = nextProducedTool.hasValue();
+    const auto needs = owner.getToolProductionNeeds();
+    const auto& needed = needs.uncoveredJobs;
+    bool forReserve = false;
     if(!nextProducedTool)
-        nextProducedTool = getRandomTool();
+    {
+        if(owner.usesDemandToolProduction())
+        {
+            unsigned largestShortage = 0;
+            unsigned priority = 0;
+            for(const auto tool : helpers::enumRange<Tool>())
+            {
+                if(needed[tool]
+                   && (needed[tool] > largestShortage
+                       || (needed[tool] == largestShortage && owner.getToolPriority(tool) > priority)))
+                {
+                    nextProducedTool = TOOL_TO_GOOD[tool];
+                    largestShortage = needed[tool];
+                    priority = owner.getToolPriority(tool);
+                }
+            }
+            if(!nextProducedTool)
+            {
+                for(const auto tool : helpers::enumRange<Tool>())
+                {
+                    if(needs.missingReserve[tool])
+                    {
+                        nextProducedTool = TOOL_TO_GOOD[tool];
+                        forReserve = true;
+                        break;
+                    }
+                }
+            }
+        } else
+            nextProducedTool = getRandomTool();
+    }
 
-    return nextProducedTool && nofWorkman::startWorking();
+    if(!nextProducedTool)
+        return false;
+    const int idx = helpers::indexOf(TOOL_TO_GOOD, *nextProducedTool);
+    world->getNotifications().publish(ToolWorkNote{
+      player, *nextProducedTool, idx >= 0 ? needed[static_cast<Tool>(idx)] : 0u, explicitOrder, forReserve});
+    return nofWorkman::startWorking();
+}
+
+helpers::OptionalEnum<GoodType> nofMetalworker::getToolInProduction() const
+{
+    return state == State::Work || state == State::Waiting2 ? nextProducedTool : ware;
 }
 
 void nofMetalworker::checkForOrders()

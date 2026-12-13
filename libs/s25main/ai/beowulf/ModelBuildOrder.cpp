@@ -5,6 +5,8 @@
 #include "ai/beowulf/ModelBuildOrder.h"
 #include "ai/beowulf/GameObserver.h"
 #include "ai/random.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/SupplyProducerNote.h"
 #include "world/GameWorld.h"
 #include "gameData/BuildingProperties.h"
 #include <algorithm>
@@ -22,6 +24,10 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
         if(t.expiresGf <= gf)
         {
             ++expired_[t.type];
+            if(t.type == BuildingType::Armory)
+                world.getNotifications().publish(ArmoryJobNote{"permit_expired", playerId, MapPoint::invalid()});
+            else if(isMiningSupplyProducer(t.type))
+                world.getNotifications().publish(MiningOrderNote{"permit_expired", playerId, t.type});
             if(expiredTokenCooldownGf_)
                 maskedUntilGf_[t.type] = gf + expiredTokenCooldownGf_;
         }
@@ -40,9 +46,9 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
         return newTypes;
 
     auto& rng = AI::getRandomGenerator();
-    if(sampling_)
+    if(sampling_ || singleDecision_)
     {
-        // Training mode: the policy is softmax(scores) over the allowed classes incl. noOp.
+        // Sample over the allowed classes, including noOp.
         std::vector<float> mask(scores.size(), 0.f);
         for(unsigned i = 0; i < scores.size(); ++i)
         {
@@ -51,18 +57,20 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
             else
             {
                 const auto type = static_cast<BuildingType>(i);
-                if(BuildingProperties::isValid(type) && isAllowed(type) && maskedUntilGf_[type] <= gf)
+                if(BuildingProperties::isValid(type) && isAllowed(type) && maskedUntilGf_[type] <= gf
+                   && (!singleDecision_ || !hasToken(type)))
                     mask[i] = 1.f;
             }
         }
         // Factorized: build with the unmasked build probability (as at runtime), type from the tempered
         // softmax over the allowed types, each type at most once per decision.
-        const bool factorized = policyTemperature_ > 0.f;
+        const bool factorized = !singleDecision_ && policyTemperature_ > 0.f;
         const float buildProbability = factorized ? model_.buildProbability(scores) : 0.f;
         // Same as BuildOrderModel::buildProbability, in double for the recorded log-probability.
         const double logNoOp = factorized ? maskedLogSoftmax(scores, {}, static_cast<int>(BuildOrderNoOpIndex)) : 0.;
         const double logBuild = std::log(std::max(-std::expm1(logNoOp), 1e-30));
-        for(unsigned draw = 0; draw < MaxBuildsPerDecision; ++draw)
+        const unsigned draws = singleDecision_ ? 1 : MaxBuildsPerDecision;
+        for(unsigned draw = 0; draw < draws; ++draw)
         {
             int action;
             double logProb;
@@ -83,7 +91,7 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
             } else
             {
                 action = sampleMaskedSoftmax(scores, mask, rng);
-                logProb = maskedLogSoftmax(scores, mask, action);
+                logProb = listener_ ? maskedLogSoftmax(scores, mask, action) : 0.;
             }
             if(listener_)
             {
@@ -99,6 +107,11 @@ std::vector<BuildingType> ModelBuildOrder::update(const GameWorld& world, unsign
             if(action < 0 || static_cast<unsigned>(action) == BuildOrderNoOpIndex)
                 break;
             const auto type = static_cast<BuildingType>(action);
+            if(singleDecision_ && isFeasible && !isFeasible(type))
+            {
+                ++infeasible_[type];
+                break;
+            }
             newTypes.push_back(type);
             grant(type, gf);
             if(factorized)

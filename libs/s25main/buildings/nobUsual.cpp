@@ -15,7 +15,10 @@
 #include "helpers/EnumArray.h"
 #include "helpers/containerUtils.h"
 #include "network/GameClient.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/ArmoryNote.h"
 #include "notifications/BuildingNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "ogl/glArchivItem_Bitmap.h"
 #include "ogl/glArchivItem_Bitmap_Player.h"
 #include "postSystem/PostMsgWithBuilding.h"
@@ -259,7 +262,11 @@ void nobUsual::handleEvent(const unsigned id)
     } else
     {
         // Ware bestellen (falls noch Platz ist) und nicht an Betriebe, die stillgelegt wurden!
-        if(!disableProduction)
+        const auto& owner = world->getPlayer(player);
+        const bool demandTools = bldType_ == BuildingType::Metalworks && owner.usesDemandToolProduction();
+        if(demandTools && worker)
+            worker->gotWareOrProductionAllowed();
+        if(!disableProduction && (!demandTools || owner.hasToolDemand()))
         {
             const BldWorkDescription& workDesc = BLD_WORK_DESC[bldType_];
             RTTR_Assert(lastOrderedWare < workDesc.waresNeeded.size());
@@ -298,6 +305,18 @@ void nobUsual::addWare(std::unique_ptr<Ware> ware)
         }
     }
 
+    if(bldType_ == BuildingType::Armory)
+    {
+        world->getNotifications().publish(
+          ArmoryNote{ArmoryNote::InputDelivered, player, pos, ware->type, waresAvailable()});
+    }
+    if(isArmoryMaterial(ware->type))
+        world->getNotifications().publish(ArmoryMaterialMovementNote{
+          bldType_ == BuildingType::Armory ? "delivered" : "consumer_delivered", *ware, this});
+
+    if(isSupplyProducer(bldType_))
+        world->getNotifications().publish(SupplyProducerNote{"delivered", *this, ware->type});
+
     // Ware vernichten
     world->getPlayer(player).removeWare(*ware);
 
@@ -333,6 +352,10 @@ void nobUsual::wareLost(Ware& ware)
 void nobUsual::gotWorker(Job /*job*/, noFigure& worker)
 {
     this->worker = checkedCast<nofBuildingWorker*>(&worker);
+    if(isSupplyProducer(bldType_))
+        world->getNotifications().publish(SupplyProducerNote{"worker_assigned", *this});
+    if(bldType_ == BuildingType::Armory)
+        world->getNotifications().publish(ArmoryNote{ArmoryNote::WorkerAssigned, player, pos});
 
     if(!BLD_WORK_DESC[bldType_].waresNeeded.empty())
         // erste Ware bestellen
@@ -341,6 +364,10 @@ void nobUsual::gotWorker(Job /*job*/, noFigure& worker)
 
 void nobUsual::workerLost()
 {
+    if(isSupplyProducer(bldType_))
+        world->getNotifications().publish(SupplyProducerNote{"worker_lost", *this});
+    if(bldType_ == BuildingType::Armory)
+        world->getNotifications().publish(ArmoryNote{ArmoryNote::WorkerLost, player, pos});
     // Check if worker is or was here (e.g. hunter could currently be outside)
     if(hasWorker())
     {
@@ -421,9 +448,10 @@ void nobUsual::consumeWares()
         owner.decreaseInventoryWare(workDesc.waresNeeded[wareIdxToUse], 1);
 
         // try to get ware from warehouses
-        if(numWares[wareIdxToUse] < 2)
+        if(numWares[wareIdxToUse] < 2
+           && (bldType_ != BuildingType::Metalworks || !owner.usesDemandToolProduction() || owner.hasToolDemand()))
         {
-            Ware* w = world->getPlayer(player).orderWare(workDesc.waresNeeded[wareIdxToUse], *this);
+            Ware* w = owner.orderWare(workDesc.waresNeeded[wareIdxToUse], *this);
             if(w)
                 RTTR_Assert(helpers::contains(orderedWares[wareIdxToUse], w));
         }
@@ -432,11 +460,18 @@ void nobUsual::consumeWares()
     }
 }
 
-unsigned nobUsual::calcDistributionPoints(const GoodType type)
+unsigned nobUsual::calcDistributionPoints(GoodType type, unsigned warePenalty)
 {
     // No production -> nothing needed
     if(disableProduction)
         return 0;
+
+    if(bldType_ == BuildingType::Metalworks)
+    {
+        const auto& owner = world->getPlayer(player);
+        if(owner.usesDemandToolProduction() && !owner.hasToolDemand())
+            return 0;
+    }
 
     const BldWorkDescription& workDesc = BLD_WORK_DESC[bldType_];
     // Warentyp ermitteln
@@ -459,9 +494,9 @@ unsigned nobUsual::calcDistributionPoints(const GoodType type)
     // Note: Subtracted points must be at most this.
     unsigned points = 10000;
 
-    // Every ware we have or is on the way reduces rating
-    // Note: maxValue is numSpacesPerWare * 30 which is <= 60*30=1800 (< 10000 base value)
-    points -= (numWares[id] + orderedWares[id].size()) * 30;
+    // Every ware already in stock or on the way reduces the priority.
+    const auto penalty = (numWares[id] + orderedWares[id].size()) * warePenalty;
+    points = penalty < points ? points - static_cast<unsigned>(penalty) : 0u;
 
     RTTR_Assert(points <= 10000);
 
@@ -490,6 +525,10 @@ bool nobUsual::areThereAnyOrderedWares() const
 
 void nobUsual::workerArrived()
 {
+    if(isSupplyProducer(bldType_))
+        world->getNotifications().publish(SupplyProducerNote{"worker_arrived", *this});
+    if(bldType_ == BuildingType::Armory)
+        world->getNotifications().publish(ArmoryNote{ArmoryNote::WorkerArrived, player, pos});
     productivity_ev = getEvMgr().addEvent(this, numProductivityGFs, 1);
 }
 

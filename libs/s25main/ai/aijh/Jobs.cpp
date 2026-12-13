@@ -10,6 +10,9 @@
 #include "ai/aijh/BuildingPlanner.h"
 #include "ai/aijh/PositionSearch.h"
 #include "buildings/noBuildingSite.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/BrewingNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "world/GameWorldBase.h"
 #include "nodeObjs/noFlag.h"
 #include "gameData/BuildingConsts.h"
@@ -24,7 +27,11 @@ void BuildJob::executeJob()
 {
     // are we allowed to plan construction work in the area in this nwf?
     if(!aijh.getConstruction().canStillConstructHere(around))
+    {
+        if(type == BuildingType::Armory && (state == JobState::Waiting || state == JobState::Start))
+            aijh.getWorld().getNotifications().publish(ArmoryJobNote{"job_area_busy", aijh.getPlayerId(), around});
         return;
+    }
 
     if(state == JobState::Waiting)
         state = JobState::Start;
@@ -65,13 +72,25 @@ void BuildJob::tryToBuild()
 {
     AIConstruction& aiConstruction = aijh.getConstruction();
 
+    const auto trace = [&](const char* event) {
+        if(type == BuildingType::Armory)
+            aijh.getWorld().getNotifications().publish(
+              ArmoryJobNote{event, aijh.getPlayerId(), around, 0, 0,
+                            static_cast<unsigned>(aijh.getInterface().getBuildingSites().size())});
+        else if(type == BuildingType::Brewery)
+            aijh.getWorld().getNotifications().publish(BreweryOrderNote{event, aijh.getPlayerId(), around});
+        else if(isMiningSupplyProducer(type))
+            aijh.getWorld().getNotifications().publish(MiningOrderNote{event, aijh.getPlayerId(), type, around});
+    };
     if(aijh.getInterface().getBuildingSites().size() > 40)
     {
+        trace("job_site_limit");
         return;
     }
 
     if(!aiConstruction.wanted(type))
     {
+        trace("job_not_wanted");
         state = JobState::Finished;
         return;
     }
@@ -92,6 +111,7 @@ void BuildJob::tryToBuild()
         searchMode = SearchMode::Radius;
     }
 
+    trace("job_search");
     MapPoint foundPos = MapPoint::invalid();
     if(searchMode == SearchMode::Radius)
     {
@@ -136,6 +156,7 @@ void BuildJob::tryToBuild()
 
     if(!foundPos.isValid())
     {
+        trace("job_no_position");
         state = JobState::Failed;
 #ifdef DEBUG_AI
         std::cout << "Player " << (unsigned)aijh.getPlayerId() << ", Job failed: No Position found for "
@@ -150,8 +171,9 @@ void BuildJob::tryToBuild()
                   << aijh.resourceMaps[PLANTSPACE][foundPos] << std::endl;
 #endif
 
-    if(!aijh.getInterface().SetBuildingSite(foundPos, type))
+    if(!aijh.allowsBuildingAt(type, foundPos) || !aijh.getInterface().SetBuildingSite(foundPos, type))
     {
+        trace("job_queue_failed");
         state = JobState::Failed;
         return;
     }
@@ -200,6 +222,12 @@ void BuildJob::buildMainRoad()
         // Bau unmöglich?
         if(!aiConstruction.connectFlagToRoadSytem(houseFlag, route))
         {
+            if(isMiningSupplyProducer(type))
+                aijh.getWorld().getNotifications().publish(
+                  MiningOrderNote{"road_connection_failed", aijh.getPlayerId(), type, target});
+            else if(type == BuildingType::Armory)
+                aijh.getWorld().getNotifications().publish(
+                  ArmoryJobNote{"road_connection_failed", aijh.getPlayerId(), target});
             state = JobState::Failed;
 #ifdef DEBUG_AI
             std::cout << "Player " << (unsigned)aijh.getPlayerId() << ", Job failed: Cannot connect "

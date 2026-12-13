@@ -10,6 +10,7 @@
 #include "addons/const_addons.h"
 #include "ai/AIInterface.h"
 #include "ai/aijh/AIPlayerJH.h"
+#include "ai/beowulf/BQCalculatorPreview.h"
 #include "ai/random.h"
 #include "buildings/noBuildingSite.h"
 #include "buildings/nobBaseMilitary.h"
@@ -17,6 +18,10 @@
 #include "buildings/nobMilitary.h"
 #include "buildings/nobUsual.h"
 #include "helpers/containerUtils.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/ArmoryNote.h"
+#include "pathfinding/FreePathFinder.h"
+#include "pathfinding/PathConditionRoad.h"
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noRoadNode.h"
 #include "gameTypes/BuildingQuality.h"
@@ -24,6 +29,7 @@
 #include "gameTypes/GoodTypes.h"
 #include "gameTypes/Inventory.h"
 #include "gameTypes/JobTypes.h"
+#include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
 #include "s25util/warningSuppression.h"
 #include <boost/range/adaptor/reversed.hpp>
@@ -65,6 +71,10 @@ void AIConstruction::addBuildJob(std::unique_ptr<BuildJob> job, bool front)
                 break;
             }
         }
+        if(job->getType() == BuildingType::Armory)
+            aii.gwb.getNotifications().publish(
+              ArmoryJobNote{alreadyinlist ? "job_duplicate" : "job_enqueued", aijh.getPlayerId(), job->getAround(),
+                            static_cast<unsigned>(buildJobs.size()), static_cast<unsigned>(connectJobs.size())});
         if(!alreadyinlist)
         {
             if(front)
@@ -169,6 +179,8 @@ void AIConstruction::constructionOrdered(const BuildJob& job)
     // add new construction area to the list of active orders in the current nwf
     constructionlocations.push_back(job.getTarget());
     constructionorders[job.getType()]++;
+    if(job.getType() == BuildingType::Armory)
+        aii.gwb.getNotifications().publish(ArmoryNote{ArmoryNote::Queued, aijh.getPlayerId(), job.getTarget()});
     aijh.onConstructionOrdered(job.getType(), job.getTarget());
 }
 
@@ -245,6 +257,49 @@ bool AIConstruction::militaryBuildingWantsRoad(const nobMilitary& milbld)
     const auto bldIdx = helpers::indexOf(aii.getMilitaryBuildings(), &milbld);
     return bldIdx
            > static_cast<int>(aii.getMilitaryBuildings().size() - aijh.getNumPlannedConnectedInlandMilitaryBlds());
+}
+
+bool AIConstruction::canConnectArmorySite(MapPoint site)
+{
+    const auto& world = aii.gwb;
+    const auto flagPos = world.getNeighbour(site, Direction::SouthEast);
+    const auto* warehouseFlag = findTargetStoreHouseFlag(flagPos);
+    if(!warehouseFlag)
+        return false;
+    if(const auto* existing = world.getSpecObj<noFlag>(flagPos))
+    {
+        if(existing->getPlayer() == aii.getPlayerId() && isConnectedToRoadSystem(existing))
+            return true;
+    }
+
+    struct Preview
+    {
+        MapPoint building;
+        unsigned char player;
+        beowulf::BQCalculatorPreview quality;
+    };
+    const Preview preview{site, aii.getPlayerId(), {world, site, BUILDING_SIZE[BuildingType::Armory]}};
+    const auto passable = [](const GameWorldBase& w, MapPoint pt, Direction, const void* input) {
+        const auto& p = *static_cast<const Preview*>(input);
+        return p.building != pt && w.getNode(pt).owner == p.player + 1u && makePathConditionRoad(w, false).isNodeOk(pt);
+    };
+    const auto flaggable = [](const GameWorldBase& w, MapPoint pt, Direction, const void* input) {
+        const auto& p = *static_cast<const Preview*>(input);
+        return p.building != pt && w.getNode(pt).owner == p.player + 1u && makePathConditionRoad(w, false).isNodeOk(pt)
+               && p.quality(pt, [&](MapPoint other) { return w.isOnRoad(other); }) != BuildingQuality::Nothing;
+    };
+    for(const auto* flag : findFlags(flagPos, 14))
+    {
+        const auto pos = flag->getPos();
+        if(pos == flagPos || world.isMilitaryBuildingOnNode(world.getNeighbour(pos, Direction::NorthWest), true))
+            continue;
+        if(flag != warehouseFlag && !aii.findPathOnRoads(*flag, *warehouseFlag))
+            continue;
+        if(world.getFreePathFinder().findPathAlternatingConditions(flagPos, pos, false, 100, nullptr, nullptr, nullptr,
+                                                                   passable, flaggable, nullptr, &preview))
+            return true;
+    }
+    return false;
 }
 
 bool AIConstruction::connectFlagToRoadSytem(const noFlag* flag, std::vector<Direction>& route,

@@ -5,32 +5,50 @@
 #include "HeadlessGame.h"
 #include "AsciiMap.h"
 #include "EventManager.h"
+#include "FindWhConditions.h"
 #include "GamePlayer.h"
 #include "GlobalGameSettings.h"
 #include "PlayerInfo.h"
-#include "ai/beowulf/GameObserver.h"
+#include "RttrForeachPt.h"
 #include "Savegame.h"
+#include "Ware.h"
+#include "ai/beowulf/Beowulf.h"
+#include "ai/beowulf/GameObserver.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
 #include "buildings/nobUsual.h"
 #include "factories/AIFactory.h"
+#include "figures/nofPassiveSoldier.h"
 #include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/ArmoryNote.h"
+#include "notifications/BrewingNote.h"
 #include "notifications/BuildingNote.h"
+#include "notifications/BuildingRemovalNote.h"
+#include "notifications/MilitaryDefenseNote.h"
+#include "notifications/RecruitmentNote.h"
+#include "notifications/SupplyProducerNote.h"
+#include "notifications/ToolWorkNote.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
 #include "gameTypes/MapInfo.h"
+#include "gameTypes/RoadPathDirection.h"
 #include "gameTypes/StatisticTypes.h"
+#include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
 #include "gameData/GameConsts.h"
+#include "gameData/MilitaryConsts.h"
 #include "s25util/colors.h"
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <numeric>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #ifdef WIN32
 #    include "Windows.h"
 #endif
@@ -88,12 +106,587 @@ HeadlessGame::HeadlessGame(const GlobalGameSettings& ggs, const bfs::path& map, 
     subBuildingNotes_ = world_.getNotifications().subscribe<BuildingNote>([this](const BuildingNote& note) {
         if(note.type == BuildingNote::Lost && note.player < lostMilitaryBuildings_.size())
             ++lostMilitaryBuildings_[note.player];
+        const bool brewing = isBrewingSupplyProducer(note.bld);
+        if(isSupplyProducer(note.bld) && (brewing ? bool(subBreweryOrders_) : traceRegularSupply_))
+        {
+            const char* event = nullptr;
+            switch(note.type)
+            {
+                case BuildingNote::BuildingSiteAdded: event = "site_added"; break;
+                case BuildingNote::SetBuildingSiteFailed: event = "site_rejected"; break;
+                case BuildingNote::Constructed: event = "constructed"; break;
+                case BuildingNote::Destroyed: event = "destroyed"; break;
+                case BuildingNote::NoRessources: event = "out_of_resource"; break;
+                default: break;
+            }
+            if(event)
+            {
+                std::ostringstream out;
+                out << "{\"event\":\"" << event << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+                    << ",\"type\":" << static_cast<unsigned>(note.bld) << ",\"x\":" << note.pos.x
+                    << ",\"y\":" << note.pos.y << "}";
+                auto& events = brewing ? brewingEvents_ : supplyProducerEvents_;
+                events.push_back(out.str());
+            }
+        }
+        if(!subArmoryNotes_ || note.bld != BuildingType::Armory)
+            return;
+        switch(note.type)
+        {
+            case BuildingNote::BuildingSiteAdded: recordArmoryEvent(note.player, note.pos, "site_added"); break;
+            case BuildingNote::SetBuildingSiteFailed: recordArmoryEvent(note.player, note.pos, "site_rejected"); break;
+            case BuildingNote::Constructed: recordArmoryEvent(note.player, note.pos, "constructed"); break;
+            case BuildingNote::Destroyed: recordArmoryEvent(note.player, note.pos, "destroyed"); break;
+            default: break;
+        }
     });
 }
 
 HeadlessGame::~HeadlessGame()
 {
     close();
+}
+
+void HeadlessGame::traceArmories()
+{
+    subArmoryNotes_ = world_.getNotifications().subscribe<ArmoryNote>([this](const ArmoryNote& note) {
+        const auto record = [&](const char* event) {
+            recordArmoryEvent(note.player, note.pos, event, note.ware, note.inputsReady);
+        };
+        switch(note.type)
+        {
+            case ArmoryNote::Authorized: record("authorized"); break;
+            case ArmoryNote::Queued: record("queued"); break;
+            case ArmoryNote::WorkerAssigned: record("worker_assigned"); break;
+            case ArmoryNote::WorkerArrived: record("worker_arrived"); break;
+            case ArmoryNote::WorkerLost: record("worker_lost"); break;
+            case ArmoryNote::InputDelivered: record("input_delivered"); break;
+            case ArmoryNote::SwordReady: record("sword_ready"); break;
+            case ArmoryNote::SwordOnFlag: record("sword_on_flag"); break;
+            case ArmoryNote::ShieldOnFlag: record("shield_on_flag"); break;
+        }
+    });
+}
+
+void HeadlessGame::setPrioritizeMineGuards(unsigned player, bool enabled)
+{
+    world_.getPlayer(player).setPrioritizeMineGuards(enabled);
+}
+
+void HeadlessGame::setMineFoodPriorityFromGf(unsigned player, unsigned gf)
+{
+    world_.getPlayer(player).setMineFoodPriorityFromGf(gf);
+}
+
+void HeadlessGame::setIronDemandAllocation(unsigned player, bool enabled)
+{
+    world_.getPlayer(player).setIronDemandAllocation(enabled);
+}
+
+void HeadlessGame::setDemandToolProduction(unsigned player, bool enabled, bool reserve)
+{
+    world_.getPlayer(player).setDemandToolProduction(enabled, reserve);
+}
+
+void HeadlessGame::traceTools()
+{
+    subToolWork_ = world_.getNotifications().subscribe<ToolWorkNote>([this](const ToolWorkNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"tool_started\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+            << ",\"tool\":\"" << Ware::goodType2String(note.tool) << "\",\"uncovered\":" << note.uncovered
+            << ",\"explicit_order\":" << (note.explicitOrder ? "true" : "false");
+        if(note.reserve)
+            out << ",\"reserve\":true";
+        out << "}";
+        toolWorkEvents_.push_back(out.str());
+    });
+}
+
+void HeadlessGame::traceBuildingRemoval()
+{
+    subBuildingRemoval_ =
+      world_.getNotifications().subscribe<BuildingRemovalNote>([this](const BuildingRemovalNote& note) {
+          const auto& b = note.building;
+          const MapPoint pos = b.getPos();
+          std::ostringstream out;
+          out << "{\"event\":\"" << note.cause << "\",\"gf\":" << em_.getCurrentGF()
+              << ",\"player\":" << static_cast<unsigned>(b.getPlayer())
+              << ",\"type\":" << static_cast<unsigned>(b.getBuildingType()) << ",\"x\":" << pos.x << ",\"y\":" << pos.y
+              << ",\"completed\":" << (b.getType() == NodalObjectType::Building ? "true" : "false");
+          if(note.actor)
+              out << ",\"actor\":" << *note.actor;
+          if(note.territoryTrigger)
+          {
+              const auto& trigger = *note.territoryTrigger;
+              const MapPoint pt = trigger.getPos();
+              out << ",\"trigger\":[" << pt.x << "," << pt.y
+                  << "],\"trigger_type\":" << static_cast<unsigned>(trigger.getBuildingType());
+          }
+          if(note.affectedNode.isValid())
+              out << ",\"affected_node\":[" << note.affectedNode.x << "," << note.affectedNode.y << "]";
+          if(note.newOwner)
+              out << ",\"new_owner\":" << *note.newOwner;
+          out << "}";
+          buildingRemovalEvents_.push_back(out.str());
+      });
+}
+
+namespace {
+
+void writeMilitaryState(std::ostream& out, const nobMilitary& b)
+{
+    const MapPoint pos = b.getPos();
+    std::array<unsigned, NUM_SOLDIER_RANKS> ranks{};
+    for(const auto& soldier : b.getTroops())
+        ++ranks[soldier.getRank()];
+    out << "\"id\":" << b.getObjId() << ",\"x\":" << pos.x << ",\"y\":" << pos.y
+        << ",\"type\":" << static_cast<unsigned>(b.getBuildingType())
+        << ",\"front\":" << static_cast<unsigned>(b.getFrontierDistance()) << ",\"new\":" << b.isNewBuilt()
+        << ",\"garrison\":" << b.getNumTroops() << ",\"strength\":" << b.getSoldiersStrength() << ",\"ranks\":[";
+    for(unsigned i = 0; i < ranks.size(); ++i)
+        out << (i ? "," : "") << ranks[i];
+    out << "],\"desired\":" << b.calcRequiredNumTroops() << ",\"capacity\":" << b.getMaxTroopsCt()
+        << ",\"ordered\":" << b.getNumOrderedTroops() << ",\"mission\":" << b.getNumTroopsOnMission()
+        << ",\"aggressors\":" << b.getAggressors().size() << ",\"radius\":" << b.getMilitaryRadius();
+}
+
+} // namespace
+
+void HeadlessGame::traceMilitaryDefense(unsigned lastGf)
+{
+    militaryDefenseLastGf_ = lastGf;
+    if(!lastGf)
+        return;
+
+    subMilitaryDefense_ =
+      world_.getNotifications().subscribe<MilitaryDefenseNote>([this](const MilitaryDefenseNote& note) {
+          const unsigned gf = em_.getCurrentGF();
+          if(gf > militaryDefenseLastGf_)
+              return;
+          const auto& b = note.target;
+          const bool start = std::string_view(note.event) == "attack_start";
+          const bool capture = std::string_view(note.event) == "capture";
+          std::ostringstream out;
+          out << "{\"event\":\"" << note.event << "\",\"gf\":" << gf
+              << ",\"player\":" << static_cast<unsigned>(b.getPlayer()) << ',';
+          writeMilitaryState(out, b);
+          if(note.attacker)
+              out << ",\"attacker\":" << *note.attacker;
+          if(note.soldier)
+              out << ",\"soldier\":" << note.soldier->getObjId()
+                  << ",\"rank\":" << static_cast<unsigned>(note.soldier->getRank());
+          if(note.source)
+          {
+              const MapPoint source = note.source->getPos();
+              out << ",\"source\":[" << source.x << ',' << source.y
+                  << "],\"source_distance\":" << world_.calcDistance(b.getPos(), source);
+          }
+          if(start || capture)
+          {
+              const auto& owner = world_.getPlayer(b.getPlayer());
+              const auto& register_ = owner.getBuildingRegister();
+              unsigned reserves = 0, roadLength = 0, reserveRoadLength = 0;
+              for(const auto* warehouse : register_.getStorehouses())
+                  reserves += warehouse->getNumSoldiers();
+              const auto* connected = owner.findWarehouse(b, FW::NoCondition{}, false, false, &roadLength);
+              std::array<bool, NUM_SOLDIER_RANKS> anyRank;
+              anyRank.fill(true);
+              const auto* reserve =
+                owner.findWarehouse(b, FW::HasAnyMatchingSoldier(anyRank), false, false, &reserveRoadLength);
+              out << ",\"reserves\":" << reserves << ",\"warehouse_road\":";
+              if(connected)
+                  out << roadLength;
+              else
+                  out << "null";
+              out << ",\"reserve_road\":";
+              if(reserve)
+                  out << reserveRoadLength;
+              else
+                  out << "null";
+              out << ",\"mines\":[";
+              bool first = true;
+              for(const auto* mine : register_.getBuildings(BuildingType::CoalMine))
+              {
+                  const unsigned distance = world_.calcDistance(b.getPos(), mine->getPos());
+                  if(distance > b.getMilitaryRadius() + 2)
+                      continue;
+                  unsigned otherCoverage = 0;
+                  for(const auto* other : register_.getMilitaryBuildings())
+                  {
+                      if(other != &b && !other->isNewBuilt()
+                         && world_.calcDistance(other->getPos(), mine->getPos()) <= other->getMilitaryRadius())
+                          ++otherCoverage;
+                  }
+                  for(const auto* warehouse : register_.getStorehouses())
+                  {
+                      if(warehouse->getMilitaryRadius()
+                         && world_.calcDistance(warehouse->getPos(), mine->getPos()) <= warehouse->getMilitaryRadius())
+                          ++otherCoverage;
+                  }
+                  out << (first ? "[" : ",[") << mine->getPos().x << ',' << mine->getPos().y << ',' << distance << ','
+                      << otherCoverage << ']';
+                  first = false;
+              }
+              out << ']';
+          }
+          out << '}';
+          militaryDefenseEvents_.push_back(out.str());
+      });
+}
+
+void HeadlessGame::recordMilitaryDefenseSample(unsigned gf)
+{
+    std::ostringstream out;
+    out << "{\"gf\":" << gf << ",\"players\":[";
+    for(unsigned player = 0; player < world_.getNumPlayers(); ++player)
+    {
+        const auto& buildings = world_.getPlayer(player).getBuildingRegister();
+        out << (player ? ",{" : "{") << "\"military\":[";
+        bool first = true;
+        for(const auto* b : buildings.getMilitaryBuildings())
+        {
+            out << (first ? "{" : ",{");
+            writeMilitaryState(out, *b);
+            out << '}';
+            first = false;
+        }
+        out << "],\"mines\":[";
+        first = true;
+        for(const auto* mine : buildings.getBuildings(BuildingType::CoalMine))
+        {
+            unsigned coverage = 0, frontierCoverage = 0;
+            for(const auto* b : buildings.getMilitaryBuildings())
+            {
+                if(!b->isNewBuilt() && world_.calcDistance(b->getPos(), mine->getPos()) <= b->getMilitaryRadius())
+                {
+                    ++coverage;
+                    if(b->getFrontierDistance() == FrontierDistance::Near)
+                        ++frontierCoverage;
+                }
+            }
+            for(const auto* warehouse : buildings.getStorehouses())
+            {
+                if(warehouse->getMilitaryRadius()
+                   && world_.calcDistance(warehouse->getPos(), mine->getPos()) <= warehouse->getMilitaryRadius())
+                    ++coverage;
+            }
+            out << (first ? "[" : ",[") << mine->getPos().x << ',' << mine->getPos().y << ',' << coverage << ','
+                << frontierCoverage << ']';
+            first = false;
+        }
+        unsigned reserves = 0;
+        for(const auto* warehouse : buildings.getStorehouses())
+            reserves += warehouse->getNumSoldiers();
+        out << "],\"reserves\":" << reserves << '}';
+    }
+    out << "]}";
+    militaryDefenseSamples_.push_back(out.str());
+}
+
+void HeadlessGame::traceRecruitment()
+{
+    subRecruitment_ = world_.getNotifications().subscribe<RecruitmentNote>([this](const RecruitmentNote& note) {
+        std::ostringstream out;
+        out << "{\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player << ",\"count\":" << note.count
+            << ",\"warehouse\":[" << note.warehouse.x << ',' << note.warehouse.y << "]}";
+        recruitmentEvents_.push_back(out.str());
+    });
+    recordRecruitmentStocks(em_.getCurrentGF());
+}
+
+void HeadlessGame::recordRecruitmentStocks(unsigned gf)
+{
+    std::ostringstream out;
+    out << "{\"gf\":" << gf << ",\"players\":[";
+    for(unsigned id = 0; id < world_.getNumPlayers(); ++id)
+    {
+        const auto& player = world_.getPlayer(id);
+        const auto& inventory = player.getInventory();
+        unsigned soldiers = 0;
+        for(const Job job : SOLDIER_JOBS)
+            soldiers += inventory[job];
+        out << (id ? ",{" : "{") << "\"soldiers\":" << soldiers << ",\"stock\":[" << inventory[GoodType::Sword] << ','
+            << inventory[GoodType::ShieldRomans] << ',' << inventory[GoodType::Beer] << ',' << inventory[Job::Helper]
+            << "],\"military_setting\":" << static_cast<unsigned>(player.getMilitarySetting(0)) << ",\"warehouses\":[";
+        bool first = true;
+        for(const auto* warehouse : player.getBuildingRegister().getStorehouses())
+        {
+            const MapPoint pos = warehouse->getPos();
+            out << (first ? "[" : ",[") << pos.x << ',' << pos.y << ',' << warehouse->getNumRealWares(GoodType::Sword)
+                << ',' << warehouse->getNumRealWares(GoodType::ShieldRomans) << ','
+                << warehouse->getNumRealWares(GoodType::Beer) << ',' << warehouse->getNumRealFigures(Job::Helper)
+                << ']';
+            first = false;
+        }
+        out << "]}";
+    }
+    out << "]}";
+    recruitmentStocks_.push_back(out.str());
+}
+
+void HeadlessGame::traceSupplyProducers()
+{
+    traceRegularSupply_ = true;
+    subscribeSupplyProducers();
+    subMiningOrders_ = world_.getNotifications().subscribe<MiningOrderNote>([this](const MiningOrderNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"" << note.event << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+            << ",\"type\":" << static_cast<unsigned>(note.type);
+        if(note.pos.isValid())
+            out << ",\"x\":" << note.pos.x << ",\"y\":" << note.pos.y;
+        out << '}';
+        miningOrderEvents_.push_back(out.str());
+    });
+}
+
+void HeadlessGame::subscribeSupplyProducers()
+{
+    if(subSupplyProducer_)
+        return;
+    subSupplyProducer_ =
+      world_.getNotifications().subscribe<SupplyProducerNote>([this](const SupplyProducerNote& note) {
+          const auto& b = note.building;
+          const MapPoint pos = b.getPos();
+          const auto type = b.getBuildingType();
+          const bool brewing = isBrewingSupplyProducer(type);
+          if(!(brewing ? bool(subBreweryOrders_) : traceRegularSupply_))
+              return;
+          std::ostringstream out;
+          out << "{\"event\":\"" << note.event << "\",\"gf\":" << em_.getCurrentGF()
+              << ",\"player\":" << static_cast<unsigned>(b.getPlayer()) << ",\"type\":" << static_cast<unsigned>(type)
+              << ",\"x\":" << pos.x << ",\"y\":" << pos.y;
+          if(note.ware != GoodType::Nothing)
+              out << ",\"ware\":\"" << Ware::goodType2String(note.ware) << "\"";
+          out << ",\"stock\":[";
+          for(unsigned i = 0; i < BLD_WORK_DESC[type].waresNeeded.size(); ++i)
+              out << (i ? "," : "") << static_cast<unsigned>(b.getNumWares(i));
+          out << "]}";
+          auto& events = brewing ? brewingEvents_ : supplyProducerEvents_;
+          events.push_back(out.str());
+      });
+}
+
+void HeadlessGame::traceBrewing()
+{
+    subBreweryOrders_ = world_.getNotifications().subscribe<BreweryOrderNote>([this](const BreweryOrderNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"" << note.event << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+            << ",\"type\":" << static_cast<unsigned>(BuildingType::Brewery);
+        if(note.pos.isValid())
+            out << ",\"x\":" << note.pos.x << ",\"y\":" << note.pos.y;
+        out << '}';
+        brewingEvents_.push_back(out.str());
+    });
+    subBeerTransport_ = world_.getNotifications().subscribe<BeerTransportNote>([this](const BeerTransportNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"" << note.event << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+            << ",\"ware_id\":" << note.wareId;
+        if(note.location)
+        {
+            const auto pt = note.location->getPos();
+            out << ",\"location\":[" << pt.x << ',' << pt.y << ']';
+        }
+        if(note.destination)
+        {
+            const auto pt = note.destination->getPos();
+            out << ",\"destination\":[" << pt.x << ',' << pt.y << ']';
+        }
+        if(note.routeLength)
+            out << ",\"route_length\":" << *note.routeLength;
+        out << '}';
+        beerTransportEvents_.push_back(out.str());
+    });
+    subscribeSupplyProducers();
+}
+
+void HeadlessGame::recordMiningStocks(unsigned gf)
+{
+    struct Deposits
+    {
+        unsigned ore = 0;
+        unsigned coal = 0;
+    };
+    std::vector<Deposits> deposits(world_.getNumPlayers());
+    RTTR_FOREACH_PT(MapPoint, world_.getSize())
+    {
+        const auto& node = world_.getNode(pt);
+        if(!node.owner)
+            continue;
+        auto& remaining = deposits.at(node.owner - 1);
+        if(node.resources.getType() == ResourceType::Iron)
+            remaining.ore += node.resources.getAmount();
+        else if(node.resources.getType() == ResourceType::Coal)
+            remaining.coal += node.resources.getAmount();
+    }
+
+    std::ostringstream out;
+    out << "{\"gf\":" << gf << ",\"players\":[";
+    for(unsigned id = 0; id < world_.getNumPlayers(); ++id)
+    {
+        const auto& inv = world_.getPlayer(id).getInventory();
+        out << (id ? ",{" : "{") << "\"ore_ground\":" << deposits[id].ore << ",\"coal_ground\":" << deposits[id].coal
+            << ",\"ore\":" << inv[GoodType::IronOre] << ",\"coal\":" << inv[GoodType::Coal]
+            << ",\"fish\":" << inv[GoodType::Fish] << ",\"bread\":" << inv[GoodType::Bread]
+            << ",\"meat\":" << inv[GoodType::Meat] << '}';
+    }
+    out << "]}";
+    miningStocks_.push_back(out.str());
+}
+
+void HeadlessGame::recordBrewingStocks(unsigned gf)
+{
+    std::ostringstream out;
+    out << "{\"gf\":" << gf << ",\"players\":[";
+    for(unsigned id = 0; id < world_.getNumPlayers(); ++id)
+    {
+        const auto& player = world_.getPlayer(id);
+        const auto& register_ = player.getBuildingRegister();
+        const auto& inventory = player.getInventory();
+        out << (id ? ",{" : "{") << "\"grain\":" << inventory[GoodType::Grain]
+            << ",\"water\":" << inventory[GoodType::Water] << ",\"beer\":" << inventory[GoodType::Beer]
+            << ",\"brewers\":" << inventory[Job::Brewer] << ",\"breweries\":[";
+        bool first = true;
+        for(const auto* b : register_.getBuildings(BuildingType::Brewery))
+        {
+            const MapPoint pt = b->getPos();
+            out << (first ? "{" : ",{") << "\"x\":" << pt.x << ",\"y\":" << pt.y << ",\"worker\":" << b->hasWorker()
+                << ",\"assigned\":" << (b->getWorker() != nullptr) << ",\"connected\":" << b->isConnected()
+                << ",\"disabled\":" << b->isProductionDisabled()
+                << ",\"grain\":" << static_cast<unsigned>(b->getNumWares(0))
+                << ",\"water\":" << static_cast<unsigned>(b->getNumWares(1)) << '}';
+            first = false;
+        }
+        out << "],\"warehouses\":[";
+        first = true;
+        for(const auto* wh : register_.getStorehouses())
+        {
+            const MapPoint pt = wh->getPos();
+            out << (first ? "[" : ",[") << pt.x << ',' << pt.y << ',' << wh->getNumRealWares(GoodType::Grain) << ','
+                << wh->getNumRealWares(GoodType::Water) << ',' << wh->getNumRealWares(GoodType::Beer) << ']';
+            first = false;
+        }
+        out << "]}";
+    }
+    out << "]}";
+    brewingStocks_.push_back(out.str());
+}
+
+void HeadlessGame::traceArmoryCauses()
+{
+    if(!subArmoryNotes_)
+        traceArmories();
+
+    subArmoryJobs_ = world_.getNotifications().subscribe<ArmoryJobNote>([this](const ArmoryJobNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"" << note.event << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player;
+        if(note.anchor.isValid())
+            out << ",\"anchor\":[" << note.anchor.x << "," << note.anchor.y << "]";
+        out << ",\"build_jobs\":" << note.buildJobs << ",\"connect_jobs\":" << note.connectJobs
+            << ",\"open_sites\":" << note.openSites << "}";
+        armoryDiagnostics_.push_back(out.str());
+    });
+    subArmorySites_ = world_.getNotifications().subscribe<ArmorySiteNote>([this](const ArmorySiteNote& note) {
+        std::ostringstream out;
+        out << "{\"event\":\"site_search_counts\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player
+            << ",\"anchor\":[" << note.anchor.x << "," << note.anchor.y << "],\"owned\":" << note.owned
+            << ",\"right_quality\":" << note.rightQuality << ",\"reachable\":" << note.reachable
+            << ",\"unfarmed\":" << note.unfarmed << "}";
+        armoryDiagnostics_.push_back(out.str());
+    });
+    subArmoryMaterialOrders_ =
+      world_.getNotifications().subscribe<ArmoryMaterialOrderNote>([this](const ArmoryMaterialOrderNote& note) {
+          std::ostringstream out;
+          const GamePlayer& player = world_.getPlayer(note.player);
+          const MapPoint pos = note.armory.getPos();
+          const char* material = note.ware == GoodType::Iron ? "iron" : "coal";
+          out << "{\"event\":\"" << material << "_request\",\"ware\":\"" << material
+              << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << note.player << ",\"destination\":[" << pos.x
+              << "," << pos.y << "],\"total_" << material << "\":" << player.getInventory()[note.ware]
+              << ",\"armory_share\":" << note.armoryShare << ",\"metalworks_share\":" << note.metalworksShare;
+          if(note.warehouse)
+          {
+              const MapPoint source = note.warehouse->getPos();
+              out << ",\"source\":[" << source.x << "," << source.y << "],\"route_length\":" << note.routeLength;
+          }
+          out << ",\"stocks\":[";
+          bool first = true;
+          for(const auto* warehouse : player.getBuildingRegister().getStorehouses())
+          {
+              const MapPoint loc = warehouse->getPos();
+              out << (first ? "" : ",") << "[" << loc.x << "," << loc.y << "," << warehouse->getNumRealWares(note.ware)
+                  << "]";
+              first = false;
+          }
+          out << "]}";
+          armoryDiagnostics_.push_back(out.str());
+      });
+    subMaterialAllocation_ = world_.getNotifications().subscribe<ArmoryMaterialAllocationNote>(
+      [this](const ArmoryMaterialAllocationNote& note) {
+          const auto& source = *note.ware.getLocation();
+          const auto player = source.getPlayer();
+          for(auto* armory : world_.getPlayer(player).getBuildingRegister().getBuildings(BuildingType::Armory))
+          {
+              const bool connected = armory->isConnected();
+              const unsigned demand = armory->calcDistributionPoints(note.ware.type, note.warePenalty);
+              unsigned points = demand;
+              if(demand && note.preferred)
+                  points = *note.preferred == BuildingType::Armory ? demand + 300 : demand > 300 ? demand - 300 : 0;
+              unsigned length = 0;
+              const bool hasRoute =
+                world_.findPathForWareOnRoads(source, *armory, &length, nullptr) != RoadPathDirection::None;
+              const MapPoint pos = armory->getPos();
+              std::ostringstream out;
+              const char* material = note.ware.type == GoodType::Iron ? "iron" : "coal";
+              out << "{\"event\":\"" << material << "_armory_option\",\"ware\":\"" << material
+                  << "\",\"gf\":" << em_.getCurrentGF() << ",\"player\":" << static_cast<unsigned>(player)
+                  << ",\"ware_id\":" << note.ware.getObjId() << ",\"destination\":[" << pos.x << "," << pos.y
+                  << "],\"connected\":" << (connected ? "true" : "false") << ",\"demand_points\":" << demand
+                  << ",\"priority_points\":" << points << ",\"winning_points\":" << note.winningPoints
+                  << ",\"chosen\":" << (note.recipient == armory ? "true" : "false");
+              if(hasRoute)
+                  out << ",\"route_length\":" << length
+                      << ",\"score\":" << (points > length / 2 ? points - length / 2 : 0);
+              out << "}";
+              armoryDiagnostics_.push_back(out.str());
+          }
+      });
+    subMaterialMovement_ =
+      world_.getNotifications().subscribe<ArmoryMaterialMovementNote>([this](const ArmoryMaterialMovementNote& note) {
+          const auto* location = note.ware.getLocation();
+          const auto player = note.destination ? note.destination->getPlayer() : location->getPlayer();
+          std::ostringstream out;
+          out << "{\"event\":\"" << note.event << "\",\"ware\":\""
+              << (note.ware.type == GoodType::Iron ? "iron" : "coal") << "\",\"gf\":" << em_.getCurrentGF()
+              << ",\"player\":" << static_cast<unsigned>(player) << ",\"ware_id\":" << note.ware.getObjId();
+          if(location)
+          {
+              const MapPoint pos = location->getPos();
+              out << ",\"location\":[" << pos.x << "," << pos.y << "]";
+          }
+          if(note.destination)
+          {
+              const MapPoint pos = note.destination->getPos();
+              const auto type = note.destination->getBuildingType();
+              const char* target =
+                type == BuildingType::Armory ?
+                  "armory" :
+                  type == BuildingType::Metalworks ?
+                  "metalworks" :
+                  type == BuildingType::Ironsmelter ?
+                  "ironsmelter" :
+                  type == BuildingType::Mint ? "mint" : BuildingProperties::isWareHouse(type) ? "warehouse" : "other";
+              out << ",\"destination\":[" << pos.x << "," << pos.y << "],\"target\":\"" << target << "\"";
+          }
+          if(note.routeLength != std::numeric_limits<unsigned>::max())
+              out << ",\"route_length\":" << note.routeLength;
+          out << "}";
+          armoryDiagnostics_.push_back(out.str());
+      });
+}
+
+void HeadlessGame::recordArmoryEvent(unsigned player, MapPoint pos, const char* event, GoodType ware, bool inputsReady)
+{
+    armoryEvents_.push_back({em_.getCurrentGF(), player, pos, event, ware, inputsReady});
 }
 
 void HeadlessGame::run(unsigned maxGF)
@@ -144,6 +737,15 @@ void HeadlessGame::run(unsigned maxGF)
         gameTiming_.add(std::chrono::steady_clock::now() - tGame);
 
         updateStats(em_.getCurrentGF());
+        const unsigned gf = em_.getCurrentGF();
+        if(subMilitaryDefense_ && gf <= militaryDefenseLastGf_ && gf % 500 == 0)
+            recordMilitaryDefenseSample(gf);
+        if(subRecruitment_ && gf % 1000 == 0)
+            recordRecruitmentStocks(gf);
+        if(subBreweryOrders_ && gf % 1000 == 0)
+            recordBrewingStocks(gf);
+        if(traceRegularSupply_ && gf % 5000 == 0)
+            recordMiningStocks(gf);
 
         if(replay_.isRecording())
             replay_.updateLastGF(em_.getCurrentGF());
@@ -174,10 +776,37 @@ void HeadlessGame::updateStats(unsigned gf)
     statsGf_.push_back(gf);
     auto& step = statsSeries_.emplace_back();
     auto& milStep = militarySeries_.emplace_back();
+    if(subToolWork_)
+        uncoveredToolJobs_.emplace_back();
     for(unsigned playerId = 0; playerId < world_.getNumPlayers(); ++playerId)
     {
         step.push_back(metricsTracker_->get(world_, playerId));
-        const auto& buildings = world_.getPlayer(playerId).getBuildingRegister();
+        if(subToolWork_)
+        {
+            const auto needs = world_.getPlayer(playerId).getToolProductionNeeds();
+            const auto& jobs = needs.uncoveredJobs;
+            uncoveredToolJobs_.back().push_back(std::accumulate(jobs.begin(), jobs.end(), 0u));
+        }
+        const auto& player = world_.getPlayer(playerId);
+        const auto& buildings = player.getBuildingRegister();
+        if(subArmoryMaterialOrders_)
+        {
+            std::ostringstream out;
+            out << "{\"event\":\"material_stocks\",\"gf\":" << gf << ",\"player\":" << playerId
+                << ",\"total_iron\":" << player.getInventory()[GoodType::Iron]
+                << ",\"total_coal\":" << player.getInventory()[GoodType::Coal] << ",\"warehouses\":[";
+            bool first = true;
+            for(const auto* warehouse : buildings.getStorehouses())
+            {
+                const MapPoint pos = warehouse->getPos();
+                out << (first ? "" : ",") << "[" << pos.x << "," << pos.y << ","
+                    << warehouse->getNumRealWares(GoodType::Iron) << "," << warehouse->getNumRealWares(GoodType::Coal)
+                    << "]";
+                first = false;
+            }
+            out << "]}";
+            armoryDiagnostics_.push_back(out.str());
+        }
         unsigned troops = 0, stored = 0;
         for(const nobMilitary* bld : buildings.getMilitaryBuildings())
             troops += bld->getNumTroops();
@@ -375,7 +1004,13 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
         }
         // Owned land without water/impassable terrain (the Country statistic counts every owned node).
         out << "}, \"usable_land\": " << beowulf::GameObserver::countUsableLand(world_, i) << ", "
-            << playerDetailsJson(player) << "}" << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
+            << playerDetailsJson(player);
+        if(const auto* beowulfAI = dynamic_cast<const beowulf::Beowulf*>(players_[i].get()))
+        {
+            if(const auto selections = beowulfAI->getProtectedMineSelections())
+                out << ", \"protected_mine_selections\": " << selections;
+        }
+        out << "}" << (i + 1 < world_.getNumPlayers() ? "," : "") << "\n";
     }
     out << "  ]";
     if(!statsGf_.empty())
@@ -406,6 +1041,57 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
         }
         out << "    ]\n  }";
     }
+    if(subArmoryNotes_)
+    {
+        out << ",\n  \"armory_events\": [";
+        bool first = true;
+        for(const auto& event : armoryEvents_)
+        {
+            out << (first ? "\n" : ",\n") << "    {\"gf\":" << event.gf << ",\"player\":" << event.player
+                << ",\"event\":\"" << event.event << "\"";
+            if(event.pos.isValid())
+                out << ",\"x\":" << event.pos.x << ",\"y\":" << event.pos.y;
+            if(event.ware != GoodType::Nothing)
+            {
+                const char* ware =
+                  event.ware == GoodType::Iron ? "iron" : event.ware == GoodType::Coal ? "coal" : "other";
+                out << ",\"ware\":\"" << ware << "\",\"inputs_ready\":" << (event.inputsReady ? "true" : "false");
+            }
+            out << "}";
+            first = false;
+        }
+        out << "\n  ]";
+    }
+    if(subArmoryJobs_)
+    {
+        out << ",\n  \"armory_diagnostics\": [";
+        for(unsigned i = 0; i < armoryDiagnostics_.size(); ++i)
+            out << (i == 0 ? "\n" : ",\n") << "    " << armoryDiagnostics_[i];
+        out << "\n  ]";
+    }
+    if(subToolWork_)
+    {
+        out << ",\n  \"tool_events\":" << jsonArray(toolWorkEvents_) << ",\n  \"uncovered_tool_jobs\":[";
+        for(unsigned i = 0; i < uncoveredToolJobs_.size(); ++i)
+            out << (i ? "," : "") << jsonArray(uncoveredToolJobs_[i]);
+        out << "]";
+    }
+    if(traceRegularSupply_)
+        out << ",\n  \"supply_producer_events\":" << jsonArray(supplyProducerEvents_)
+            << ",\n  \"mining_order_events\":" << jsonArray(miningOrderEvents_)
+            << ",\n  \"mining_stocks\":" << jsonArray(miningStocks_);
+    if(subBreweryOrders_)
+        out << ",\n  \"brewing_events\":" << jsonArray(brewingEvents_)
+            << ",\n  \"brewing_stocks\":" << jsonArray(brewingStocks_)
+            << ",\n  \"beer_transport_events\":" << jsonArray(beerTransportEvents_);
+    if(subBuildingRemoval_)
+        out << ",\n  \"building_removal_events\":" << jsonArray(buildingRemovalEvents_);
+    if(subMilitaryDefense_)
+        out << ",\n  \"military_defense_events\":" << jsonArray(militaryDefenseEvents_)
+            << ",\n  \"military_defense_samples\":" << jsonArray(militaryDefenseSamples_);
+    if(subRecruitment_)
+        out << ",\n  \"recruitment_events\":" << jsonArray(recruitmentEvents_)
+            << ",\n  \"recruitment_stocks\":" << jsonArray(recruitmentStocks_);
     out << "\n}\n";
 }
 

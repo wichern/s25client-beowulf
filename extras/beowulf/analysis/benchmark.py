@@ -67,6 +67,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                              "(default: extras/beowulf/.tmp/benchmarks/latest)")
     parser.add_argument("--seed-start", type=int, default=None,
                         help="Deterministic seeds (seed-start + game index) instead of random ones")
+    parser.add_argument("--trace-armories", action="store_true",
+                        help="Include armory lifecycle events in result JSON")
+    parser.add_argument("--trace-armory-causes", action="store_true",
+                        help="Include armory job decisions, lifecycle and iron logistics in result JSON")
     parser.add_argument("--keep-replays", action="store_true",
                         help="Also record a replay per game (e.g. as future AWR training data)")
     parser.add_argument("--summarize-only", action="store_true",
@@ -86,6 +90,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--beowulf-decision-interval", type=int, default=None,
                         help="Passed to beowulf-battle: GFs between Beowulf's BuildOrder decisions "
                              "(must match the interval a PPO policy was trained with)")
+    parser.add_argument("--beowulf-armory-site-check", action="store_true",
+                        help="Check if an armory site is feasible before granting its build token")
+    parser.add_argument("--beowulf-tool-reserve", action="store_true",
+                        help="Produce tools on demand and maintain one spare axe, saw, pickaxe and crucible")
+    parser.add_argument("--beowulf-tool-demand", action="store_true",
+                        help="Produce tools for uncovered jobs and explicit orders")
+    parser.add_argument("--trace-tools", action="store_true",
+                        help="Include tool production starts and uncovered jobs in result JSON")
+    parser.add_argument("--beowulf-iron-demand", action="store_true",
+                        help="Allocate Beowulf's iron by building stock and inbound deliveries")
+    parser.add_argument("--beowulf-unified-construction", action="store_true",
+                        help="Use one model for wait and all construction orders")
     parser.add_argument("--beowulf-buildorder", choices=["model", "aijh"], default=None,
                         help="Passed to beowulf-battle: what Beowulf builds, by its model or AIJH's rules (ablation)")
     parser.add_argument("--beowulf-buildlocation", choices=["model", "aijh"], default=None,
@@ -146,12 +162,16 @@ def wilson_interval(successes: float, n: int, z: float = 1.96) -> tuple:
     return (max(0.0, center - half), min(1.0, center + half))
 
 
-def is_valid_result(path: Path) -> bool:
+def is_valid_result(path: Path, require_armory_trace: bool = False, require_armory_causes: bool = False,
+                    require_tool_trace: bool = False) -> bool:
     """A game counts as played once beowulf-battle wrote a complete result JSON (it's written at the
     end of the game, so an interrupted game leaves none or a truncated one)."""
     try:
         with open(path) as f:
-            return "gf" in json.load(f)
+            result = json.load(f)
+            return ("gf" in result and (not require_armory_trace or "armory_events" in result)
+                    and (not require_armory_causes or "armory_diagnostics" in result)
+                    and (not require_tool_trace or "tool_events" in result))
     except (OSError, ValueError):
         return False
 
@@ -212,6 +232,10 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
                "--result-json", str(result_path), "--random_init", str(seed), "--random_ai_init", str(seed)]
         for ai in seats:
             cmd += ["--ai", ai]
+        if args.trace_armory_causes:
+            cmd.append("--trace-armory-causes")
+        elif args.trace_armories:
+            cmd.append("--trace-armories")
         if args.keep_replays:
             cmd += ["--replay", str(result_path.with_suffix(".replay"))]
         if args.stats_interval:
@@ -234,6 +258,18 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
             cmd += ["--beowulf-buildorder", args.beowulf_buildorder]
         if args.beowulf_expansion_guard:
             cmd += ["--beowulf-expansion-guard", args.beowulf_expansion_guard]
+        if args.beowulf_armory_site_check:
+            cmd.append("--beowulf-armory-site-check")
+        if args.beowulf_tool_reserve:
+            cmd.append("--beowulf-tool-reserve")
+        if args.beowulf_tool_demand:
+            cmd.append("--beowulf-tool-demand")
+        if args.trace_tools:
+            cmd.append("--trace-tools")
+        if args.beowulf_iron_demand:
+            cmd.append("--beowulf-iron-demand")
+        if args.beowulf_unified_construction:
+            cmd.append("--beowulf-unified-construction")
         if args.beowulf_supply_guard:
             cmd += ["--beowulf-supply-guard", args.beowulf_supply_guard]
         if args.beowulf_warehouse_attack_check:
@@ -262,7 +298,7 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
         jobs.append((cmd, result_path, args.max_gf))
 
     if args.skip_existing:
-        todo = [job for job in jobs if not is_valid_result(job[1])]
+        todo = [job for job in jobs if not is_valid_result(job[1], args.trace_armories, args.trace_armory_causes, args.trace_tools)]
         if len(todo) < len(jobs):
             print(f"Skipping {len(jobs) - len(todo)} game(s) with an existing result")
         jobs = todo
@@ -319,7 +355,8 @@ def play(args: argparse.Namespace, out_dir: Path) -> int:
 def summarize(args: argparse.Namespace, out_dir: Path) -> dict:
     results = []
     for path in sorted(out_dir.glob("*.json")):
-        if path.name in ("summary.json", "benchmark_args.json") or not is_valid_result(path):
+        if path.name in ("summary.json", "benchmark_args.json") or not is_valid_result(
+                path, args.trace_armories, args.trace_armory_causes, args.trace_tools):
             continue
         with open(path) as f:
             res = json.load(f)

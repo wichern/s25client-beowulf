@@ -45,6 +45,17 @@ The notes on Beowulf's own RoadBuilder/EconomyManager/attack code in [`AGENTS.md
 describe the architecture before this change. That code is now only used by `extras/s25py`'s
 `PpoPlayer`, which still has to be ported. Progress and measurements: [`PROGRESS.md`](PROGRESS.md).
 
+### Unified construction
+
+Pass `--unified-construction` to `train_ppo.py` to train one policy over waiting and all legal
+building types, including supply-chain buildings. Each decision can grant one build token. The
+policy uses the same masked categorical distribution in training and in battle. AIJH executes
+the jobs, and the placement model scores locations with its runtime settings.
+
+Use `analysis/benchmark.py --beowulf-unified-construction --beowulf-buildorder-model PATH.bin`
+to evaluate an exported checkpoint. Both rule guards and the separate Supply policy are inactive in
+this mode. Use the same placement model and BuildOrder decision interval as in training.
+
 ## Workflow
 
 Three chapters, each building on the model exported by the previous one:

@@ -13,6 +13,10 @@
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobUsual.h"
 #include "helpers/MaxEnumValue.h"
+#include "notifications/ArmoryDiagnostics.h"
+#include "notifications/ArmoryNote.h"
+#include "notifications/BrewingNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "world/GameWorld.h"
 #include "nodeObjs/noFlag.h"
 #include "gameData/JobConsts.h"
@@ -155,12 +159,28 @@ void nofBuildingWorker::workingReady()
             world->getPlayer(player).increaseInventoryWare(wareType, 1);
             // Abnehmer für Ware finden
             realWare->setGoal(world->getPlayer(player).findClientForWare(*realWare));
+            if(isArmoryMaterial(wareType))
+                world->getNotifications().publish(
+                  ArmoryMaterialMovementNote{"produced", *realWare, realWare->getGoal()});
+            if(wareType == GoodType::Beer && workplace->getBuildingType() == BuildingType::Brewery)
+                world->getNotifications().publish(
+                  BeerTransportNote{"produced", player, realWare->getObjId(), workplace, realWare->getGoal()});
             // Ware soll ihren weiteren Weg berechnen
             realWare->recalcRoute();
             // Ware ablegen
             flag->addWare(std::move(realWare));
             // Warenstatistik erhöhen
             world->getPlayer(this->player).increaseMerchandiseStatistic(wareType);
+            if(isSupplyProducer(workplace->getBuildingType()))
+                world->getNotifications().publish(SupplyProducerNote{"output", *workplace, wareType});
+            if(workplace->getBuildingType() == BuildingType::Armory)
+            {
+                if(wareType == GoodType::Sword)
+                    world->getNotifications().publish(ArmoryNote{ArmoryNote::SwordOnFlag, player, workplace->getPos()});
+                else if(wareType == GoodType::ShieldRomans)
+                    world->getNotifications().publish(
+                      ArmoryNote{ArmoryNote::ShieldOnFlag, player, workplace->getPos()});
+            }
             // Tragen nun keine Ware mehr
             ware = std::nullopt;
         }
@@ -179,8 +199,17 @@ void nofBuildingWorker::tryToWork()
         current_ev = getEvMgr().addEvent(
           this, (getGOT() == GO_Type::NofCatapultman) ? CATAPULT_WAIT1_LENGTH : JOB_CONSTS[job_].wait1_length, 1);
         workplace->stopNotWorking();
+        if(isSupplyProducer(workplace->getBuildingType()))
+            world->getNotifications().publish(SupplyProducerNote{"ready_to_work", *workplace});
     } else
     {
+        if(isSupplyProducer(workplace->getBuildingType()))
+        {
+            const char* reason = workplace->isProductionDisabled() ?
+                                   "idle_disabled" :
+                                   workplace->waresAvailable() ? "idle_resource" : "idle_inputs";
+            world->getNotifications().publish(SupplyProducerNote{reason, *workplace});
+        }
         state = State::WaitingForWaresOrProductionStopped;
         // Nun arbeite ich nich mehr
         workplace->startNotWorking();

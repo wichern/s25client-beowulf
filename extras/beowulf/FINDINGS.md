@@ -4,6 +4,9 @@ Condensed state as of 2026-12-08. The full chronological log with all numbers is
 [`PROGRESS.md`](PROGRESS.md); the machine-readable plan and ranked backlog are in
 [`progress.json`](progress.json) (dashboard: `jobs.py serve` → http://localhost:8765).
 
+The later unified-construction and WIRLAND experiments are recorded in
+[WIRLAND_FINDINGS.md](WIRLAND_FINDINGS.md).
+
 ## Goal and how it is measured
 
 - **Goal:** an AI whose decisions are learned (ML is the core), that beats AIJH and that is mergeable

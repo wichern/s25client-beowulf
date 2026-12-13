@@ -164,6 +164,9 @@ def parse_args():
     ap.add_argument("--terminal-coef", type=float, default=5.0,
                     help="Weight of the terminal +1/-1 win/loss bonus in the per-step reward "
                          "(default: 5.0)")
+    ap.add_argument("--supply-milestone-reward", type=float, default=0.0, metavar="SCALE",
+                    help="Beowulf unified construction: one-time bonuses for early supply production "
+                         "(0 = off). See common/rollout.py for production thresholds and deadlines.")
     ap.add_argument("--timeout-land-reward", type=float, default=0.0, metavar="SCALE",
                     help="actor=beowulf: a game that hits --max-gf ends with the terminal reward "
                          "tanh(SCALE * log(own land / opponent land)) (times --terminal-coef) instead of a value "
@@ -204,6 +207,9 @@ def parse_args():
                          "PYTHONPATH/RTTR_PREFIX_DIR in worker processes.")
     ap.add_argument("--freeze-buildorder", action="store_true",
                     help="Train only the BuildLocation policy (and the value net); BuildOrder stays at its init.")
+    ap.add_argument("--unified-construction", action="store_true",
+                    help="Use a single categorical policy over wait and all building types, without Supply. "
+                         "AIJH executes construction jobs; the placement model stays fixed.")
     ap.add_argument("--actor", choices=["beowulf", "ppoplayer"], default="beowulf",
                     help="Who plays the episodes: beowulf = the AIJH-based Beowulf in training mode inside the C++ "
                          "game (samples from the exported policies; default); ppoplayer = the old step-by-step "
@@ -325,9 +331,11 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "relative_military_coef": args.relative_military_coef * args.shaping_scale,
         "relative_land_coef": args.relative_land_coef * args.shaping_scale,
         "timeout_land_reward": args.timeout_land_reward,
+        "supply_milestone_reward": args.supply_milestone_reward,
         "timeout_land_metric": args.timeout_land_metric,
         "decision_interval_gf": args.decision_interval,
         "actor": args.actor,
+        "unified_construction": args.unified_construction,
         "supply_guard": supply_guard,
         "policy_temperature": args.policy_temperature,
         "supply_model": _resolve(args.supply_model) if args.supply_model else "",
@@ -478,6 +486,14 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
 
 def main():
     args = parse_args()
+    if (not np.isfinite(args.supply_milestone_reward) or args.supply_milestone_reward < 0
+            or (args.supply_milestone_reward and not args.unified_construction)):
+        raise SystemExit("--supply-milestone-reward requires a finite nonnegative scale and unified construction")
+    if args.unified_construction and (args.actor != "beowulf" or args.policy_temperature != 0
+                                     or args.supply_model or args.init_supply or any(args.teacher_guard_prob)
+                                     or args.attack_only or args.freeze_buildorder):
+        raise SystemExit("--unified-construction requires the Beowulf actor, categorical sampling "
+                         "and a trainable BuildOrder without a Supply teacher/model")
     if args.freeze_build_prob and args.policy_temperature <= 0:
         raise SystemExit("--freeze-build-prob needs the factorized sampling (--policy-temperature > 0)")
     set_seed(args.seed)
@@ -714,6 +730,8 @@ def main():
             losses = sum(1 for e in episodes if e.terminated and not e.won)
             truncations = sum(1 for e in episodes if e.truncated and not e.terminated)
             mean_return = float(np.mean([e.total_shaped_return for e in episodes]))
+            if args.supply_milestone_reward:
+                print(f"  supply milestones: mean bonus {np.mean([e.supply_bonus for e in episodes]):.4f}", flush=True)
             mean_final_phi = float(np.mean([e.final_phi for e in episodes]))
             mean_buildings = float(np.mean([e.buildings_placed for e in episodes]))
             diagnostics = episode_diagnostics(episodes)

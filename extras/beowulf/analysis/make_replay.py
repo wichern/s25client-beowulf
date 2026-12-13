@@ -139,6 +139,8 @@ def main() -> int:
         bargs = dict(bargs, beowulf_supply_model="off")
     elif bargs.get("beowulf_supply_model") == "bundled":
         bargs = dict(bargs, beowulf_supply_model=bundled_supply_model(bargs.get("bundled_supply_model_sha")))
+    if bargs.get("beowulf_unified_construction"):
+        cmd.append("--beowulf-unified-construction")
     for key, flag in flag_args.items():
         if bargs.get(key) not in (None, "None"):
             cmd += [flag, str(bargs[key])]

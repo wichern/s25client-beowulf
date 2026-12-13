@@ -74,7 +74,8 @@ void AIResourceMap::updateAround(const MapPoint& pt, int radius)
         updateAroundReplinishable(pt, radius);
 }
 
-MapPoint AIResourceMap::findBestPosition(const MapPoint& pt, BuildingQuality size, unsigned radius, int minimum) const
+MapPoint AIResourceMap::findBestPosition(const MapPoint& pt, BuildingQuality size, unsigned radius, int minimum,
+                                         const std::function<bool(MapPoint)>& accept) const
 {
     MapPoint best = MapPoint::invalid();
     int bestValue = (minimum == std::numeric_limits<int>::min()) ? minimum : minimum - 1;
@@ -87,9 +88,8 @@ MapPoint AIResourceMap::findBestPosition(const MapPoint& pt, BuildingQuality siz
         {
             if(!aiMap[idx].reachable || !aiMap[idx].owned || aiMap[idx].farmed)
                 continue;
-            RTTR_Assert(aii.getBuildingQuality(curPt)
-                        == aiMap[curPt].bq); // Temporary, to check if aiMap is correctly update, see below
-            if(!canUseBq(aii.getBuildingQuality(curPt), size)) // map[idx].bq; TODO: Update nodes BQ and use that
+            // The AI's planning cache can lag changes from the previous command batch.
+            if(!canUseBq(aii.getBuildingQuality(curPt), size))
                 continue;
             // special case fish -> check for other fishery buildings
             if(res == AIResource::Fish && aii.isBuildingNearby(BuildingType::Fishery, curPt, 5))
@@ -100,6 +100,8 @@ MapPoint AIResourceMap::findBestPosition(const MapPoint& pt, BuildingQuality siz
                 continue;
             // dont build next to empty harborspots
             if(aii.isHarborPosClose(curPt, 2, true))
+                continue;
+            if(accept && !accept(curPt))
                 continue;
             best = curPt;
             bestValue = map[idx];
