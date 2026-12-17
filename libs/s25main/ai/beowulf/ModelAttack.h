@@ -73,8 +73,9 @@ public:
     /// Whether this decision replaces AIJH's rule (a model is loaded or rule decisions are recorded).
     bool isActive() const { return model_.isLoaded() || (recordWithoutModel_ && static_cast<bool>(listener_)); }
 
-    /// All allowed targets now (AIJH's search over all own frontier military buildings).
-    static std::vector<Option> gatherOptions(const GameWorld& world, const AIInterface& aii);
+    /// With includeBlocked, also return visible targets without a viable attack for defensive decisions.
+    static std::vector<Option> gatherOptions(const GameWorld& world, const AIInterface& aii,
+                                             bool includeBlocked = false);
 
     /// Decide. `fallbackVersion` is the observation layout used without a model (label-only recording).
     /// Returns the option to attack, if any (the host sends the command).

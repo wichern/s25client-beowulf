@@ -118,6 +118,8 @@ public:
     /// Berechnet das Land in einem bestimmten Bereich um ein aktuelles Militärgebäude rum neu und gibt zurück ob sich
     /// etwas verändern würde (auf für ki wichtigem untergrund) wenn das Gebäude zerstört werden würde
     bool doesDestructionChangeTerritory(const noBaseBuilding& building) const;
+    /// Forecast ownership changes using the same bounds and border cleanup as recalcTerritory.
+    std::vector<MapPoint> territoryChangesOnRemoval(const noBaseBuilding& building) const;
 
     /// Greift ein Militärgebäude auf x,y an (entsendet dafür die Soldaten etc.)
     void Attack(unsigned char playerAttacker, MapPoint pt, unsigned short soldiers_count, bool strong_soldiers);

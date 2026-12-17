@@ -11,8 +11,8 @@
 #include "ai/beowulf/BuildOrderModel.h"
 #include "ai/beowulf/DeconstructionPlanner.h"
 #include "ai/beowulf/EconomyManager.h"
-#include "ai/beowulf/ModelAttack.h"
 #include "ai/beowulf/GameObserver.h"
+#include "ai/beowulf/ModelAttack.h"
 #include "ai/beowulf/RoadBuilder.h"
 #include "ai/beowulf/SupplyGuard.h"
 #include "buildings/noBuildingSite.h"
@@ -28,9 +28,9 @@
 #include "nodeObjs/noFlag.h"
 #include "nodeObjs/noGranite.h"
 #include "nodeObjs/noTree.h"
-#include "gameData/SettingTypeConv.h"
 #include "gameTypes/BuildingCount.h"
 #include "gameData/BuildingProperties.h"
+#include "gameData/SettingTypeConv.h"
 #include <boost/filesystem/operations.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/test/unit_test.hpp>
@@ -41,6 +41,30 @@
 BOOST_AUTO_TEST_SUITE(BeowulfBuildLocations)
 
 using BiggerWorldWithGCExecution = WorldWithGCExecution<1, 24, 22>;
+
+BOOST_FIXTURE_TEST_CASE(RemovalPreviewMatchesActualOwnership, BiggerWorldWithGCExecution)
+{
+    const auto* hq = world.getPlayer(curPlayer).getHQ();
+    BOOST_REQUIRE(hq);
+    const auto changed = world.territoryChangesOnRemoval(*hq);
+    BOOST_REQUIRE(!changed.empty());
+    std::set<unsigned> expected;
+    for(const auto pt : changed)
+    {
+        BOOST_TEST(world.getNode(pt).owner == curPlayer + 1);
+        expected.insert(world.getIdx(pt));
+    }
+    const auto before = world.getPointsInRadiusWithCenter(hqPos, 10);
+    std::set<unsigned> owned;
+    for(const auto pt : before)
+        if(world.getNode(pt).owner == curPlayer + 1)
+            owned.insert(world.getIdx(pt));
+    world.destroyNO(hqPos);
+    for(const auto pt : before)
+        if(world.getNode(pt).owner == curPlayer + 1)
+            owned.erase(world.getIdx(pt));
+    BOOST_TEST(owned == expected);
+}
 
 BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
 {
@@ -212,6 +236,30 @@ BOOST_AUTO_TEST_SUITE(BeowulfRoadBuilder)
 
 using BiggerWorldWithGCExecution = WorldWithGCExecution<1, 24, 22>;
 
+BOOST_FIXTURE_TEST_CASE(RemovalPreviewMatchesActualOwnership, BiggerWorldWithGCExecution)
+{
+    const auto* hq = world.getPlayer(curPlayer).getHQ();
+    BOOST_REQUIRE(hq);
+    const auto changed = world.territoryChangesOnRemoval(*hq);
+    BOOST_REQUIRE(!changed.empty());
+    std::set<unsigned> expected;
+    for(const auto pt : changed)
+    {
+        BOOST_TEST(world.getNode(pt).owner == curPlayer + 1);
+        expected.insert(world.getIdx(pt));
+    }
+    const auto before = world.getPointsInRadiusWithCenter(hqPos, 10);
+    std::set<unsigned> owned;
+    for(const auto pt : before)
+        if(world.getNode(pt).owner == curPlayer + 1)
+            owned.insert(world.getIdx(pt));
+    world.destroyNO(hqPos);
+    for(const auto pt : before)
+        if(world.getNode(pt).owner == curPlayer + 1)
+            owned.erase(world.getIdx(pt));
+    BOOST_TEST(owned == expected);
+}
+
 BOOST_FIXTURE_TEST_CASE(EmptyMap, BiggerWorldWithGCExecution)
 {
     std::unique_ptr<AIPlayer> beowulf(AIFactory::create(AI::Info(AI::Type::Beowulf, AI::Level::Hard), 0, world));
@@ -300,6 +348,34 @@ bool hasOtherRoadThanBuilding(const noFlag& flag)
     return false;
 }
 } // namespace
+
+BOOST_FIXTURE_TEST_CASE(ReserveOneSoldierPerMilitarySite, FixRoadWorld)
+{
+    struct Builder : beowulf::Beowulf
+    {
+        using Beowulf::allowsBuildingAt;
+        using Beowulf::Beowulf;
+        using Beowulf::onConstructionOrdered;
+    };
+    Builder ai(curPlayer, world, AI::Level::Hard);
+    auto* hq = world.getPlayer(curPlayer).getHQ();
+    hq->clear();
+    hq->setRealReserve(0, 0);
+    const auto pos = world.getNeighbour(hqPos, Direction::SouthEast) + MapPoint(4, -2);
+    BOOST_TEST(!ai.allowsBuildingAt(BuildingType::Barracks, pos));
+    BOOST_TEST(ai.allowsBuildingAt(BuildingType::Forester, pos));
+    PeopleCounts recruit{};
+    recruit[Job::Private] = 1;
+    hq->addToInventory(recruit, true);
+    BOOST_TEST_REQUIRE(ai.allowsBuildingAt(BuildingType::Barracks, pos));
+    ai.onConstructionOrdered(BuildingType::Barracks, pos);
+    BOOST_TEST(!ai.allowsBuildingAt(BuildingType::Watchtower, pos));
+    world.SetBuildingSite(BuildingType::Barracks, pos, curPlayer);
+    BOOST_REQUIRE(world.getSpecObj<noBuildingSite>(pos));
+    BOOST_TEST(!ai.allowsBuildingAt(BuildingType::Watchtower, pos));
+    hq->addToInventory(recruit, true);
+    BOOST_TEST(ai.allowsBuildingAt(BuildingType::Watchtower, pos));
+}
 
 // A chain of flags without buildings ending in a dead end is removed completely, the HQ flag stays.
 BOOST_FIXTURE_TEST_CASE(RemovesDeadEndRoads, FixRoadWorld)
@@ -466,6 +542,7 @@ void runAI(WorldWithGCExecution<1, 24, 22>& fixture, AIPlayer& ai, unsigned maxG
 std::unique_ptr<beowulf::Beowulf> createAlwaysBuild(WorldWithGCExecution<1, 24, 22>& fixture, BuildingType wanted)
 {
     auto ai = std::make_unique<beowulf::Beowulf>(fixture.curPlayer, fixture.world, AI::Level::Hard);
+    BOOST_REQUIRE(ai->setUnifiedConstruction(false));
     const boost::filesystem::path modelFile = writeAlwaysBuildModel(
       beowulf::GameObserver(fixture.world, fixture.curPlayer, 0).observeBuildOrder().global.size(), wanted);
     BOOST_TEST_REQUIRE(ai->loadBuildOrderModel(modelFile));
@@ -496,7 +573,12 @@ void placeTrees(GameWorld& world, const MapPoint& center)
 BOOST_FIXTURE_TEST_CASE(FactoryCreatesBeowulf, BiggerWorldWithGCExecution)
 {
     auto ai = AIFactory::create(AI::Info(AI::Type::Beowulf, AI::Level::Hard), curPlayer, world);
-    BOOST_TEST(dynamic_cast<beowulf::Beowulf*>(ai.get()));
+    auto* bundled = dynamic_cast<beowulf::Beowulf*>(ai.get());
+    BOOST_REQUIRE(bundled);
+    BOOST_TEST(bundled->getGarrisonStats() != nullptr);
+    auto training =
+      AIFactory::create(AI::Info(AI::Type::Beowulf, AI::Level::Hard), curPlayer, world, AIFactory::Profile::Training);
+    BOOST_TEST(static_cast<beowulf::Beowulf*>(training.get())->getGarrisonStats() == nullptr);
     BOOST_TEST(dynamic_cast<AIJH::AIPlayerJH*>(ai.get()));
 }
 
@@ -547,6 +629,11 @@ BOOST_FIXTURE_TEST_CASE(BuildsWhatTheModelWantsAndConnectsIt, BiggerWorldWithGCE
 // barracks instead of any watchtower.
 BOOST_FIXTURE_TEST_CASE(ExpansionGuardForcesCheapMilitaryFirst, BiggerWorldWithGCExecution)
 {
+    auto* hq = world.getPlayer(curPlayer).getHQ();
+    hq->setRealReserve(0, 0);
+    PeopleCounts recruit{};
+    recruit[Job::Private] = 1;
+    hq->addToInventory(recruit, true);
     auto ai = createAlwaysBuild(*this, BuildingType::Watchtower);
     ai->setExpansionGuardEnabled(true);
     // Short enough for the barracks not to be finished (which would end the guard).
@@ -559,6 +646,11 @@ BOOST_FIXTURE_TEST_CASE(ExpansionGuardForcesCheapMilitaryFirst, BiggerWorldWithG
 
 BOOST_FIXTURE_TEST_CASE(ExpansionGuardCanBeDisabled, BiggerWorldWithGCExecution)
 {
+    auto* hq = world.getPlayer(curPlayer).getHQ();
+    hq->setRealReserve(0, 0);
+    PeopleCounts recruit{};
+    recruit[Job::Private] = 1;
+    hq->addToInventory(recruit, true);
     auto ai = createAlwaysBuild(*this, BuildingType::Watchtower);
     ai->setExpansionGuardEnabled(false);
     ai->unloadSupplyModel(); // its expansion phase masks watchtowers too
@@ -568,7 +660,42 @@ BOOST_FIXTURE_TEST_CASE(ExpansionGuardCanBeDisabled, BiggerWorldWithGCExecution)
     BOOST_TEST(types.count(BuildingType::Watchtower) >= 1u);
 }
 
-// The bundled supply decision replaces the ExpansionGuard: before the first military building it may only
+BOOST_FIXTURE_TEST_CASE(OneConstructionDecisionByDefault, BiggerWorldWithGCExecution)
+{
+    using Agent = beowulf::Beowulf;
+    using Kind = beowulf::DecisionRecord::Kind;
+    Agent ai(curPlayer, world, AI::Level::Hard);
+    BOOST_REQUIRE(ai.usesUnifiedConstruction());
+    BOOST_CHECK(!ai.getSupply().isLoaded());
+    BOOST_CHECK(!ai.loadSupplyModel(Agent::getDefaultSupplyModelPath()));
+    unsigned decisions = 0;
+    ai.setTrainingMode(false, [&](beowulf::DecisionRecord&& record) {
+        BOOST_CHECK(record.kind != Kind::Supply);
+        if(record.kind != Kind::BuildOrder)
+            return;
+        ++decisions;
+        BOOST_TEST(record.gf == decisions * beowulf::BuildOrderDecisionIntervalGf);
+        BOOST_REQUIRE_EQUAL(record.actionMask.size(), beowulf::BuildOrderNoOpIndex + 1);
+        BOOST_TEST(record.actionMask.back() == 1.f);
+        BOOST_REQUIRE(record.action >= 0);
+        BOOST_TEST(record.actionMask.at(record.action) == 1.f);
+    });
+    runAI(*this, ai, 500, [] { return false; });
+    BOOST_TEST(decisions == 10u);
+}
+
+BOOST_FIXTURE_TEST_CASE(SplitConstructionIsOptIn, BiggerWorldWithGCExecution)
+{
+    beowulf::Beowulf ai(curPlayer, world, AI::Level::Hard);
+    BOOST_REQUIRE(ai.setUnifiedConstruction(false));
+    BOOST_CHECK(!ai.usesUnifiedConstruction());
+    BOOST_CHECK(ai.getSupply().isLoaded());
+    BOOST_REQUIRE(ai.setUnifiedConstruction(true));
+    BOOST_CHECK(ai.usesUnifiedConstruction());
+    BOOST_CHECK(!ai.getSupply().isLoaded());
+}
+
+// The legacy supply decision replaces the ExpansionGuard: before the first military building it may only
 // choose a cheap one (or nothing), and watchtowers/fortresses stay masked. (Whether it builds one in this
 // artificial world is up to the model: supply v4 waits here, in real games it follows the guard's rule in
 // 98 % of these decisions.)
@@ -762,6 +889,455 @@ nobMilitary& addWatchtower(AttackWorld& fixture, unsigned player, MapPoint pos, 
 }
 } // namespace
 
+BOOST_FIXTURE_TEST_CASE(CampaignCoinsRequirePromotableTroops, AttackWorld)
+{
+    struct CoinAI : beowulf::Beowulf
+    {
+        using Beowulf::Beowulf;
+        using Beowulf::wantsAdditionalCoins;
+    };
+    CoinAI ai(0, world, AI::Level::Hard);
+    const auto pos = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    const auto& tower = addWatchtower(*this, 0, pos, 2, Job::Private);
+    BOOST_TEST(!ai.wantsAdditionalCoins(tower));
+    ai.setCoinWeights({-1, 0, 1, 0, 0, 0, 0, 0});
+    BOOST_TEST(!ai.wantsAdditionalCoins(tower)); // two privates, one distinct rank
+    ai.setCoinWeights({-1, 0, 0, 1, 0, 0, 0, 0});
+    BOOST_TEST(ai.wantsAdditionalCoins(tower));
+    const auto other = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    const auto& generals = addWatchtower(*this, 1, other, 2, Job::General);
+    ai.setCoinWeights({10, 0, 0, 0, 0, 0, 0, 0});
+    BOOST_TEST(!ai.wantsAdditionalCoins(generals));
+}
+
+BOOST_FIXTURE_TEST_CASE(CampaignMarginDependsOnAttackerRank, AttackWorld)
+{
+    struct CampaignAI : beowulf::Beowulf
+    {
+        using Beowulf::Beowulf;
+        using Beowulf::isAttackWorthwhile;
+    };
+    CampaignAI ai(0, world, AI::Level::Hard);
+    const auto pos = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    const auto& enemy = addWatchtower(*this, 1, pos, 1, Job::Private);
+    CampaignAI::RecruitmentWeights w{};
+    w[15] = 80;
+    ai.setRecruitmentWeights(w);
+    BOOST_TEST(ai.isAttackWorthwhile(enemy, 1, 4));
+    w[17] = 100;
+    ai.setRecruitmentWeights(w);
+    BOOST_TEST(!ai.isAttackWorthwhile(enemy, 1, 4));
+    BOOST_TEST(ai.isAttackWorthwhile(enemy, 1, 5));
+    BOOST_TEST(ai.isAttackWorthwhile(enemy, 2, 6));
+    BOOST_TEST(!ai.isAttackWorthwhile(enemy, 1, 3));
+}
+
+BOOST_AUTO_TEST_CASE(FrontScoresAndFeasibility)
+{
+    using F = beowulf::FrontPolicy;
+    F policy;
+    F::Features x{10, 10, -5, 0, 0, 0, 8, 0, 0};
+    std::array<bool, F::Count> allowed{true, true, true, true};
+    BOOST_CHECK(policy.choose(x, allowed) == F::Wait);
+    policy.weights[F::Attack][3] = 4;
+    policy.weights[F::Reinforce][0] = 1;
+    policy.weights[F::Catapult][2] = -3;
+    BOOST_CHECK(policy.choose(x, allowed) == F::Catapult);
+    allowed[F::Catapult] = false;
+    BOOST_CHECK(policy.choose(x, allowed) == F::Reinforce);
+    x[3] = 6;
+    BOOST_CHECK(policy.choose(x, allowed) == F::Attack);
+    allowed[F::Attack] = false;
+    allowed[F::Reinforce] = false;
+    BOOST_CHECK(policy.choose(x, allowed) == F::Wait);
+}
+
+BOOST_FIXTURE_TEST_CASE(FrontValueRewardsVisibleEconomy, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    const auto own = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    const auto enemy = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    addWatchtower(*this, 0, own, 6, Job::General);
+    addWatchtower(*this, 1, enemy, 1, Job::Private);
+    world.makeVisibleAroundPoint(enemy, 1, 0);
+    F policy;
+    policy.useValue = true;
+    policy.valueWeights[8] = -100; // Ignore the enemy HQ.
+    policy.valueWeights[12] = 1;
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    auto decide = [&] {
+        static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+        return ai.fetchGameCommands();
+    };
+    ai.setFrontPolicy(policy);
+    BOOST_CHECK(decide().empty());
+    BOOST_TEST(ai.getFrontStats()->declined == 1u);
+    const auto armory = world.makeMapPoint(enemy + Position(3, 0));
+    BuildingFactory::createBuilding(world, BuildingType::Armory, armory, 1, Nation::Romans);
+    world.makeVisibleAroundPoint(armory, 1, 0);
+    BOOST_CHECK(decide().empty()); // Still inside the waiting period.
+    ai.setFrontPolicy(policy);
+    BOOST_REQUIRE_EQUAL(decide().size(), 1u);
+    BOOST_TEST(ai.getFrontStats()->valuable == 1u);
+    // BWFR4 ignores the hand-written schedule. Only the matching visible type earns a bonus.
+    policy.valueWeights[12] = 0;
+    policy.valueWeights[F::legacySize + static_cast<unsigned>(BuildingType::Mint)] = 2;
+    ai.setFrontPolicy(policy);
+    BOOST_CHECK(decide().empty());
+    policy.valueWeights[F::legacySize + static_cast<unsigned>(BuildingType::Armory)] = 1;
+    ai.setFrontPolicy(policy);
+    BOOST_CHECK_EQUAL(decide().size(), 1u);
+    policy.useRisk = true;
+    policy.riskLimit = 0;
+    ai.setFrontPolicy(policy);
+    BOOST_CHECK(decide().empty()); // Even a valuable target cannot override the risk limit.
+}
+
+BOOST_AUTO_TEST_CASE(JointFrontMasksUnavailableActions)
+{
+    using F = beowulf::FrontPolicy;
+    F policy;
+    F::JointFeatures x{1};
+    unsigned mask = 1u << F::Pause;
+    for(auto a : {F::Full, F::Partial, F::Transfer, F::Build})
+        policy.jointWeights[a][0] = 1 + a;
+    BOOST_CHECK(policy.chooseJoint(x, mask) == F::Pause);
+    for(auto a : {F::Full, F::Partial, F::Transfer, F::Build})
+    {
+        mask |= 1u << a;
+        BOOST_CHECK(policy.chooseJoint(x, mask) == a);
+    }
+    policy.jointWeights[F::Pause][0] = 4;
+    BOOST_CHECK(policy.chooseJoint(x, mask) == F::Pause);
+}
+
+BOOST_AUTO_TEST_CASE(EndgameBudgetAndPlacement)
+{
+    using F = beowulf::FrontPolicy;
+    F policy;
+    BOOST_TEST(!policy.scarce(0, 0, 0, false));
+    policy.shortage = 12;
+    BOOST_TEST(policy.scarce(8, 99, 4, false));
+    BOOST_TEST(policy.scarce(99, 8, 4, false));
+    BOOST_TEST(!policy.scarce(8, 99, 5, false));
+    BOOST_TEST(policy.scarce(8, 99, 5, true));
+    BOOST_TEST(!policy.scarce(18, 99, 0, true));
+    F::JointFeatures x{};
+    BOOST_TEST(policy.chooseJoint(x, 1u << F::Pause, 0, 18000) == F::Pause);
+    BOOST_TEST(policy.chooseJoint(x, 1u << F::Build, 0, 18000) == F::Build);
+    BOOST_TEST(policy.advantage(x, F::Build, 0, 18000) == 18000);
+}
+
+BOOST_AUTO_TEST_CASE(ExpansionWeightsShortagesAndOrdersBeforeExhaustion)
+{
+    beowulf::FrontPolicy policy;
+    BOOST_TEST(!policy.wantsReplacement(0));
+    policy.replacementReserve = 8;
+    BOOST_TEST(!policy.wantsReplacement(9));
+    BOOST_TEST(policy.wantsReplacement(8));
+    BOOST_TEST(policy.wantsReplacement(0));
+    BOOST_TEST(policy.depositValue(6, 25, true) == 12u);
+    BOOST_TEST(policy.depositValue(6, 25, false) == 6u);
+    BOOST_TEST(policy.depositValue(6, 40, true) == 6u);
+    BOOST_TEST(policy.depositValue(6, 19, false) == 12u);
+    BOOST_TEST(policy.depositValue(0, 0, true) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(JointBudgetProtectsScarcePairs)
+{
+    beowulf::FrontPolicy policy;
+    policy.pairReserve = 24;
+    policy.protectCoal = true;
+    BOOST_TEST(!policy.budget(25, 30, 5, 5, false).pauseIron);
+    BOOST_TEST(!policy.budget(0, 10, 5, 5, false).pauseIron);
+    BOOST_TEST(!policy.budget(10, 0, 5, 5, false).pauseMint);
+    BOOST_TEST(policy.budget(10, 30, 1, 1, false).pauseIron);
+    BOOST_TEST(policy.budget(30, 10, 1, 1, false).pauseIron);
+    BOOST_TEST(!policy.budget(30, 10, 1, 1, false).pauseMint);
+    BOOST_TEST(policy.budget(10, 30, 1, 1, false).pauseMint);
+    BOOST_TEST(!policy.budget(10, 30, 1, 1, true).pauseIron);
+    BOOST_TEST(!policy.budget(10, 30, 0, 0, false).pauseIron);
+    BOOST_TEST(!policy.budget(17, 30, 1, 1, false).pauseIron);
+    BOOST_TEST(!policy.budget(10, 30, 0, 0, false).pace);
+    policy.reservePeriods = 36;
+    BOOST_TEST(policy.budget(10, 30, 0, 0, false).pace);
+    BOOST_TEST(!policy.budget(30, 30, 0, 0, false).pace);
+    policy.protectCoal = false;
+    BOOST_TEST(!policy.budget(10, 30, 1, 1, false).pauseMint);
+}
+
+BOOST_AUTO_TEST_CASE(ReserveBudgetUsesCeilingAndReopens)
+{
+    using F = beowulf::FrontPolicy;
+    BOOST_TEST(!F::pauseExtraction(0, 10, 5));
+    BOOST_TEST(!F::pauseExtraction(100, 25, 0));
+    BOOST_TEST(!F::pauseExtraction(51, 5, 10));
+    BOOST_TEST(F::pauseExtraction(51, 6, 10));
+    BOOST_TEST(!F::pauseExtraction(51, 6, 5));
+    BOOST_TEST(!F::pauseExtraction(1, 0, 36));
+    BOOST_TEST(F::pauseExtraction(1, 1, 36));
+}
+
+BOOST_AUTO_TEST_CASE(FrontFinishRequiresLeadAndStagnation)
+{
+    using F = beowulf::FrontPolicy;
+    BOOST_TEST(F::stalled(200, 100, 100, true));
+    BOOST_TEST(F::stalled(200, 120, 100, true));
+    BOOST_TEST(!F::stalled(100, 100, 100, true));
+    BOOST_TEST(!F::stalled(200, 99, 100, true));
+    BOOST_TEST(!F::stalled(200, 100, 100, false));
+    BOOST_TEST(!F::stalled(200, 0, 0, true));
+
+    F policy;
+    F::JointFeatures x{1};
+    policy.jointWeights[F::Pause][0] = 100;
+    const unsigned mask = (1u << F::Pause) | (1u << F::Full);
+    BOOST_CHECK(policy.chooseJoint(x, mask) == F::Pause);
+    BOOST_CHECK(policy.chooseJoint(x, mask, 100) == F::Pause);
+    BOOST_CHECK(policy.chooseJoint(x, mask, 101) == F::Full);
+    BOOST_CHECK(policy.chooseJoint(x, 1u << F::Pause, 101) == F::Pause);
+    BOOST_TEST(policy.advantage(x, F::Full, 101) == 1);
+    BOOST_TEST(policy.advantage(x, F::Partial, 101) == 1);
+    BOOST_TEST(policy.advantage(x, F::Build, 101) == -100);
+}
+
+BOOST_AUTO_TEST_CASE(FrontConstructionKeepsLegacyDimensions)
+{
+    using F = beowulf::FrontPolicy;
+    F policy;
+    BOOST_TEST(policy.inputSize() == 66u);
+    policy.useEconomy = true;
+    BOOST_TEST(policy.inputSize() == 76u);
+    policy.useConstruction = true;
+    BOOST_TEST(policy.inputSize() == 84u);
+    F::JointFeatures x{1};
+    policy.jointWeights[F::Full][0] = 2;
+    policy.jointWeights[F::Build][F::economySize] = 1;
+    const unsigned mask = (1u << F::Full) | (1u << F::Pause);
+    BOOST_CHECK(policy.chooseJoint(x, mask | (1u << F::Build)) == F::Full);
+    x[F::economySize] = 5;
+    BOOST_CHECK(policy.chooseJoint(x, mask) == F::Full);
+    BOOST_CHECK(policy.chooseJoint(x, mask | (1u << F::Build)) == F::Build);
+}
+
+BOOST_FIXTURE_TEST_CASE(MultiFrontCanSwitchTarget, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    const auto own = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    const auto enemy = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    addWatchtower(*this, 0, own, 6, Job::General);
+    addWatchtower(*this, 1, enemy, 1, Job::Private);
+    MapPoint other = MapPoint::invalid();
+    for(const auto pt : world.getPointsInRadius(enemy, 6))
+    {
+        if(world.getBQ(pt, 1) == BuildingQuality::Castle && world.calcDistance(pt, own) <= 10)
+        {
+            other = pt;
+            break;
+        }
+    }
+    BOOST_REQUIRE(other.isValid());
+    addWatchtower(*this, 1, other, 2, Job::Private);
+    world.makeVisibleAroundPoint(enemy, 1, 0);
+    world.makeVisibleAroundPoint(other, 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    F policy;
+    policy.unified = policy.multiTarget = policy.sampleMultipleOnly = true;
+    unsigned sampled = 0;
+    ai.setFrontTrials([&](unsigned, MapPoint, const std::vector<int>&, unsigned) noexcept {
+        ++sampled;
+        return 0;
+    });
+    // Prefer the smaller strength margin. Equal shifts of every score must cancel.
+    for(auto& row : policy.jointWeights)
+        row[2] = 100;
+    policy.jointWeights[F::Full][0] = 100;
+    policy.jointWeights[F::Full][2] -= 1;
+    ai.setFrontPolicy(policy);
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    BOOST_TEST(sampled >= 2u);
+    BOOST_TEST(ai.getFrontStats()->multi == 1u);
+    BOOST_TEST(ai.getFrontStats()->switched == 1u);
+    BOOST_TEST(ai.fetchGameCommands().size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(FrontEconomyUsesRecentProduction, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    auto& player = world.getPlayer(0);
+    const auto own = world.makeMapPoint(player.getHQPos() + Position(0, 6));
+    auto& tower = addWatchtower(*this, 0, own, 6, Job::General);
+    tower.newEnemyMilitaryBuilding(FrontierDistance::Near);
+    world.makeVisibleAroundPoint(world.getPlayer(1).getHQPos(), 1, 0);
+    for(const auto good : {GoodType::Beer, GoodType::Sword, GoodType::ShieldRomans, GoodType::Iron, GoodType::Coins})
+        player.increaseMerchandiseStatistic(good);
+    player.statisticStep();
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    F policy;
+    policy.unified = policy.multiTarget = true;
+    BOOST_TEST(policy.inputSize() == 66u);
+    policy.useEconomy = true;
+    policy.jointWeights[F::Full][F::jointSize + 8] = 1;
+    std::vector<int> sample;
+    ai.setFrontTrials([&](unsigned, MapPoint, const std::vector<int>& x, unsigned) {
+        sample = x;
+        return 0;
+    });
+    ai.setFrontPolicy(policy);
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    BOOST_REQUIRE_EQUAL(sample.size(), 76u);
+    BOOST_TEST(sample[66] == 1);
+    BOOST_TEST(sample[67] == 1);
+    BOOST_TEST(sample[68] == 2);
+    BOOST_TEST(sample[69] == 1);
+    BOOST_TEST(sample[74] == 1);
+    BOOST_TEST(ai.fetchGameCommands().size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(FocusedTrialsSkipSingleTarget, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    const auto own = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    auto& tower = addWatchtower(*this, 0, own, 6, Job::General);
+    tower.newEnemyMilitaryBuilding(FrontierDistance::Near);
+    world.makeVisibleAroundPoint(world.getPlayer(1).getHQPos(), 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    const auto targets = beowulf::ModelAttack::gatherOptions(world, ai.getInterface(), true);
+    BOOST_REQUIRE_EQUAL(targets.size(), 1u);
+    BOOST_REQUIRE(targets.front().worthwhile);
+    F policy;
+    policy.unified = policy.multiTarget = policy.sampleMultipleOnly = true;
+    ai.setFrontTrials([](unsigned, MapPoint, const std::vector<int>&, unsigned) {
+        BOOST_FAIL("A single target must not start a focused trial");
+        return 0;
+    });
+    policy.jointWeights[F::Full][0] = 1;
+    ai.setFrontPolicy(policy);
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    BOOST_TEST(ai.fetchGameCommands().size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(JointFrontPartialDispatch, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    const auto own = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    const auto enemy = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    auto& tower = addWatchtower(*this, 0, own, 6, Job::General);
+    addWatchtower(*this, 1, enemy, 1, Job::Private);
+    world.makeVisibleAroundPoint(enemy, 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    F policy;
+    policy.unified = true;
+    policy.jointWeights[F::Partial][0] = 2;
+    policy.jointWeights[F::Full][0] = 1;
+    ai.setFrontPolicy(policy);
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    auto commands = ai.fetchGameCommands();
+    BOOST_REQUIRE_EQUAL(commands.size(), 1u);
+    BOOST_TEST(ai.getFrontStats()->reduced == 1u);
+    commands.front()->execute(world, 0);
+    BOOST_TEST(tower.getNumTroops() == 3u);
+}
+
+BOOST_FIXTURE_TEST_CASE(FrontRiskLimitsDepartures, AttackWorld)
+{
+    using F = beowulf::FrontPolicy;
+    this->ChangeMilitary(MILITARY_SETTINGS_SCALE);
+    const auto own = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    const auto enemy = world.makeMapPoint(world.getPlayer(1).getHQPos() + Position(0, 6));
+    auto& tower = addWatchtower(*this, 0, own, 6, Job::General);
+    addWatchtower(*this, 1, enemy, 1, Job::Private);
+    world.makeVisibleAroundPoint(enemy, 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    F policy;
+    policy.weights[F::Attack][0] = 1;
+    policy.riskWeights[1] = 1; // Synthetic model flags exactly one remaining soldier.
+    policy.riskLimit = 1;
+    const auto attack = [&] {
+        ai.setFrontPolicy(policy);
+        static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+        return ai.fetchGameCommands();
+    };
+    BOOST_REQUIRE_EQUAL(attack().size(), 1u); // BWFR1 ignores risk.
+    policy.useRisk = true;
+    policy.riskLimit = 0;
+    BOOST_CHECK(attack().empty());
+    BOOST_TEST(ai.getFrontStats()->deferred == 1u);
+    BOOST_TEST(ai.getFrontStats()->decisions[F::Wait] == 1u);
+    policy.riskLimit = 1;
+    policy.holdFrames = 500;
+    auto commands = attack();
+    BOOST_REQUIRE_EQUAL(commands.size(), 1u);
+    BOOST_TEST(ai.getFrontStats()->reduced == 1u);
+    // Even before the queued command executes, no second dispatch may undo the protection.
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    BOOST_CHECK(ai.fetchGameCommands().empty());
+    BOOST_TEST(ai.getFrontStats()->deferred == 2u);
+    BOOST_TEST(tower.getNumTroops() == 6u);
+    commands.front()->execute(world, 0);
+    BOOST_TEST(tower.getNumTroops() == 2u);
+}
+
+BOOST_FIXTURE_TEST_CASE(FrontPolicyWithoutAttackers, AttackWorld)
+{
+    const auto pos = world.makeMapPoint(world.getPlayer(0).getHQPos() + Position(0, 6));
+    auto& tower = addWatchtower(*this, 0, pos, 1, Job::Private);
+    tower.newEnemyMilitaryBuilding(FrontierDistance::Near);
+    world.makeVisibleAroundPoint(world.getPlayer(1).getHQPos(), 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    BOOST_CHECK(!ai.getFrontStats());
+    BOOST_CHECK(beowulf::ModelAttack::gatherOptions(world, ai.getInterface()).empty());
+    const auto options = beowulf::ModelAttack::gatherOptions(world, ai.getInterface(), true);
+    BOOST_REQUIRE(!options.empty());
+    BOOST_CHECK(!options.front().worthwhile);
+    beowulf::FrontPolicy policy;
+    policy.weights[beowulf::FrontPolicy::Attack][0] = 1;
+    ai.setFrontPolicy(policy);
+    static_cast<AIJH::AIPlayerJH&>(ai).tryToAttack();
+    BOOST_TEST(ai.getFrontStats()->decisions[beowulf::FrontPolicy::Wait] == 1u);
+    BOOST_CHECK(ai.fetchGameCommands().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(GarrisonLimitsAndRelease, AttackWorld)
+{
+    const auto hq = world.getPlayer(0).getHQPos();
+    auto& left = addWatchtower(*this, 0, world.makeMapPoint(hq + Position(0, 6)), 2, Job::Private);
+    auto& right = addWatchtower(*this, 0, world.makeMapPoint(hq + Position(4, 6)), 2, Job::Private);
+    left.newEnemyMilitaryBuilding(FrontierDistance::Near);
+    right.newEnemyMilitaryBuilding(FrontierDistance::Near);
+    world.makeVisibleAroundPoint(world.getPlayer(1).getHQPos(), 1, 0);
+    beowulf::Beowulf ai(0, world, AI::Level::Hard);
+    BOOST_REQUIRE(!ai.getGarrisonStats());
+    auto execute = [&] {
+        for(auto& cmd : ai.fetchGameCommands())
+            cmd->execute(world, 0);
+    };
+    ai.setGarrisonWeights({0, 0, 0, 0});
+    ai.runGF(1000, false);
+    execute();
+    BOOST_TEST(ai.getGarrisonStats()->near == 2u);
+    BOOST_TEST(ai.getGarrisonStats()->restricted == 0u);
+    ai.setGarrisonWeights({-100, 0, 1, 0});
+    ai.runGF(2000, false);
+    BOOST_TEST_REQUIRE(ai.getGarrisonStats()->restricted == 1u);
+    BOOST_TEST(left.getTroopLimit(0) == left.getMaxTroopsCt());
+    BOOST_TEST(right.getTroopLimit(0) == right.getMaxTroopsCt());
+    execute();
+    auto& capped = left.getTroopLimit(0) == 1 ? left : right;
+    BOOST_TEST(capped.getTroopLimit(0) == 1u);
+    BOOST_TEST(capped.getTroopLimit(1) == 0u);
+    ai.setGarrisonWeights({0, 0, 0, 0});
+    ai.runGF(3000, false);
+    execute();
+    for(unsigned rank = 0; rank < NUM_SOLDIER_RANKS; ++rank)
+        BOOST_TEST(capped.getTroopLimit(rank) == capped.getMaxTroopsCt());
+}
+
 // ModelAttack: targets near the border with available attackers, AIJH's worthwhile flag, the "wait"
 // candidate first, and the rule label when recording without a model.
 BOOST_FIXTURE_TEST_CASE(AttackOptionsAndRuleLabel, AttackWorld)
@@ -809,8 +1385,8 @@ BOOST_FIXTURE_TEST_CASE(AttackOptionsAndRuleLabel, AttackWorld)
     BOOST_TEST(record.observation.numCandidates == options.size() + 1u);
     BOOST_TEST(record.observation.candidateFeatureDim == beowulf::ModelAttack::CandidateDim);
     BOOST_TEST(record.observation.candidates[0] == 1.f); // wait
-    BOOST_TEST(record.action == -1);                    // no model
-    BOOST_TEST(record.teacherAction > 0);               // a worthwhile target exists -> the rule attacks
+    BOOST_TEST(record.action == -1);                     // no model
+    BOOST_TEST(record.teacherAction > 0);                // a worthwhile target exists -> the rule attacks
     BOOST_TEST_REQUIRE(chosen.has_value());
     BOOST_TEST(chosen->worthwhile);
 }

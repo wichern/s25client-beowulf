@@ -8,6 +8,7 @@
 #include "GlobalGameSettings.h"
 #include "SerializedGameData.h"
 #include "buildings/nobMilitary.h"
+#include "notifications/RecruitmentNote.h"
 #include "world/GameWorld.h"
 #include "nodeObjs/noFighting.h"
 #include "nodeObjs/noFlag.h"
@@ -267,6 +268,7 @@ void nofActiveSoldier::increaseRank()
         world->getPlayer(player).decreaseInventoryJob(job_, 1);
         job_ = Job(rttr::enumCast(job_) + 1);
         world->getPlayer(player).increaseInventoryJob(job_, 1);
+        world->getNotifications().publish(PromotionNote{player});
     }
 }
 

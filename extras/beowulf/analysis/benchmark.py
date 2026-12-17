@@ -100,7 +100,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="Include tool production starts and uncovered jobs in result JSON")
     parser.add_argument("--beowulf-iron-demand", action="store_true",
                         help="Allocate Beowulf's iron by building stock and inbound deliveries")
-    parser.add_argument("--beowulf-unified-construction", action="store_true",
+    construction = parser.add_mutually_exclusive_group()
+    construction.add_argument("--beowulf-split-construction", action="store_true",
+                              help="Use the previous separate BuildOrder and Supply policies")
+    construction.add_argument("--beowulf-unified-construction", action="store_true",
                         help="Use one model for wait and all construction orders")
     parser.add_argument("--beowulf-buildorder", choices=["model", "aijh"], default=None,
                         help="Passed to beowulf-battle: what Beowulf builds, by its model or AIJH's rules (ablation)")
@@ -198,7 +201,19 @@ def recorded_args(args: argparse.Namespace) -> dict:
     # Recorded explicitly: make_replay.py treats a missing value as "off" (older benchmarks).
     data["beowulf_warehouse_attack_check"] = args.beowulf_warehouse_attack_check or "on"
     data["beowulf_usable_land_gain"] = args.beowulf_usable_land_gain or "off"
-    if args.beowulf_supply_model == "bundled" and BUNDLED_SUPPLY_MODEL.exists():
+    # Record the effective mode so changing the default cannot silently change a replay.
+    unified = args.beowulf_unified_construction or (
+        not args.beowulf_split_construction and args.beowulf_buildorder != "aijh"
+        and not args.beowulf_buildorder_model and args.beowulf_supply_model == "bundled"
+        and args.beowulf_supply_guard != "on" and args.beowulf_expansion_guard != "on"
+    )
+    data["beowulf_unified_construction"] = unified
+    data["beowulf_split_construction"] = not unified
+    if unified:
+        data["beowulf_supply_model"] = None
+        if not args.beowulf_buildorder_model:
+            data["bundled_construction_sha"] = file_sha(BUNDLED_SUPPLY_MODEL.with_name("construction_model.bin"))
+    elif args.beowulf_supply_model == "bundled" and BUNDLED_SUPPLY_MODEL.exists():
         data["bundled_supply_model_sha"] = file_sha(BUNDLED_SUPPLY_MODEL)
     return data
 
@@ -268,6 +283,8 @@ def make_games(args: argparse.Namespace, out_dir: Path, beowulf_battle: Path) ->
             cmd.append("--trace-tools")
         if args.beowulf_iron_demand:
             cmd.append("--beowulf-iron-demand")
+        if args.beowulf_split_construction:
+            cmd.append("--beowulf-split-construction")
         if args.beowulf_unified_construction:
             cmd.append("--beowulf-unified-construction")
         if args.beowulf_supply_guard:
@@ -311,7 +328,7 @@ def run_games(beowulf_battle: Path, jobs: list, num_jobs: int, label: str) -> in
         return 0
     num_workers = max(1, min(num_jobs, len(jobs)))
     print(f"Running {len(jobs)} game(s) {label} with {num_workers} worker(s) ...", flush=True)
-    slot_pool: "queue.Queue[int]" = queue.Queue()
+    slot_pool: queue.Queue[int] = queue.Queue()
     for slot in range(num_workers):
         slot_pool.put(slot)
     ui = ProgressUI(num_slots=num_workers, total_jobs=len(jobs))

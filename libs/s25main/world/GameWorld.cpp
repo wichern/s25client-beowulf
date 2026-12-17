@@ -408,10 +408,27 @@ void GameWorld::recalcBorderStones(Position startPt, Extent areaSize)
 #endif
 }
 
+namespace {
+// Include border cleanup in both the forecast and actual ownership update.
+constexpr unsigned territoryPadding = 2;
+} // namespace
+
+std::vector<MapPoint> GameWorld::territoryChangesOnRemoval(const noBaseBuilding& building) const
+{
+    const auto region = createTerritoryRegion(building, building.getMilitaryRadius() + territoryPadding,
+                                              TerritoryChangeReason::Destroyed);
+    std::vector<MapPoint> changed;
+    RTTR_FOREACH_PT(Position, region.size)
+    {
+        const auto pos = makeMapPoint(pt + region.startPt);
+        if(getNode(pos).owner != region.getOwner(pt))
+            changed.push_back(pos);
+    }
+    return changed;
+}
+
 void GameWorld::recalcTerritory(const noBaseBuilding& building, TerritoryChangeReason reason)
 {
-    // Additional radius to eliminate border stones or odd remaining territory parts
-    static const int ADD_RADIUS = 2;
     // Get the military radius this building affects. Bld is either a military building or a harbor building site
     RTTR_Assert(
       (building.getBuildingType() == BuildingType::HarborBuilding && dynamic_cast<const noBuildingSite*>(&building))
@@ -419,7 +436,7 @@ void GameWorld::recalcTerritory(const noBaseBuilding& building, TerritoryChangeR
     const unsigned militaryRadius = building.getMilitaryRadius();
     RTTR_Assert(militaryRadius > 0u);
 
-    const TerritoryRegion region = createTerritoryRegion(building, militaryRadius + ADD_RADIUS, reason);
+    const TerritoryRegion region = createTerritoryRegion(building, militaryRadius + territoryPadding, reason);
 
     std::vector<MapPoint> ptsWithChangedOwners;
     std::vector<int> sizeChanges(getNumPlayers());
@@ -723,7 +740,7 @@ void GameWorld::destroyPlayerRests(const MapPoint pt, unsigned char newOwner, co
            || noCheckMil->getType() == NodalObjectType::Buildingsite))
     {
         const auto& victim = static_cast<const noBaseBuilding&>(*noCheckMil);
-        if(exception && isMiningSupplyProducer(victim.getBuildingType()))
+        if(exception && (reason == TerritoryChangeReason::Captured || isMiningSupplyProducer(victim.getBuildingType())))
         {
             const char* cause =
               reason == TerritoryChangeReason::Captured ?

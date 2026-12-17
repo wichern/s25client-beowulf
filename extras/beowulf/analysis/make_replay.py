@@ -38,7 +38,7 @@ def bundled_supply_model(sha):
     import subprocess
     repo = BEOWULF_DIR.parents[1]
     current = repo / SUPPLY_MODEL_GIT_PATH
-    digest = lambda data: hashlib.sha256(data).hexdigest()[:16]  # noqa: E731
+    digest = lambda data: hashlib.sha256(data).hexdigest()[:16]
     if sha is not None and current.exists() and digest(current.read_bytes()) == sha:
         return None
     commits = [SUPPLY_V3_COMMIT] if sha is None else subprocess.run(
@@ -133,14 +133,16 @@ def main() -> int:
     # The usable-land gain feature (no water) exists since 2026-12-07 (default off); older benchmarks: off.
     if bargs.get("beowulf_usable_land_gain") in (None, "None"):
         bargs = dict(bargs, beowulf_usable_land_gain="off")
-    # Benchmarks from before the supply model was bundled recorded no beowulf_supply_model and played
-    # without one; newer ones record "bundled" (= no flag).
-    if bargs.get("beowulf_supply_model") in (None, "None"):
-        bargs = dict(bargs, beowulf_supply_model="off")
-    elif bargs.get("beowulf_supply_model") == "bundled":
-        bargs = dict(bargs, beowulf_supply_model=bundled_supply_model(bargs.get("bundled_supply_model_sha")))
     if bargs.get("beowulf_unified_construction"):
         cmd.append("--beowulf-unified-construction")
+        bargs = dict(bargs, beowulf_supply_model=None)
+    else:
+        # Older benchmarks used the split policies unless explicitly marked unified.
+        cmd.append("--beowulf-split-construction")
+        if bargs.get("beowulf_supply_model") in (None, "None"):
+            bargs = dict(bargs, beowulf_supply_model="off")
+        elif bargs.get("beowulf_supply_model") == "bundled":
+            bargs = dict(bargs, beowulf_supply_model=bundled_supply_model(bargs.get("bundled_supply_model_sha")))
     for key, flag in flag_args.items():
         if bargs.get(key) not in (None, "None"):
             cmd += [flag, str(bargs[key])]

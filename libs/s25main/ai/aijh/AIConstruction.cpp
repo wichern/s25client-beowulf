@@ -259,7 +259,7 @@ bool AIConstruction::militaryBuildingWantsRoad(const nobMilitary& milbld)
            > static_cast<int>(aii.getMilitaryBuildings().size() - aijh.getNumPlannedConnectedInlandMilitaryBlds());
 }
 
-bool AIConstruction::canConnectArmorySite(MapPoint site)
+bool AIConstruction::canConnectSite(MapPoint site, BuildingType type)
 {
     const auto& world = aii.gwb;
     const auto flagPos = world.getNeighbour(site, Direction::SouthEast);
@@ -278,7 +278,7 @@ bool AIConstruction::canConnectArmorySite(MapPoint site)
         unsigned char player;
         beowulf::BQCalculatorPreview quality;
     };
-    const Preview preview{site, aii.getPlayerId(), {world, site, BUILDING_SIZE[BuildingType::Armory]}};
+    const Preview preview{site, aii.getPlayerId(), {world, site, BUILDING_SIZE[type]}};
     const auto passable = [](const GameWorldBase& w, MapPoint pt, Direction, const void* input) {
         const auto& p = *static_cast<const Preview*>(input);
         return p.building != pt && w.getNode(pt).owner == p.player + 1u && makePathConditionRoad(w, false).isNodeOk(pt);

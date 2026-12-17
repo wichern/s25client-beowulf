@@ -12,3 +12,9 @@ struct RecruitmentNote
     MapPoint warehouse;
     unsigned count;
 };
+
+struct PromotionNote
+{
+    ENABLE_NOTIFICATION(PromotionNote);
+    unsigned player;
+};

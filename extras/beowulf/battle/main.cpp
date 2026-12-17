@@ -17,6 +17,7 @@
 #include "files.h"
 #include "helpers/EnumRange.h"
 #include "random/Random.h"
+#include "gameTypes/StatisticTypes.h"
 #include "gameData/BuildingConsts.h"
 #include "s25util/StringConversion.h"
 #include "s25util/System.h"
@@ -25,10 +26,14 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/args.hpp>
 #include <boost/nowide/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <boost/program_options.hpp>
 #include <boost/property_tree/ini_parser.hpp>
+#include <algorithm>
 #include <iomanip>
+#include <sstream>
+#include <stdexcept>
 #if BOOST_VERSION >= 109000
 #    include <optional>
 using std::optional;
@@ -98,15 +103,27 @@ int main(int argc, char** argv)
         ("replay", po::value(&replay_path),"Filename to write replay to (optional)")
         ("save", po::value(&savegame_path),"Filename to write savegame to (optional)")
         ("result-json", po::value(&result_json_path),"Filename to write a JSON game result (winner, per-player statistics) to (optional)")
+        ("trace-timber", po::bool_switch(),"Trace timber, boards and mint capacity every 1000 frames")
         ("trace-brewing", po::bool_switch(),"Trace brewery lifecycle, ingredient supplies and beer delivery")
         ("trace-recruitment", po::bool_switch(),"Trace recruits and military equipment in warehouses")
         ("trace-armories", po::bool_switch(),"Include armory lifecycle events in --result-json")
         ("trace-military-defense", po::value<unsigned>()->default_value(0), "Trace military defense through this game frame (0 = off)")
-        ("trace-building-removal", po::bool_switch(),"Trace mine and iron smelter removals and their military or demolition triggers")
+        ("trace-building-removal", po::bool_switch(),"Trace captured territory losses, razed warehouses and supply building removals")
         ("beowulf-early-well", po::bool_switch(),"Give the first well an early construction permit")
         ("beowulf-mine-food", po::bool_switch(),"Prioritize hungry coal and iron mines and supplement food production")
         ("beowulf-mine-replacement", po::bool_switch(),"Replace lost mines and smelters up to their earlier operating count")
+        ("beowulf-recruitment-model", po::value<std::string>(),"Learned recruitment chain priorities (BWR1 to BWR14)")
+        ("beowulf-timber-model", po::value<std::string>(),"Learned forester priorities (BWT1 or BWT2)")
+        ("beowulf-bundled-campaign", po::bool_switch(),"Apply the game client campaign and timber weights")
+        ("beowulf-require-garrison", po::bool_switch(),"Reserve one soldier per planned military site")
+        ("beowulf-early-foresters", po::bool_switch(),"Prioritize plantable forester sites close to early woodcutters")
+        ("beowulf-limit-mints", po::bool_switch(),"Defer additional mints until boards, coal and gold are in storage")
         ("beowulf-early-brewery", po::bool_switch(),"Give the first brewery an early construction permit when a farm is planned")
+        ("multi-target-trials", "Sample only decisions with multiple viable targets (BWFR6, BWFR7 or BWFR8)")
+        ("long-front-trials", "Record 20000 GF continuations (40000 for BWFR8) including production and losses")
+        ("front-trials", po::value<std::string>(),"Write feasible continuations on Linux (BWFR2, BWFR5, BWFR6, BWFR7 or BWFR8 with --long-front-trials)")
+        ("beowulf-front-policy", po::value<std::string>(),"Learned front policy file (BWFR1, BWFR2, BWFR3, BWFR4, BWFR5, BWFR6, BWFR7, BWFR8, BWFR9, BWFR10, BWFR11, BWFR12 or BWFR13)")
+        ("beowulf-garrison", po::value<std::string>(),"Four space-separated integer weights: bias, targets, proximity, capacity (all zero for diagnostics)")
         ("beowulf-protected-mine-sites", po::bool_switch(),"Prefer nearby protected coal and iron mine sites")
         ("beowulf-prioritize-mine-guards", po::bool_switch(),"Assign available soldiers to frontier mine guards first")
         ("trace-supply-producers", po::bool_switch(),"Include coal mines, iron mines and smelters in the diagnostic JSON")
@@ -133,7 +150,8 @@ int main(int argc, char** argv)
         ("beowulf-tool-demand", po::bool_switch(),"Beowulf: make tools for uncovered jobs and explicit orders")
         ("trace-tools", po::bool_switch(),"Include tool production starts and uncovered jobs in --result-json")
         ("beowulf-iron-demand", po::bool_switch(),"Beowulf: allocate iron using local and incoming stock rather than rotating priority")
-        ("beowulf-unified-construction", po::bool_switch(),"Beowulf: use one policy for waiting and all construction orders")
+        ("beowulf-unified-construction", po::bool_switch(),"Use one construction policy (default with bundled weights)")
+        ("beowulf-split-construction", po::bool_switch(),"Use the legacy BuildOrder and Supply policies")
         ("beowulf-supply-guard", po::value<std::string>()->default_value("off"),"Beowulf: rule-based SupplyGuard (minimum food/iron/weapons/beer/coin chain): on | off (default)")
         ("beowulf-warehouse-attack-check", po::value<std::string>()->default_value("on"),"Beowulf: attack an occupied HQ/harbor/storehouse only with more soldier strength than its defenders: on (default) | off")
         ("beowulf-max-open-sites", po::value<unsigned>()->default_value(0),"Beowulf: no new building site while this many own sites are open (0 = off, default)")
@@ -199,6 +217,7 @@ int main(int argc, char** argv)
         bnw::cout << "random_ai_init: " << random_ai_init << std::endl;
         bnw::cout << std::endl;
 
+        const auto launchDir = bfs::current_path();
         RTTRCONFIG.init();
         RANDOM.init(random_init);
         AI::getRandomGenerator().seed(random_ai_init);
@@ -265,13 +284,18 @@ int main(int argc, char** argv)
         const auto buildOrder = options["beowulf-buildorder"].as<std::string>();
         const auto buildLocation = options["beowulf-buildlocation"].as<std::string>();
         const auto expansionGuard = options["beowulf-expansion-guard"].as<std::string>();
-        if(options["beowulf-unified-construction"].as<bool>()
-           && options["beowulf-buildorder"].as<std::string>() == "aijh")
-        {
-            bnw::cerr << "Unified construction requires --beowulf-buildorder model" << std::endl;
-            return 1;
-        }
         const auto supplyGuard = options["beowulf-supply-guard"].as<std::string>();
+        const bool forceUnified = options["beowulf-unified-construction"].as<bool>();
+        const bool split =
+          options["beowulf-split-construction"].as<bool>() || expansionGuard == "on" || supplyGuard == "on"
+          || (options.count("beowulf-supply-model") && options["beowulf-supply-model"].as<std::string>() != "off");
+        if(forceUnified && (split || buildOrder == "aijh"))
+            throw std::invalid_argument(
+              "Unified construction conflicts with split policies, guards or AIJH build order");
+        // Preserve the decoding of older experiment commands with explicit weight overrides.
+        const bool unified =
+          forceUnified
+          || (!split && !options.count("beowulf-buildorder-model") && !options.count("beowulf-supply-model"));
         const auto earlyMilitaryMask = options["beowulf-early-military-mask"].as<std::string>();
         const auto warehouseAttackCheck = options["beowulf-warehouse-attack-check"].as<std::string>();
         const auto usableLandGain = options["beowulf-usable-land-gain"].as<std::string>();
@@ -301,7 +325,179 @@ int main(int argc, char** argv)
                 beowulfAI->setArmoryPlacementExperiments(options["beowulf-reserve-armory-site"].as<bool>(),
                                                          options["beowulf-armory-road-check"].as<bool>());
                 game.setIronDemandAllocation(playerId, options["beowulf-iron-demand"].as<bool>());
+                if(options.count("beowulf-garrison"))
+                {
+                    std::istringstream input(options["beowulf-garrison"].as<std::string>());
+                    std::array<int, 4> w{};
+                    if(!(input >> w[0] >> w[1] >> w[2] >> w[3]) || !(input >> std::ws).eof()
+                       || std::any_of(w.begin(), w.end(), [](int v) { return v < -1000 || v > 1000; }))
+                        throw std::invalid_argument("Expected four garrison weights in [-1000, 1000]");
+                    beowulfAI->setGarrisonWeights(w);
+                }
                 beowulfAI->setPreferProtectedMineSites(options["beowulf-protected-mine-sites"].as<bool>());
+                beowulfAI->requireGarrison(options["beowulf-require-garrison"].as<bool>());
+                if(options.count("beowulf-recruitment-model"))
+                {
+                    bnw::ifstream input(
+                      bfs::absolute(options["beowulf-recruitment-model"].as<std::string>(), launchDir));
+                    std::string magic;
+                    if(!(input >> magic)
+                       || (magic != "BWR1" && magic != "BWR2" && magic != "BWR3" && magic != "BWR4" && magic != "BWR5"
+                           && magic != "BWR6" && magic != "BWR7" && magic != "BWR8" && magic != "BWR9"
+                           && magic != "BWR10" && magic != "BWR11" && magic != "BWR12" && magic != "BWR13"
+                           && magic != "BWR14"))
+                        throw std::invalid_argument("Expected BWR1 to BWR14 recruitment model");
+                    const bool withExpansionWeights = magic == "BWR10";
+                    const bool withLocalWeights = magic == "BWR12";
+                    const bool withLateFocus = magic == "BWR13" || magic == "BWR14";
+                    const bool withOrderWeights = magic == "BWR11" || withLocalWeights || magic == "BWR13";
+                    if(withExpansionWeights || withOrderWeights)
+                        magic = "BWR9";
+                    else if(magic == "BWR14")
+                        magic = "BWR5";
+                    beowulf::Beowulf::RecruitmentWeights weights{};
+                    weights[15] = 80;
+                    const auto size = magic == "BWR1" ? 15u : weights.size();
+                    for(unsigned i = 0; i < size; ++i)
+                        if(!(input >> weights[i]) || weights[i] < -1000 || weights[i] > 1000)
+                            throw std::invalid_argument("Invalid recruitment weight");
+                    if(weights[15] < 6 || weights[15] > 400)
+                        throw std::invalid_argument("Invalid recruitment horizon");
+                    if(magic != "BWR1"
+                       && (options.count("beowulf-attack-model") || options.count("beowulf-front-policy")))
+                        throw std::invalid_argument("BWR2 to BWR14 require the default attack rule");
+                    if(magic == "BWR3" || magic == "BWR4" || magic == "BWR5" || magic == "BWR6" || magic == "BWR7"
+                       || magic == "BWR8" || magic == "BWR9")
+                    {
+                        if(options.count("beowulf-garrison"))
+                            throw std::invalid_argument("Campaign model already controls garrisons");
+                        std::array<int, 7> g{};
+                        for(auto& weight : g)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid campaign garrison weight");
+                        beowulfAI->setCampaignGarrisons({g[0], g[1], g[2], g[3]}, g[4], g[5], g[6]);
+                    }
+                    if(magic == "BWR4" || magic == "BWR5" || magic == "BWR6" || magic == "BWR7" || magic == "BWR8"
+                       || magic == "BWR9")
+                    {
+                        beowulf::Beowulf::CoinWeights coins{};
+                        for(auto& weight : coins)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR4 coin weight");
+                        beowulfAI->setCoinWeights(coins);
+                    }
+                    if(magic == "BWR5" || magic == "BWR6" || magic == "BWR7" || magic == "BWR8" || magic == "BWR9")
+                    {
+                        beowulf::Beowulf::FinishWeights finish{};
+                        for(auto& weight : finish)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR5 finish weight");
+                        beowulfAI->setFinishWeights(finish);
+                    }
+                    if(magic == "BWR6")
+                    {
+                        beowulf::Beowulf::BreakthroughWeights w{};
+                        for(auto& weight : w)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR6 weight");
+                        if(w[0] < 1 || w[1] < 1 || w[3] > 15)
+                            throw std::invalid_argument("Invalid BWR6 interval or territory budget");
+                        beowulfAI->setBreakthroughWeights(w);
+                    }
+                    if(magic == "BWR7")
+                    {
+                        beowulf::Beowulf::SupplyPlan plan{};
+                        for(auto& weight : plan)
+                            if(!(input >> weight) || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR7 weight");
+                        if(!plan[0] || !plan[1] || plan[3] < 22 || plan[3] > 200
+                           || std::any_of(plan.begin() + 6, plan.end(), [](unsigned n) { return n < 1 || n > 10; }))
+                            throw std::invalid_argument("Invalid BWR7 supply plan");
+                        beowulfAI->setSupplyPlan(plan);
+                    }
+                    if(magic == "BWR8" || magic == "BWR9")
+                    {
+                        beowulf::Beowulf::DepositPlan plan{};
+                        for(auto& weight : plan)
+                            if(!(input >> weight) || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR8 weight");
+                        if(!plan[0] || !plan[1] || !plan[3])
+                            throw std::invalid_argument("Invalid BWR8 threshold");
+                        beowulfAI->setDepositPlan(plan);
+                    }
+                    if(magic == "BWR9")
+                    {
+                        beowulf::Beowulf::MinePlan plan{};
+                        for(auto& weight : plan)
+                            if(!(input >> weight) || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR9 weight");
+                        if(!plan[0] || plan[1] > 2 || !plan[3] || !plan[4] || plan[4] > 10)
+                            throw std::invalid_argument("Invalid BWR9 mine plan");
+                        beowulfAI->setMinePlan(plan);
+                        if(withExpansionWeights)
+                        {
+                            beowulf::Beowulf::ExpansionWeights expansion{};
+                            for(auto& weight : expansion)
+                                if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                    throw std::invalid_argument("Invalid BWR10 expansion weights");
+                            beowulfAI->setExpansionWeights(expansion);
+                        }
+                    }
+                    if(withOrderWeights)
+                    {
+                        beowulf::Beowulf::OrderWeights weights28{};
+                        for(auto& weight : weights28)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR11 order weights");
+                        if(withLocalWeights)
+                        {
+                            beowulf::Beowulf::LocalWeights local{};
+                            for(auto& weight : local)
+                                if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                    throw std::invalid_argument("Invalid BWR12 local weights");
+                            unsigned wait;
+                            if(!(input >> wait) || wait > 1000)
+                                throw std::invalid_argument("Invalid BWR12 wait count");
+                            beowulfAI->setLocalWeights(local, wait);
+                        }
+                        unsigned skip;
+                        if(!(input >> skip) || skip > 1000)
+                            throw std::invalid_argument("Invalid BWR11 intervention index");
+                        beowulfAI->setOrderWeights(weights28, skip);
+                    }
+                    if(withLateFocus)
+                    {
+                        beowulf::Beowulf::BreakthroughWeights focus{};
+                        for(auto& weight : focus)
+                            if(!(input >> weight) || weight < -1000 || weight > 1000)
+                                throw std::invalid_argument("Invalid BWR13 weight");
+                        unsigned radius;
+                        if(!(input >> radius) || radius > 40 || focus[0] < 1 || focus[1] < 1 || focus[3] > 15)
+                            throw std::invalid_argument("Invalid BWR13 focus plan");
+                        beowulfAI->setLateFocus(focus, radius);
+                    }
+                    if(input >> magic)
+                        throw std::invalid_argument("Trailing recruitment model data");
+                    beowulfAI->setRecruitmentWeights(weights);
+                }
+                if(options.count("beowulf-timber-model"))
+                {
+                    bnw::ifstream input(bfs::absolute(options["beowulf-timber-model"].as<std::string>(), launchDir));
+                    std::string magic;
+                    if(!(input >> magic) || (magic != "BWT1" && magic != "BWT2")
+                       || options["beowulf-early-foresters"].as<bool>())
+                        throw std::invalid_argument("Expected BWT1 or BWT2 without --beowulf-early-foresters");
+                    beowulf::Beowulf::TimberWeights weights{};
+                    const auto size = magic == "BWT1" ? 9u : weights.size();
+                    for(unsigned i = 0; i < size; ++i)
+                        if(!(input >> weights[i]) || weights[i] < -1000 || weights[i] > 1000)
+                            throw std::invalid_argument("Invalid timber weight");
+                    if(input >> magic)
+                        throw std::invalid_argument("Trailing timber model data");
+                    beowulfAI->setTimberWeights(weights);
+                }
+                beowulfAI->setTimberPolicy(options["beowulf-early-foresters"].as<bool>(),
+                                           options["beowulf-limit-mints"].as<bool>());
                 beowulfAI->setEarlyBrewing(options["beowulf-early-well"].as<bool>(),
                                            options["beowulf-early-brewery"].as<bool>());
                 const bool mineFood = options["beowulf-mine-food"].as<bool>();
@@ -332,16 +528,14 @@ int main(int argc, char** argv)
                 beowulfAI->setSiteBudget(options["beowulf-max-open-sites"].as<unsigned>(), militarySiteRule == "on",
                                          options["beowulf-open-sites-exempt-military"].as<std::string>() == "on",
                                          options["beowulf-boards-per-extra-site"].as<unsigned>());
+                if(!beowulfAI->setUnifiedConstruction(unified) && buildOrder == "model"
+                   && !options.count("beowulf-buildorder-model"))
+                    throw std::invalid_argument("Cannot load bundled construction weights");
                 if(options.count("beowulf-buildorder-model")
                    && !beowulfAI->loadBuildOrderModel(
                      RTTRCONFIG.expandPath(options["beowulf-buildorder-model"].as<std::string>())))
                 {
                     bnw::cerr << "Could not load the build order model" << std::endl;
-                    return 1;
-                }
-                if(!beowulfAI->setUnifiedConstruction(options["beowulf-unified-construction"].as<bool>()))
-                {
-                    bnw::cerr << "Unified construction requires a BuildOrder model with a wait action" << std::endl;
                     return 1;
                 }
                 if(options.count("beowulf-buildlocation-model")
@@ -360,6 +554,114 @@ int main(int argc, char** argv)
                     bnw::cerr << "Could not load the supply model" << std::endl;
                     return 1;
                 }
+                if(options.count("beowulf-front-policy"))
+                {
+                    if(options.count("beowulf-attack-model") || options.count("beowulf-garrison")
+                       || buildOrder != "model")
+                        throw std::invalid_argument(
+                          "Front policy requires model build order and exclusive control of attacks and garrisons");
+                    bnw::ifstream input(bfs::absolute(options["beowulf-front-policy"].as<std::string>(), launchDir));
+                    std::string version;
+                    if(!(input >> version)
+                       || (version != "BWFR1" && version != "BWFR2" && version != "BWFR3" && version != "BWFR4"
+                           && version != "BWFR5" && version != "BWFR6" && version != "BWFR7" && version != "BWFR8"
+                           && version != "BWFR9" && version != "BWFR10" && version != "BWFR11" && version != "BWFR12"
+                           && version != "BWFR13"))
+                        throw std::invalid_argument("Cannot read BWFR1, BWFR2, BWFR3, BWFR4, BWFR5, BWFR6, BWFR7, "
+                                                    "BWFR8, BWFR9, BWFR10, BWFR11, BWFR12 or BWFR13 front policy");
+                    beowulf::FrontPolicy policy;
+                    policy.useFinish = version == "BWFR9" || version == "BWFR10" || version == "BWFR11"
+                                       || version == "BWFR12" || version == "BWFR13";
+                    policy.useConstruction = version == "BWFR8" || policy.useFinish;
+                    if(policy.useFinish)
+                    {
+                        if(options.count("front-trials")
+                           || !(input >> policy.finishBonus >> policy.concentrate >> policy.conserve)
+                           || policy.finishBonus < -100000 || policy.finishBonus > 100000)
+                            throw std::invalid_argument("BWFR9 requires complete games and valid finish parameters");
+                    }
+                    if(version == "BWFR10"
+                       && (!(input >> policy.reservePeriods >> policy.coinCap >> policy.limitSurplus
+                             >> policy.mineLimit)
+                           || policy.reservePeriods > 60 || policy.coinCap > 20 || policy.mineLimit > 8))
+                        throw std::invalid_argument("Invalid BWFR10 production parameters");
+                    if((version == "BWFR11" || version == "BWFR12" || version == "BWFR13")
+                       && (!(input >> policy.jointStart >> policy.pairReserve >> policy.sampleWindow
+                             >> policy.protectCoal >> policy.reservePeriods)
+                           || policy.jointStart < 40000 || policy.jointStart > 1000000 || !policy.pairReserve
+                           || policy.reservePeriods > 60 || policy.pairReserve > 150 || !policy.sampleWindow
+                           || policy.sampleWindow > NUM_STAT_STEPS))
+                        throw std::invalid_argument("Invalid BWFR11 joint budget");
+                    if((version == "BWFR12" || version == "BWFR13")
+                       && (!(input >> policy.expansionCost >> policy.replacementReserve >> policy.minDeposit)
+                           || policy.expansionCost > 50 || policy.replacementReserve > 150 || !policy.minDeposit
+                           || policy.minDeposit > 100))
+                        throw std::invalid_argument("Invalid BWFR12 expansion parameters");
+                    if(version == "BWFR13"
+                       && (!(input >> policy.shortage >> policy.minRank >> policy.stoneFloor >> policy.maxLandLoss
+                             >> policy.allowNeutralEdge)
+                           || policy.shortage > 150 || policy.minRank > 4 || policy.stoneFloor > 100
+                           || policy.maxLandLoss > 200))
+                        throw std::invalid_argument("Invalid BWFR13 shortage settings");
+                    policy.useEconomy = version == "BWFR7" || policy.useConstruction;
+                    policy.multiTarget = version == "BWFR6" || policy.useEconomy;
+                    policy.sampleMultipleOnly = options.count("multi-target-trials") != 0;
+                    if(policy.sampleMultipleOnly && !policy.multiTarget)
+                        throw std::invalid_argument("Multiple-target trials require BWFR6, BWFR7 or BWFR8");
+                    policy.unified = version == "BWFR5" || policy.multiTarget;
+                    if(policy.unified)
+                    {
+                        if(options.count("front-trials") && !options.count("long-front-trials"))
+                            throw std::invalid_argument("Joint trials require --long-front-trials");
+                        for(auto& row : policy.jointWeights)
+                            for(unsigned i = 0; i < policy.inputSize(); ++i)
+                                if(!(input >> row[i]) || row[i] < -100000 || row[i] > 100000)
+                                    throw std::invalid_argument("Invalid joint weights");
+                    } else
+                        for(auto& row : policy.weights)
+                            for(int& value : row)
+                                if(!(input >> value) || value < -1000 || value > 1000)
+                                    throw std::invalid_argument("Invalid front policy weights");
+                    if(options.count("front-trials") && version != "BWFR2" && !policy.unified)
+                        throw std::invalid_argument("Front trials require BWFR2, BWFR5, BWFR6, BWFR7 or BWFR8");
+                    if(!policy.unified && version != "BWFR1")
+                    {
+                        policy.useRisk = true;
+                        for(auto& weight : policy.riskWeights)
+                            if(!(input >> weight) || weight < -100000 || weight > 100000)
+                                throw std::invalid_argument("Invalid BWFR2 risk weights");
+                        if(!(input >> policy.riskLimit) || policy.riskLimit < -100000 || policy.riskLimit > 100000)
+                            throw std::invalid_argument("Invalid BWFR2 risk threshold");
+                        if(!(input >> std::ws).eof() && (!(input >> policy.holdFrames) || policy.holdFrames > 3000))
+                            throw std::invalid_argument("Invalid BWFR2 hold duration");
+                    }
+                    if(version == "BWFR3" || version == "BWFR4")
+                    {
+                        policy.useValue = true;
+                        const auto size = version == "BWFR3" ? policy.legacySize : policy.valueWeights.size();
+                        for(unsigned i = 0; i < size; ++i)
+                        {
+                            auto& weight = policy.valueWeights[i];
+                            if(!(input >> weight) || weight < -100000 || weight > 100000)
+                                throw std::invalid_argument("Invalid front value weights");
+                        }
+                        if(version == "BWFR4" && policy.valueWeights[12])
+                            throw std::invalid_argument("BWFR4 requires zero manual value weight");
+                        if(!(input >> policy.threshold) || policy.threshold < -100000 || policy.threshold > 100000)
+                            throw std::invalid_argument("Invalid front value threshold");
+                    }
+                    if(!(input >> std::ws).eof())
+                        throw std::invalid_argument("Trailing front policy data");
+                    beowulfAI->setFrontPolicy(policy);
+                }
+                if(options["beowulf-bundled-campaign"].as<bool>())
+                {
+                    if(options.count("beowulf-recruitment-model") || options.count("beowulf-timber-model")
+                       || options.count("beowulf-attack-model") || options.count("beowulf-front-policy")
+                       || options.count("beowulf-garrison"))
+                        throw std::invalid_argument("Bundled campaign conflicts with custom policy weights");
+                    beowulfAI->applyBundledCampaign();
+                }
                 if(options.count("beowulf-attack-model")
                    && !beowulfAI->loadAttackModel(
                      RTTRCONFIG.expandPath(options["beowulf-attack-model"].as<std::string>())))
@@ -371,6 +673,8 @@ int main(int argc, char** argv)
         }
         game.setStatsInterval(options["stats-interval"].as<unsigned>());
         game.traceMilitaryDefense(options["trace-military-defense"].as<unsigned>());
+        if(options["trace-timber"].as<bool>())
+            game.traceTimber();
         if(options["trace-brewing"].as<bool>())
             game.traceBrewing();
         if(options["trace-recruitment"].as<bool>())
@@ -387,7 +691,13 @@ int main(int argc, char** argv)
             game.traceArmories();
 
         const unsigned maxGF = options["maxGF"].as<unsigned>();
-        game.run(maxGF);
+        if((options.count("long-front-trials") || options.count("multi-target-trials"))
+           && !options.count("front-trials"))
+            throw std::invalid_argument("Missing --front-trials output path");
+        game.run(maxGF,
+                 options.count("front-trials") ? bfs::absolute(options["front-trials"].as<std::string>(), launchDir) :
+                                                 bfs::path{},
+                 options.count("long-front-trials") != 0);
         const auto printTiming = [](const std::string& label, const HeadlessGame::FrameTiming& t) {
             bnw::cout << "  TIMING " << label << ": total " << static_cast<unsigned>(t.totalMs) << " ms, mean "
                       << (t.frames ? t.totalMs / t.frames : 0.) << " ms/GF, max " << t.maxMs

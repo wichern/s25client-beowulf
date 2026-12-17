@@ -35,7 +35,8 @@ public:
                  const boost::filesystem::path& luaPath = {});
     ~HeadlessGame();
 
-    void run(unsigned maxGF = std::numeric_limits<unsigned>::max());
+    void run(unsigned maxGF = std::numeric_limits<unsigned>::max(), const boost::filesystem::path& trials = {},
+             bool longTrials = false);
     void close();
 
     void recordReplay(const boost::filesystem::path& path, unsigned random_init);
@@ -56,6 +57,7 @@ public:
     void traceArmories();
     void traceArmoryCauses();
     void traceSupplyProducers();
+    void traceTimber() { traceTimber_ = true; }
     void traceBuildingRemoval();
     void traceMilitaryDefense(unsigned lastGf);
     void traceRecruitment();
@@ -149,9 +151,13 @@ private:
     std::vector<std::string> supplyProducerEvents_;
     Subscription subSupplyProducer_;
     void recordMiningStocks(unsigned gf);
+    std::string initialMiningStocks_;
     std::vector<std::string> miningStocks_;
     std::vector<std::string> miningOrderEvents_;
     Subscription subMiningOrders_;
+    void recordTimber(unsigned gf);
+    bool traceTimber_ = false;
+    std::vector<std::string> timber_;
     bool traceRegularSupply_ = false;
     void subscribeSupplyProducers();
     void recordBrewingStocks(unsigned gf);

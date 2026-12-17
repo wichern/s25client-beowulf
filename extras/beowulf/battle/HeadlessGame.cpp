@@ -12,12 +12,14 @@
 #include "RttrForeachPt.h"
 #include "Savegame.h"
 #include "Ware.h"
+#include "addons/const_addons.h"
 #include "ai/beowulf/Beowulf.h"
 #include "ai/beowulf/GameObserver.h"
 #include "buildings/nobBaseWarehouse.h"
 #include "buildings/nobMilitary.h"
 #include "buildings/nobUsual.h"
 #include "factories/AIFactory.h"
+#include "figures/nofFarmhand.h"
 #include "figures/nofPassiveSoldier.h"
 #include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
@@ -32,16 +34,24 @@
 #include "notifications/ToolWorkNote.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
+#include "nodeObjs/noTree.h"
 #include "gameTypes/MapInfo.h"
 #include "gameTypes/RoadPathDirection.h"
 #include "gameTypes/StatisticTypes.h"
 #include "gameData/BuildingConsts.h"
 #include "gameData/BuildingProperties.h"
 #include "gameData/GameConsts.h"
+#include "gameData/JobConsts.h"
 #include "gameData/MilitaryConsts.h"
 #include "s25util/colors.h"
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
+#include <set>
+#ifdef __linux__
+#    include <cerrno>
+#    include <sys/wait.h>
+#    include <unistd.h>
+#endif
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -100,7 +110,8 @@ HeadlessGame::HeadlessGame(const GlobalGameSettings& ggs, const bfs::path& map, 
 
     players_.clear();
     for(unsigned playerId = 0; playerId < world_.getNumPlayers(); ++playerId)
-        players_.push_back(AIFactory::create(world_.getPlayer(playerId).aiInfo, playerId, world_));
+        players_.push_back(
+          AIFactory::create(world_.getPlayer(playerId).aiInfo, playerId, world_, AIFactory::Profile::Training));
 
     world_.initAfterLoad();
     subBuildingNotes_ = world_.getNotifications().subscribe<BuildingNote>([this](const BuildingNote& note) {
@@ -213,6 +224,7 @@ void HeadlessGame::traceBuildingRemoval()
               << ",\"player\":" << static_cast<unsigned>(b.getPlayer())
               << ",\"type\":" << static_cast<unsigned>(b.getBuildingType()) << ",\"x\":" << pos.x << ",\"y\":" << pos.y
               << ",\"completed\":" << (b.getType() == NodalObjectType::Building ? "true" : "false");
+          out << ",\"importance\":" << beowulf::FrontPolicy::importance(b.getBuildingType());
           if(note.actor)
               out << ",\"actor\":" << *note.actor;
           if(note.territoryTrigger)
@@ -250,6 +262,45 @@ void writeMilitaryState(std::ostream& out, const nobMilitary& b)
         << ",\"aggressors\":" << b.getAggressors().size() << ",\"radius\":" << b.getMilitaryRadius();
 }
 
+void writeSourceRisk(std::ostream& out, const GameWorldBase& world, const AIInterface& ai,
+                     const MilitaryDefenseNote& note)
+{
+    // Each event precedes one departure. The last event per source and frame describes the remaining garrison.
+    const auto& source = static_cast<const nobMilitary&>(*note.source);
+    const auto x =
+      beowulf::Beowulf::sourceRisk(world, ai, source, note.target.getPos(), 1, HITPOINTS[note.soldier->getRank()]);
+    out << ",\"source_id\":" << source.getObjId() << ",\"source_risk\":[";
+    for(unsigned i = 0; i < x.size(); ++i)
+        out << (i ? "," : "") << x[i];
+    out << ']';
+}
+
+void writeAttackContext(std::ostream& out, const GameWorld& world, const nobMilitary& b, unsigned attackerId)
+{
+    // Published before the first soldier leaves. Match the land attack's strongest-first pool.
+    std::array<unsigned, NUM_SOLDIER_RANKS> available{};
+    for(const auto* source : world.lookForMilitaryBuildings(b.getPos(), 3))
+    {
+        if(source->getPlayer() != attackerId || !BuildingProperties::isMilitary(source->getBuildingType()))
+            continue;
+        for(const auto* soldier : static_cast<const nobMilitary*>(source)->getSoldiersForAttack(b.getPos()))
+            ++available[soldier->getRank()];
+    }
+    const auto& attacker = world.getPlayer(attackerId);
+    const auto visibleGold = [](const GamePlayer& player) {
+        const auto& stat = player.getStatistic(StatisticTime::T15Minutes);
+        return stat.data[StatisticType::Gold][stat.currentIndex];
+    };
+    out << ",\"available_land_ranks\":[";
+    for(unsigned i = 0; i < available.size(); ++i)
+        out << (i ? "," : "") << available[i];
+    out << "],\"attacker_gold\":" << visibleGold(attacker) << ",\"target_gold\":";
+    if(world.getGGS().getSelection(AddonId::STATISTICS_VISIBILITY) == 0)
+        out << visibleGold(world.getPlayer(b.getPlayer()));
+    else
+        out << "null";
+}
+
 } // namespace
 
 void HeadlessGame::traceMilitaryDefense(unsigned lastGf)
@@ -281,6 +332,10 @@ void HeadlessGame::traceMilitaryDefense(unsigned lastGf)
               out << ",\"source\":[" << source.x << ',' << source.y
                   << "],\"source_distance\":" << world_.calcDistance(b.getPos(), source);
           }
+          if((start || std::string_view(note.event) == "attack_join") && note.attacker && note.source && note.soldier)
+              writeSourceRisk(out, world_, players_[*note.attacker]->getAIInterface(), note);
+          if(start && note.attacker)
+              writeAttackContext(out, world_, b, *note.attacker);
           if(start || capture)
           {
               const auto& owner = world_.getPlayer(b.getPlayer());
@@ -499,6 +554,63 @@ void HeadlessGame::traceBrewing()
     subscribeSupplyProducers();
 }
 
+void HeadlessGame::recordTimber(unsigned gf)
+{
+    using B = BuildingType;
+    const unsigned radius = nofFarmhand::getWorkRadius(world_.getGGS(), Job::Woodcutter);
+    for(unsigned id = 0; id < world_.getNumPlayers(); ++id)
+    {
+        const auto& player = world_.getPlayer(id);
+        const auto& buildings = player.getBuildingRegister();
+        unsigned wood = 0, boards = 0, empty = 0, logs = 0;
+        for(const auto* store : buildings.getStorehouses())
+        {
+            wood += store->getNumRealWares(GoodType::Wood);
+            boards += store->getNumRealWares(GoodType::Boards);
+        }
+        std::set<unsigned> trees;
+        for(const auto* cutter : buildings.getBuildings(B::Woodcutter))
+        {
+            bool found = false;
+            for(const auto pt : world_.getPointsInRadius(cutter->getPos(), radius))
+            {
+                const auto* obj = world_.getNO(pt);
+                if(obj->getType() != NodalObjectType::Tree)
+                    continue;
+                const auto* tree = static_cast<const noTree*>(obj);
+                if(tree->isFullyGrown() && tree->producesWood())
+                {
+                    trees.insert(world_.getIdx(pt));
+                    found = true;
+                }
+            }
+            empty += !found;
+        }
+        for(const auto* mill : buildings.getBuildings(B::Sawmill))
+            logs += mill->getNumWares(0);
+        std::ostringstream out;
+        out << "{\"gf\":" << gf << ",\"player\":" << id << ",\"stored_wood\":" << wood
+            << ",\"stored_boards\":" << boards << ",\"boards\":" << player.getInventory()[GoodType::Boards]
+            << ",\"wood\":" << player.getInventory()[GoodType::Wood] << ",\"mill_input\":" << logs
+            << ",\"trees\":" << trees.size() << ",\"empty_cutters\":" << empty
+            << ",\"sites\":" << buildings.getBuildingSites().size();
+        const auto counts = buildings.getBuildingNums();
+        const auto record = [&](B type, const char* name) {
+            unsigned active = 0;
+            for(const auto* b : buildings.getBuildings(type))
+                active += b->hasWorker() && !b->isProductionDisabled();
+            out << ",\"" << name << "\":[" << buildings.getBuildings(type).size() << ',' << active << ','
+                << unsigned(counts.buildingSites[type]) << ']';
+        };
+        record(B::Forester, "foresters");
+        record(B::Woodcutter, "cutters");
+        record(B::Sawmill, "mills");
+        record(B::Mint, "mints");
+        out << '}';
+        timber_.push_back(out.str());
+    }
+}
+
 void HeadlessGame::recordMiningStocks(unsigned gf)
 {
     struct Deposits
@@ -506,13 +618,11 @@ void HeadlessGame::recordMiningStocks(unsigned gf)
         unsigned ore = 0;
         unsigned coal = 0;
     };
-    std::vector<Deposits> deposits(world_.getNumPlayers());
+    std::vector<Deposits> deposits(world_.getNumPlayers() + 1);
     RTTR_FOREACH_PT(MapPoint, world_.getSize())
     {
         const auto& node = world_.getNode(pt);
-        if(!node.owner)
-            continue;
-        auto& remaining = deposits.at(node.owner - 1);
+        auto& remaining = deposits.at(node.owner);
         if(node.resources.getType() == ResourceType::Iron)
             remaining.ore += node.resources.getAmount();
         else if(node.resources.getType() == ResourceType::Coal)
@@ -520,17 +630,83 @@ void HeadlessGame::recordMiningStocks(unsigned gf)
     }
 
     std::ostringstream out;
-    out << "{\"gf\":" << gf << ",\"players\":[";
+    out << "{\"gf\":" << gf << ",\"neutral_ore\":" << deposits[0].ore << ",\"neutral_coal\":" << deposits[0].coal
+        << ",\"players\":[";
     for(unsigned id = 0; id < world_.getNumPlayers(); ++id)
     {
         const auto& inv = world_.getPlayer(id).getInventory();
-        out << (id ? ",{" : "{") << "\"ore_ground\":" << deposits[id].ore << ",\"coal_ground\":" << deposits[id].coal
-            << ",\"ore\":" << inv[GoodType::IronOre] << ",\"coal\":" << inv[GoodType::Coal]
-            << ",\"fish\":" << inv[GoodType::Fish] << ",\"bread\":" << inv[GoodType::Bread]
-            << ",\"meat\":" << inv[GoodType::Meat] << '}';
+        const auto& buildings = world_.getPlayer(id).getBuildingRegister();
+        unsigned far = 0, occupied = 0, high = 0, total = 0;
+        for(const auto* b : buildings.getMilitaryBuildings())
+        {
+            total += b->getNumTroops();
+            if(b->getFrontierDistance() != FrontierDistance::Far || !b->getNumTroops())
+                continue;
+            ++occupied;
+            far += b->getNumTroops();
+            for(const auto& soldier : b->getTroops())
+                high += soldier.getRank() >= 3;
+        }
+        // Include deposits across the border, just like nofMiner. Count each tile once.
+        const auto inReach = [&](ResourceType resource, BuildingType type) {
+            unsigned active = 0, potential = 0;
+            const auto& mines = buildings.getBuildings(type);
+            RTTR_FOREACH_PT(MapPoint, world_.getSize())
+            {
+                const auto res = world_.getNode(pt).resources;
+                if(!res.has(resource))
+                    continue;
+                if(std::any_of(mines.begin(), mines.end(),
+                               [&](const auto* b) { return world_.calcDistance(pt, b->getPos()) <= MINER_RADIUS; }))
+                    active += res.getAmount();
+                else if(world_.checkPointsInRadius(
+                          pt, MINER_RADIUS,
+                          [&](MapPoint pos, unsigned) { return world_.getBQ(pos, id) == BuildingQuality::Mine; }, true))
+                    potential += res.getAmount();
+            }
+            return std::pair{active, potential};
+        };
+        unsigned storedCoal = 0, storedOre = 0, storedStones = 0, smelterCoal = 0, smelterOre = 0, ready = 0;
+        for(const auto* store : buildings.getStorehouses())
+        {
+            storedCoal += store->getNumRealWares(GoodType::Coal);
+            storedOre += store->getNumRealWares(GoodType::IronOre);
+            storedStones += store->getNumRealWares(GoodType::Stones);
+        }
+        for(const auto* smelter : buildings.getBuildings(BuildingType::Ironsmelter))
+        {
+            smelterOre += smelter->getNumWares(0);
+            smelterCoal += smelter->getNumWares(1);
+            ready += smelter->getNumWares(0) && smelter->getNumWares(1) && smelter->hasWorker()
+                     && !smelter->isProductionDisabled();
+        }
+        const auto inputs = [&](BuildingType type, unsigned slot) {
+            unsigned sum = 0;
+            for(const auto* b : buildings.getBuildings(type))
+                sum += b->getNumWares(slot);
+            return sum;
+        };
+        const auto coal = inReach(ResourceType::Coal, BuildingType::CoalMine);
+        const auto ore = inReach(ResourceType::Iron, BuildingType::IronMine);
+        out << (id ? ",{" : "{") << "\"ore_ground\":" << deposits[id + 1].ore
+            << ",\"mint_coal\":" << inputs(BuildingType::Mint, 1)
+            << ",\"armory_coal\":" << inputs(BuildingType::Armory, 1)
+            << ",\"catapult_stones\":" << inputs(BuildingType::Catapult, 0) << ",\"stored_coal\":" << storedCoal
+            << ",\"stored_ore\":" << storedOre << ",\"stored_stones\":" << storedStones
+            << ",\"smelter_coal\":" << smelterCoal << ",\"smelter_ore\":" << smelterOre
+            << ",\"ready_smelters\":" << ready << ",\"coal_ground\":" << deposits[id + 1].coal
+            << ",\"mine_coal\":" << coal.first << ",\"site_coal\":" << coal.second << ",\"mine_ore\":" << ore.first
+            << ",\"site_ore\":" << ore.second << ",\"garrison\":" << total << ",\"far\":" << far
+            << ",\"far_buildings\":" << occupied << ",\"far_high\":" << high << ",\"stones\":" << inv[GoodType::Stones]
+            << ",\"iron\":" << inv[GoodType::Iron] << ",\"ore\":" << inv[GoodType::IronOre]
+            << ",\"coal\":" << inv[GoodType::Coal] << ",\"fish\":" << inv[GoodType::Fish]
+            << ",\"bread\":" << inv[GoodType::Bread] << ",\"meat\":" << inv[GoodType::Meat] << '}';
     }
     out << "]}";
-    miningStocks_.push_back(out.str());
+    if(!gf)
+        initialMiningStocks_ = out.str();
+    else
+        miningStocks_.push_back(out.str());
 }
 
 void HeadlessGame::recordBrewingStocks(unsigned gf)
@@ -689,7 +865,7 @@ void HeadlessGame::recordArmoryEvent(unsigned player, MapPoint pos, const char* 
     armoryEvents_.push_back({em_.getCurrentGF(), player, pos, event, ware, inputsReady});
 }
 
-void HeadlessGame::run(unsigned maxGF)
+void HeadlessGame::run(unsigned maxGF, const bfs::path& trials, bool longTrials)
 {
     AsyncChecksum checksum;
     gameStartTime_ = std::chrono::steady_clock::now();
@@ -698,7 +874,123 @@ void HeadlessGame::run(unsigned maxGF)
 
     game_.start(false);
 
-    while(em_.getCurrentGF() < maxGF && !game_.isGameFinished())
+    // A branch inherits the entire AI, outstanding commands, simulation and RNG state.
+    // Only the single-threaded Linux trainer forks. Child games never write the parent's replay or result.
+    unsigned branchEnd = 0;
+#ifdef __linux__
+    beowulf::Beowulf* learner = nullptr;
+    std::ostringstream row;
+    Subscription removals, captures, recruitment;
+    bool constructionTrial = false;
+    unsigned completed = 0, sites = 0, otherCompleted = 0, recruits = 0;
+    unsigned boardsProduced = 0, stonesProduced = 0;
+    std::array<int, 2> production{}, conquered{}, lost{};
+    std::array<int, beowulf::FrontPolicy::types> removed{};
+    unsigned lastIndex = 0;
+    int destruction = 0, direct = 0;
+    MapPoint goal = MapPoint::invalid();
+    if(!trials.empty())
+    {
+        if(players_.size() != 2 || replay_.isRecording() || !luaPath_.empty() || bfs::exists(trials))
+            throw std::invalid_argument("Front trials require 1v1, no Lua or replay, and a new output file");
+        for(auto& ai : players_)
+            if(auto* candidate = dynamic_cast<beowulf::Beowulf*>(ai.get()))
+            {
+                if(learner || !candidate->getFrontStats())
+                    throw std::invalid_argument("Front trials require one Beowulf with a front policy");
+                learner = candidate;
+            }
+        if(!learner || !bnw::ofstream(trials))
+            throw std::invalid_argument("Cannot start front trials");
+        recruitment = world_.getNotifications().subscribe<RecruitmentNote>([&](const RecruitmentNote& note) noexcept {
+            if(branchEnd && constructionTrial && note.player == learner->getPlayerId())
+                recruits += note.count;
+        });
+        captures = world_.getNotifications().subscribe<BuildingNote>([&](const BuildingNote& note) noexcept {
+            if(branchEnd && constructionTrial && note.player == learner->getPlayerId())
+            {
+                if(note.bld == BuildingType::Catapult)
+                {
+                    sites += note.type == BuildingNote::BuildingSiteAdded;
+                    completed += note.type == BuildingNote::Constructed;
+                } else if(note.type == BuildingNote::Constructed && BuildingProperties::isUsual(note.bld))
+                    ++otherCompleted;
+            }
+            // Captured also fires on first occupation. Require a real ownership change.
+            if(branchEnd && note.type == BuildingNote::Lost)
+            {
+                const auto* obj = world_.getNO(note.pos);
+                if(obj && obj->getGOT() == GO_Type::NobMilitary
+                   && static_cast<const nobMilitary*>(obj)->getPlayer() != note.player)
+                    ++conquered[1 - note.player];
+            }
+        });
+        removals =
+          world_.getNotifications().subscribe<BuildingRemovalNote>([&](const BuildingRemovalNote& note) noexcept {
+              if(!branchEnd || note.building.getType() != NodalObjectType::Building)
+                  return;
+              const std::string_view cause(note.cause);
+              if(cause != "territory_capture" && cause != "attacker_razed")
+                  return;
+              const int points = beowulf::FrontPolicy::importance(note.building.getBuildingType());
+              ++lost[note.building.getPlayer()];
+              removed[static_cast<unsigned>(note.building.getBuildingType())] +=
+                note.building.getPlayer() == learner->getPlayerId() ? -1 : 1;
+              destruction += note.building.getPlayer() == learner->getPlayerId() ? -points : points;
+              const auto trigger = note.territoryTrigger ? note.territoryTrigger->getPos() : note.building.getPos();
+              if(trigger == goal && note.building.getPlayer() != learner->getPlayerId())
+                  direct += points;
+          });
+        learner->setFrontTrials([&](unsigned gf, MapPoint pos, const std::vector<int>& x, unsigned mask) {
+            const bool measureConstruction = longTrials && x.size() == beowulf::FrontPolicy::JointFeatures{}.size();
+            const unsigned horizon = measureConstruction ? 40000 : (longTrials ? 20000 : 4000);
+            if(branchEnd || maxGF - gf < horizon)
+                return 0;
+            std::vector<int> decisions;
+            if(mask)
+            {
+                for(unsigned i = 0; i < beowulf::FrontPolicy::JointCount; ++i)
+                    if(mask & (1u << i))
+                        decisions.push_back(int(i) + 1);
+            } else
+                decisions = {1, -1};
+            for(int decision : decisions)
+            {
+                const auto pid = fork();
+                if(pid < 0)
+                    throw std::runtime_error("Could not fork front trial");
+                if(pid == 0)
+                {
+                    constructionTrial = measureConstruction;
+                    branchEnd = gf + horizon;
+                    goal = pos;
+                    lastIndex = world_.getPlayer(0).getStatistic(StatisticTime::T15Minutes).currentIndex;
+                    row << gf << ' ' << pos.x << ' ' << pos.y << ' ' << decision;
+                    if(mask)
+                        row << ' ' << mask;
+                    for(unsigned i = 0; i < (longTrials ? x.size() : beowulf::FrontPolicy::legacySize); ++i)
+                        row << ' ' << x[i];
+                    return decision;
+                }
+                int status = 0;
+                pid_t child;
+                do
+                    child = waitpid(pid, &status, 0);
+                while(child < 0 && errno == EINTR);
+                if(child != pid || !WIFEXITED(status) || WEXITSTATUS(status))
+                    throw std::runtime_error("Incomplete front trial");
+            }
+            return 0;
+        });
+    }
+#else
+    if(longTrials || !trials.empty())
+        throw std::invalid_argument("Front trial generation requires Linux");
+#endif
+
+    if(traceRegularSupply_ && !em_.getCurrentGF())
+        recordMiningStocks(0);
+    while(em_.getCurrentGF() < (branchEnd ? branchEnd : maxGF) && !game_.isGameFinished())
     {
         // In the actual game, the network frame intervall is based on ping (highest_ping < NFW-length < 20*gf_length).
         bool isnfw = em_.getCurrentGF() % 20 == 0;
@@ -734,6 +1026,28 @@ void HeadlessGame::run(unsigned maxGF)
 
         const auto tGame = std::chrono::steady_clock::now();
         game_.runGF();
+#ifdef __linux__
+        // Sum completed production buckets before the circular statistics buffer wraps.
+        if(branchEnd && longTrials)
+        {
+            const auto idx = world_.getPlayer(0).getStatistic(StatisticTime::T15Minutes).currentIndex;
+            if(idx != lastIndex)
+            {
+                lastIndex = idx;
+                if(constructionTrial)
+                {
+                    const auto& goods =
+                      world_.getPlayer(learner->getPlayerId()).getStatistic(StatisticTime::T15Minutes).merchandiseData;
+                    boardsProduced += goods[1][idx];
+                    stonesProduced += goods[2][idx];
+                }
+                for(unsigned i = 0; i < 2; ++i)
+                    for(unsigned j = 0; j < NUM_STAT_MERCHANDISE_TYPES; ++j)
+                        production[i] +=
+                          world_.getPlayer(i).getStatistic(StatisticTime::T15Minutes).merchandiseData[j][idx];
+            }
+        }
+#endif
         gameTiming_.add(std::chrono::steady_clock::now() - tGame);
 
         updateStats(em_.getCurrentGF());
@@ -744,18 +1058,57 @@ void HeadlessGame::run(unsigned maxGF)
             recordRecruitmentStocks(gf);
         if(subBreweryOrders_ && gf % 1000 == 0)
             recordBrewingStocks(gf);
+        if(traceTimber_ && gf % 1000 == 0)
+            recordTimber(gf);
         if(traceRegularSupply_ && gf % 5000 == 0)
             recordMiningStocks(gf);
 
         if(replay_.isRecording())
             replay_.updateLastGF(em_.getCurrentGF());
 
-        if(std::chrono::steady_clock::now() > nextReport)
+        if(!branchEnd && std::chrono::steady_clock::now() > nextReport)
         {
             nextReport += kProgressReportInterval;
             printState();
         }
     }
+#ifdef __linux__
+    if(branchEnd)
+    {
+        const auto seat = learner->getPlayerId();
+        const auto difference = [&](StatisticType type) {
+            return int(world_.getPlayer(seat).getStatisticCurrentValue(type))
+                   - int(world_.getPlayer(1 - seat).getStatisticCurrentValue(type));
+        };
+        const int land = difference(StatisticType::Country);
+        const int win = game_.isGameFinished() ? (land > 0) - (land < 0) : 0;
+        bnw::ofstream out(trials, std::ios::app);
+        out << row.str() << ' ' << em_.getCurrentGF() << ' ' << win << ' ' << land << ' '
+            << difference(StatisticType::Military) << ' ' << difference(StatisticType::Buildings) << ' ' << destruction
+            << ' ' << direct;
+        if(longTrials)
+        {
+            for(unsigned id : {unsigned(seat), 1u - seat})
+                out << ' ' << production[id] << ' '
+                    << world_.getPlayer(id).getStatisticCurrentValue(StatisticType::Vanquished) << ' ' << conquered[id]
+                    << ' ' << lost[id];
+            for(int count : removed)
+                out << ' ' << count;
+            if(constructionTrial)
+            {
+                const auto& stock = world_.getPlayer(seat).getInventory();
+                out << ' ' << sites << ' ' << completed << ' ' << otherCompleted << ' ' << recruits << ' '
+                    << stock[GoodType::Boards] << ' ' << stock[GoodType::Stones] << ' ' << boardsProduced << ' '
+                    << stonesProduced;
+            }
+        }
+        out << std::endl;
+        out.close();
+        _exit(out ? 0 : 1);
+    }
+    if(learner)
+        learner->setFrontTrials({});
+#endif
     printState();
 }
 
@@ -1007,6 +1360,56 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
             << playerDetailsJson(player);
         if(const auto* beowulfAI = dynamic_cast<const beowulf::Beowulf*>(players_[i].get()))
         {
+            if(traceTimber_)
+                out << ", \"unstaffed_orders\":" << beowulfAI->unstaffedOrders()
+                    << ", \"dry_orders\":" << beowulfAI->dryOrders();
+            if(traceRegularSupply_)
+                out << ", \"deposit_orders\":" << beowulfAI->depositOrders()
+                    << ", \"claimed_sites\":" << beowulfAI->claimedSites()
+                    << ", \"targeted_mines\":" << beowulfAI->targetedMines();
+            if(traceRegularSupply_)
+            {
+                out << R"(, "expansion_decisions":[)";
+                bool first = true;
+                for(const auto& d : beowulfAI->expansionDecisions())
+                {
+                    out << (first ? "[" : ",[") << d.gf << "," << d.mine.x << "," << d.mine.y << "," << int(d.accepted);
+                    for(int x : d.features)
+                        out << "," << x;
+                    if(beowulfAI->usesLocalWeights())
+                        for(int x : d.local)
+                            out << "," << x;
+                    out << "]";
+                    first = false;
+                }
+                out << "]";
+            }
+            if(const auto* f = beowulfAI->getFrontStats())
+            {
+                using F = beowulf::FrontPolicy;
+                out << ", \"front_policy\": {\"attack\":" << f->decisions[F::Attack]
+                    << ",\"reinforce\":" << f->decisions[F::Reinforce] << ",\"catapult\":" << f->decisions[F::Catapult]
+                    << ",\"wait\":" << f->decisions[F::Wait] << ",\"catapult_sites\":" << f->sites
+                    << ",\"catapults_completed\":" << f->completed << ",\"reduced\":" << f->reduced
+                    << ",\"deferred\":" << f->deferred << ",\"evaluated\":" << f->evaluated
+                    << ",\"declined\":" << f->declined << ",\"valuable\":" << f->valuable
+                    << ",\"multi_target\":" << f->multi << ",\"switched\":" << f->switched
+                    << ",\"windows\":" << f->windows << ",\"stalled\":" << f->stalled << ",\"dry\":" << f->dry
+                    << ",\"no_contact\":" << f->noContact << ",\"no_choice\":" << f->noChoice
+                    << ",\"eligible\":" << f->eligible << ",\"resource_sites\":" << f->redirected
+                    << ",\"planned_mines\":" << f->minesStarted << ",\"ready_mines\":" << f->minesReady
+                    << ",\"overlap_mines\":" << f->overlapping << ",\"scarce_checks\":" << f->scarceChecks
+                    << ",\"rank_filtered\":" << f->limited << ",\"retired\":" << f->retired << ",\"aimed\":" << f->aimed
+                    << "}";
+            }
+            if(const auto* g = beowulfAI->getGarrisonStats())
+                out << ", \"garrison\": {\"samples\":" << g->samples << ",\"near\":" << g->near
+                    << ",\"single\":" << g->single << ",\"spare\":" << g->spare << ",\"visible\":" << g->visible
+                    << ",\"attacked\":" << g->attacked << ",\"understaffed\":" << g->understaffed
+                    << ",\"unavailable\":" << g->unavailable << ",\"contact\":" << g->contact
+                    << ",\"stalled\":" << g->stalled << ",\"stalled_with_reserves\":" << g->stalledWithReserves
+                    << ",\"stalled_with_inland_surplus\":" << g->stalledWithInlandSurplus << ",\"ready\":" << g->ready
+                    << ",\"restricted\":" << g->restricted << "}";
             if(const auto selections = beowulfAI->getProtectedMineSelections())
                 out << ", \"protected_mine_selections\": " << selections;
         }
@@ -1076,9 +1479,12 @@ void HeadlessGame::writeResultJson(const bfs::path& path, unsigned maxGF) const
             out << (i ? "," : "") << jsonArray(uncoveredToolJobs_[i]);
         out << "]";
     }
+    if(traceTimber_)
+        out << ",\n  \"timber\":" << jsonArray(timber_);
     if(traceRegularSupply_)
         out << ",\n  \"supply_producer_events\":" << jsonArray(supplyProducerEvents_)
             << ",\n  \"mining_order_events\":" << jsonArray(miningOrderEvents_)
+            << ",\n  \"initial_mining_stocks\":" << (initialMiningStocks_.empty() ? "null" : initialMiningStocks_)
             << ",\n  \"mining_stocks\":" << jsonArray(miningStocks_);
     if(subBreweryOrders_)
         out << ",\n  \"brewing_events\":" << jsonArray(brewingEvents_)

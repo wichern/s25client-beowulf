@@ -50,7 +50,8 @@ bool ModelAttack::load(const boost::filesystem::path& file)
     return true;
 }
 
-std::vector<ModelAttack::Option> ModelAttack::gatherOptions(const GameWorld& world, const AIInterface& aii)
+std::vector<ModelAttack::Option> ModelAttack::gatherOptions(const GameWorld& world, const AIInterface& aii,
+                                                            bool includeBlocked)
 {
     // Targets as in AIPlayerJH::tryToAttack, but searched from every own frontier building (AIJH checks a
     // random subset of at most 40) and without its shuffling.
@@ -98,15 +99,17 @@ std::vector<ModelAttack::Option> ModelAttack::gatherOptions(const GameWorld& wor
             opt.attackersStrength += myMil.getSoldiersStrengthForAttack(opt.pos, newAttackers);
             opt.attackers += newAttackers;
         }
-        if(opt.attackers == 0)
+        if(!includeBlocked && opt.attackers == 0)
             continue;
         defenders(*opt.target, opt.defenders, opt.defendersStrength);
         const bool isMilitary = opt.target->getGOT() == GO_Type::NobMilitary;
         // Mask: no attack on an occupied warehouse with less strength than its defenders.
-        if(!isMilitary && opt.defenders > 0 && opt.attackersStrength <= opt.defendersStrength)
+        if(!includeBlocked && !isMilitary && opt.defenders > 0 && opt.attackersStrength <= opt.defendersStrength)
             continue;
         // AIJH (level Hard) attacks a military building only with more strength than its troops.
-        opt.worthwhile = !isMilitary || (opt.defenders > 0 && opt.attackersStrength > opt.defendersStrength);
+        opt.worthwhile = opt.attackers
+                         && (isMilitary ? opt.defenders > 0 && opt.attackersStrength > opt.defendersStrength :
+                                          !opt.defenders || opt.attackersStrength > opt.defendersStrength);
         allowed.push_back(opt);
     }
     std::stable_sort(allowed.begin(), allowed.end(),

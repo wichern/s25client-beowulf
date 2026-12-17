@@ -71,6 +71,8 @@ public:
     virtual bool allowsBuildingAt(BuildingType /*type*/, MapPoint /*pos*/) { return true; }
     /// A building site of `type` at `pt` was ordered.
     virtual void onConstructionOrdered(BuildingType /*type*/, MapPoint /*pt*/) {}
+    /// Allow a second destination while a dedicated upgrade building exists.
+    virtual bool wantsAdditionalCoins(const nobMilitary&) const { return false; }
     /// Whether to attack `target` with `attackersCount` available soldiers of total strength `attackersStrength`
     /// (sum of HITPOINTS). Default: AIJH's rule (on Hard, only occupied military buildings weaker than that).
     virtual bool isAttackWorthwhile(const nobBaseMilitary& target, unsigned attackersCount,
@@ -151,7 +153,8 @@ public:
     // now used to init farm space around farms ... lazy legacy
     void initStoreAndMilitarylists();
     // set default start values for the ai for distribution
-    void initDistribution();
+    void initDistribution(unsigned tools = 10, unsigned smelting = 10, unsigned mint = 10, unsigned goldFood = 10,
+                          unsigned graniteFood = 10);
     // returns true if we can get to the startflag in <maxlen without turning back
     bool isFlagPartofCircle(const noFlag& startFlag, unsigned maxlen, const noFlag& curFlag,
                             helpers::OptionalEnum<Direction> excludeDir, std::vector<const noFlag*> oldFlags);

@@ -116,6 +116,121 @@ def supply_milestone_rewards(metrics: np.ndarray, frames: np.ndarray, scale: flo
     return rewards
 
 
+def sustained_supply_rewards(metrics, opponent, frames, record, horizon, scale):
+    """Columns: mine deliveries, output, recruits, promotions, early chains, military lead."""
+    rewards = np.zeros((len(frames) - 1, 6), dtype=np.float64)
+    window = 10_000
+    # Fixed horizon keeps the reward per window independent of the time of defeat/victory.
+    ends = np.arange(window, frames[-1] + 1, window)
+    idx = np.searchsorted(frames, ends)
+    samples = np.r_[0, idx]
+    weight = window / horizon
+
+    def total(name):
+        return metrics[:, METRIC_NAMES.index(name)] - metrics[0, METRIC_NAMES.index(name)]
+
+    def events(times):
+        counts = np.searchsorted(times, frames, side="right")
+        return counts - counts[0]
+
+    coal, ore, iron = (total(k) for k in ("mined_coal", "mined_iron_ore", "produced_iron"))
+    recruits, promotions = events(record.recruit_frames), events(record.promotion_frames)
+    food = events(record.mine_food_frames)
+
+    def rate(series, target):
+        return np.clip(np.diff(series[samples]) / target, 0, 1)
+
+    def pay(column, values):
+        # Sparse decisions can span several windows.
+        np.add.at(rewards[:, column], idx - 1, weight * values)
+
+    pay(0, 0.30 * np.minimum(rate(food, 6), rate(coal + ore, 6)))
+    pay(1, 0.15 * (rate(coal, 8) + rate(ore, 4) + rate(iron, 4)))
+    pay(2, 0.40 * rate(recruits, 3))
+    pay(3, 0.30 * rate(promotions, 5))
+    m = METRIC_NAMES.index("military")
+    own, other = metrics[idx, m], opponent[idx, m]
+    pay(5, (ends >= 50_000) * (own - other) / (own + other + 20))
+
+    forging = (coal > 0) & (ore > 0) & (iron > 0)
+    recruiting = forging & (total("produced_weapons") >= 2) & (total("produced_beer") > 0) & (recruits > 0)
+    upgrading = (total("mined_gold_ore") > 0) & (total("produced_coins") > 0) & (promotions > 0)
+    for chain, bonus in ((recruiting, 0.40), (upgrading, 0.20)):
+        hits = np.flatnonzero(chain & (frames < 100_000))
+        if hits.size:
+            first = hits[0]
+            rewards[first - 1, 4] += bonus * (1 - frames[first] / 100_000)
+    return rewards * scale
+
+
+def opening_examples(steps):
+    """One auxiliary target per missing type, without forcing any rollout action."""
+    from .feature_names import ALL_BUILDING_TYPES, build_order_names
+
+    names = build_order_names(7)
+    missing = {
+        ALL_BUILDING_TYPES.index(name): (names.index(f"building_count[{name}]"),
+                                         names.index(f"building_site_count[{name}]"))
+        for name in ("Ironsmelter", "CoalMine", "IronMine")
+    }
+    for step in steps:
+        if step.gf > 20_000 or not missing:
+            break
+        if step.kind != 0 or step.gf < 6_000 or step.action == NUM_BUILDORDER_CLASSES - 1:
+            continue
+        if len(step.policy_global) != len(names):
+            raise ValueError("Opening examples require feature version 7")
+        for action, (count, site) in list(missing.items()):
+            if step.policy_global[count] or step.policy_global[site]:
+                del missing[action]
+            elif step.action_mask[action]:
+                yield step.policy_global, step.action_mask, action
+                del missing[action]
+                break
+
+
+def conversion_rewards(metrics, opponent, frames, record, horizon):
+    """Reward an early smelter, throughput, recruitment and subsequent territory gains."""
+    rewards = np.zeros(len(frames) - 1)
+
+    def total(name):
+        values = metrics[:, METRIC_NAMES.index(name)]
+        return values - values[0]
+
+    iron = total("produced_iron")
+    for amount, deadline, bonus in ((1, 35_000, 0.65), (6, 50_000, 0.35)):
+        hit = np.flatnonzero((iron >= amount) & (frames < deadline))
+        if hit.size:
+            i = hit[0]
+            rewards[i - 1] += bonus * (1 - frames[i] / deadline)
+
+    # Overlapping windows allow for transit and processing between buildings.
+    ends = np.arange(20_000, frames[-1] + 1, 10_000)
+    end = np.searchsorted(frames, ends)
+    start = np.searchsorted(frames, ends - 20_000)
+
+    def flow(series, target):
+        return np.clip((series[end] - series[start]) / target, 0, 1)
+
+    smelted = flow(iron, 10)
+    forged = np.minimum(smelted, flow(total("produced_weapons"), 6))
+    recruits = np.searchsorted(record.recruit_frames, frames, side="right")
+    recruited = np.minimum(forged, flow(recruits, 3))
+    # No separate mining bonus. An unproductive interval after startup costs points
+    # even if a player never starts mining, so withholding inputs cannot help.
+    stalled = (ends >= 40_000) & (smelted == 0)
+    throughput = 0.5 * smelted + 0.4 * forged + 0.6 * recruited - 0.5 * stalled
+    np.add.at(rewards, end - 1, throughput * 10_000 / horizon)
+
+    # Count each change once. Losses of territory also count after production stalls.
+    country = METRIC_NAMES.index("country")
+    own, other = metrics[:, country], opponent[:, country]
+    share = own / np.maximum(1, own + other)
+    active = (iron > 0) & (total("produced_weapons") >= 2) & (recruits > recruits[0])
+    rewards += 2 * np.diff(share) * active[:-1]
+    return rewards
+
+
 def shaped_reward(prev_phi: float, metrics: np.ndarray, gf: int, terminal_reward: float,
                   norm_stats: NormStats, weight_vec: np.ndarray, discount: float,
                   terminal_coef: float, phi_extra: float = 0.0) -> Tuple[float, float]:
@@ -179,6 +294,7 @@ class EpisodeResult:
     opponent_final_phi: float = 0.0
     attacks: int = 0  # attacks Beowulf launched (attack decisions other than wait)
     supply_bonus: float = 0.0
+    sustained_components: tuple = (0.0,) * 6
     usable_land: int = 0  # owned land without water at the end (beowulf actor only)
     opponent_usable_land: int = 0
     # Imitation targets: BuildOrder types forced by a rule-based guard (settings.supplyGuard), as
@@ -324,11 +440,18 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
                               building_type=int(r.buildingType), value_global=value_global,
                               value_ctx=int(r.buildingType), action=int(r.action),
                               logp=float(r.log_prob), value=0.0, gf=int(r.gf)))
+    if sampling and task.get("opening_examples"):
+        teacher_steps.extend(opening_examples(steps))
     bootstrap_global = (np.asarray(rec.final_global, dtype=np.float32)
                         if rec.truncated and not rec.terminated else None)
 
     # Shaped rewards between consecutive decisions (the next state of the last step is the episode end).
     terminal_reward = 1.0 if rec.won else (-1.0 if rec.lost else 0.0)
+    conversion = task.get("conversion_reward", False)
+    if conversion:
+        # Domination can end the game before the loser is marked defeated.
+        terminal_reward = 1.0 if rec.won else (-1.0 if rec.terminated or rec.lost else 0.0)
+        bootstrap_global = None
     metrics = [np.asarray(r.metrics, dtype=np.float32) for r in rl_recs]
     final_metrics = np.asarray(rec.final_metrics, dtype=np.float32)
     timeout_land_scale = float(task.get("timeout_land_reward", 0.0))
@@ -357,6 +480,15 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
     supply_rewards = (supply_milestone_rewards(np.stack([*metrics, final_metrics]),
                                              np.array([s.gf for s in steps] + [int(rec.gf)]), supply_scale)
                       if steps and supply_scale else None)
+    if conversion and steps:
+        supply_rewards = conversion_rewards(
+            np.stack([*metrics, final_metrics]), np.stack([*opp_metrics, opp_final]),
+            np.array([s.gf for s in steps] + [int(rec.gf)]), rec, task["max_gf"])
+    sustained = None
+    if steps and task.get("sustained_supply_reward"):
+        sustained = sustained_supply_rewards(
+            np.stack([*metrics, final_metrics]), np.stack([*opp_metrics, opp_final]),
+            np.array([s.gf for s in steps] + [int(rec.gf)]), rec, task["max_gf"], task["sustained_supply_reward"])
     for i, s in enumerate(steps):
         last = i + 1 == len(steps)
         next_gf = int(rec.gf) if last else int(rl_recs[i + 1].gf)
@@ -367,6 +499,8 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         s.reward, prev_phi = shaped_reward(prev_phi, next_metrics, next_gf, terminal_reward if last else 0.0,
                                            norm_stats, weight_vec, s.discount, terminal_coef,
                                            relative_phi(next_metrics, next_opp))
+        if sustained is not None:
+            s.reward += float(sustained[i].sum())
         if supply_rewards is not None:
             s.reward += float(supply_rewards[i])
     final_phi = prev_phi if steps else phi_single(final_metrics, rec.gf, norm_stats, weight_vec)
@@ -400,6 +534,7 @@ def _collect_beowulf_episode_task(task: dict) -> EpisodeResult:
         supply_steps=supply_steps,
         bo_steps=int(sum(1 for s in steps if s.kind == 0)),
         attacks=int(num_attacks),
+        sustained_components=tuple(sustained.sum(axis=0)) if sustained is not None else (0.0,) * 6,
         supply_bonus=float(supply_rewards.sum()) if supply_rewards is not None else 0.0,
         noop_steps=int(type_counts[noop]),
         type_counts=type_counts,

@@ -9,6 +9,7 @@
 #include "buildings/nobMilitary.h"
 #include "helpers/containerUtils.h"
 #include "helpers/pointerContainerUtils.h"
+#include "notifications/RecruitmentNote.h"
 #include "random/Random.h"
 #include "world/GameWorld.h"
 #include "gameData/MilitaryConsts.h"
@@ -125,6 +126,7 @@ void nofPassiveSoldier::upgrade()
     // Inventur entsprechend erhöhen und verringern
     owner.increaseInventoryJob(job_, 1);
     owner.decreaseInventoryJob(Job(unsigned(job_) - 1), 1);
+    world->getNotifications().publish(PromotionNote{player});
     if(hasArmor_)
     {
         owner.increaseInventoryJob(jobEnumToAmoredSoldierEnum(job_), 1);

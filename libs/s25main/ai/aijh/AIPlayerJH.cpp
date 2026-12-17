@@ -1455,8 +1455,9 @@ void AIPlayerJH::milUpgradeOptim()
                 aii.SetCoinsAllowed(milBld->getPos(), true);
         } else if(milBld != upgradeBld) // not upgrade building
         {
-            if(!milBld->isGoldDisabled()) // deactivate gold for all other buildings
-                aii.SetCoinsAllowed(milBld->getPos(), false);
+            const bool allow = wantsAdditionalCoins(*milBld);
+            if(milBld->isGoldDisabled() == allow)
+                aii.SetCoinsAllowed(milBld->getPos(), allow);
             // For dedicated inland buildings send out troops until 1 private is left, then cancel road
             // Connect frontier buildings to road system.
             if(milBld->getFrontierDistance() != FrontierDistance::Far)
@@ -2079,15 +2080,16 @@ const nobMilitary* AIPlayerJH::updateUpgradeBuilding()
     return nullptr;
 }
 // set default start values for the ai for distribution & military settings
-void AIPlayerJH::initDistribution()
+void AIPlayerJH::initDistribution(unsigned tools, unsigned smelting, unsigned mint, unsigned goldFood,
+                                  unsigned graniteFood)
 {
     // set good distribution settings
     Distributions goodSettings;
-    goodSettings[0] = 10; // food granite
-    goodSettings[1] = 10; // food coal
-    goodSettings[2] = 10; // food iron
-    goodSettings[3] = 10; // food gold
-    goodSettings[4] = 2;  // food temple
+    goodSettings[0] = graniteFood; // food granite
+    goodSettings[1] = 10;          // food coal
+    goodSettings[2] = 10;          // food iron
+    goodSettings[3] = goldFood;    // food gold
+    goodSettings[4] = 2;           // food temple
 
     goodSettings[5] = 10; // grain mill
     goodSettings[6] = 10; // grain pigfarm
@@ -2095,12 +2097,12 @@ void AIPlayerJH::initDistribution()
     goodSettings[8] = 10; // grain brewery
     goodSettings[9] = 10; // grain charburner
 
-    goodSettings[10] = 10; // iron armory
-    goodSettings[11] = 10; // iron metalworks
+    goodSettings[10] = 10;    // iron armory
+    goodSettings[11] = tools; // iron metalworks
 
-    goodSettings[12] = 10; // coal armory
-    goodSettings[13] = 10; // coal ironsmelter
-    goodSettings[14] = 10; // coal mint
+    goodSettings[12] = 10;       // coal armory
+    goodSettings[13] = smelting; // coal ironsmelter
+    goodSettings[14] = mint;     // coal mint
 
     goodSettings[15] = 10; // wood sawmill
     goodSettings[16] = 10; // wood charburner

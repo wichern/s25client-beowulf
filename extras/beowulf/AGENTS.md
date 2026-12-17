@@ -1,5 +1,8 @@
 # beowulf — detailed notes (for agents / deep dives)
 
+See [the V30 handoff](HANDOFF_V30.md) for the current client policy,
+paired AIJH results, training commands and limitations of older experiments.
+
 Short human-facing overview: see `README.md`. This file holds the details: learning problems,
 dataset layout, all options, model formats, debugging, and open items.
 

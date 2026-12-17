@@ -359,6 +359,8 @@ void nobMilitary::handleEvent(const unsigned id)
                 for(auto& upgradedSoldier : soldiersToUpgrade)
                 {
                     upgradedSoldier->upgrade();
+                    world->getNotifications().publish(
+                      MilitaryDefenseNote{"coin_promotion", *this, upgradedSoldier.get()});
                     troops.insert(std::move(upgradedSoldier));
                 }
 
@@ -753,6 +755,7 @@ void nobMilitary::addWare(std::unique_ptr<Ware> ware)
     {
         // Ein Golstück mehr
         ++numCoins;
+        world->getNotifications().publish(MilitaryDefenseNote{"coin_delivery", *this});
         // aus der Bestellliste raushaun
         RTTR_Assert(helpers::contains(ordered_coins, ware.get()));
         ordered_coins.remove(ware.get());

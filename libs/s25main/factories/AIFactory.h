@@ -17,5 +17,13 @@ class AIFactory
 public:
     AIFactory() = delete;
 
-    static std::unique_ptr<AIPlayer> create(const AI::Info& aiInfo, unsigned playerId, const GameWorldBase& world);
+    // Training tools load their own campaign weights and need independent ablations.
+    enum class Profile
+    {
+        Game,
+        Training
+    };
+
+    static std::unique_ptr<AIPlayer> create(const AI::Info& aiInfo, unsigned playerId, const GameWorldBase& world,
+                                            Profile profile = Profile::Game);
 };

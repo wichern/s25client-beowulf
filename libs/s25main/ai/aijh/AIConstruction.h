@@ -58,7 +58,8 @@ public:
     bool minorRoadImprovements(const noRoadNode* start, const noRoadNode* target, std::vector<Direction>& route);
     /// Checks whether a flag is connected to the road system or not (connected = has path to HQ)
     bool isConnectedToRoadSystem(const noFlag* flag) const;
-    bool canConnectArmorySite(MapPoint site);
+    bool canConnectArmorySite(MapPoint site) { return canConnectSite(site, BuildingType::Armory); }
+    bool canConnectSite(MapPoint site, BuildingType type);
 
     helpers::OptionalEnum<BuildingType> getSmallestAllowedMilBuilding() const;
     helpers::OptionalEnum<BuildingType> getBiggestAllowedMilBuilding() const;

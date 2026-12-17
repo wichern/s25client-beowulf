@@ -17,14 +17,18 @@
 #include "RttrConfig.h"
 #include "Savegame.h"
 #include "ai/random.h"
+#include "buildings/nobUsual.h"
 #include "factories/AIFactory.h"
 #include "helpers/EnumRange.h"
 #include "network/PlayerGameCommands.h"
+#include "notifications/RecruitmentNote.h"
+#include "notifications/SupplyProducerNote.h"
 #include "random/Random.h"
 #include "world/GameWorld.h"
 #include "world/MapLoader.h"
 #include "gameTypes/MapInfo.h"
 #include "gameData/GameConsts.h"
+#include <string_view>
 
 #include <boost/filesystem.hpp>
 
@@ -112,7 +116,8 @@ struct GameEnvironmentImpl
                 ppoPlayer = ppo.get();
                 players.push_back(std::move(ppo));
             } else
-                players.push_back(AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world));
+                players.push_back(
+                  AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world, AIFactory::Profile::Training));
         }
 
         world.initAfterLoad();
@@ -356,17 +361,17 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
             beowulfAI = ai.get();
             players.push_back(std::move(ai));
         } else
-            players.push_back(AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world));
+            players.push_back(
+              AIFactory::create(world.getPlayer(playerId).aiInfo, playerId, world, AIFactory::Profile::Training));
     }
+    beowulfAI->setUnifiedConstruction(settings.unifiedConstruction);
     if(!beowulfAI->loadBuildOrderModel(buildOrderModel))
         throw std::runtime_error("Could not load the build order model " + buildOrderModel);
     if(!beowulfAI->loadBuildLocationModel(buildLocationModel))
         throw std::runtime_error("Could not load the build location model " + buildLocationModel);
     beowulfAI->setBuildOrderDecisionInterval(settings.decisionIntervalGf);
-    if(!beowulfAI->setUnifiedConstruction(settings.unifiedConstruction))
-        throw std::runtime_error("Unified construction requires a BuildOrder model with a wait action");
     beowulfAI->setSupplyGuardEnabled(settings.supplyGuard);
-    // Training uses a supply model only when given (not the bundled one Beowulf loads by default).
+    // Split training uses a supply model only when given.
     if(settings.supplyModel.empty())
         beowulfAI->unloadSupplyModel();
     else if(!beowulfAI->loadSupplyModel(settings.supplyModel))
@@ -385,6 +390,21 @@ EpisodeRecord GameEnvironment::runEpisode(const GameSettings& settings, const st
     };
 
     EpisodeRecord record;
+    const auto food = world.getNotifications().subscribe<SupplyProducerNote>([&](const SupplyProducerNote& note) {
+        const auto type = note.building.getBuildingType();
+        if((type == BuildingType::CoalMine || type == BuildingType::IronMine) && note.building.getPlayer() == me
+           && std::string_view(note.event) == "delivered"
+           && (note.ware == GoodType::Fish || note.ware == GoodType::Bread || note.ware == GoodType::Meat))
+            record.mineFoodFrames.push_back(em.getCurrentGF());
+    });
+    const auto recruits = world.getNotifications().subscribe<RecruitmentNote>([&](const RecruitmentNote& note) {
+        if(note.player == me)
+            record.recruitFrames.insert(record.recruitFrames.end(), note.count, em.getCurrentGF());
+    });
+    const auto promotions = world.getNotifications().subscribe<PromotionNote>([&](const PromotionNote& note) {
+        if(note.player == me)
+            record.promotionFrames.push_back(em.getCurrentGF());
+    });
     beowulf::EconomyMetricsTracker metricsTracker(static_cast<unsigned>(playerInfos.size()));
     if(sampling || settings.recordDecisions)
     {

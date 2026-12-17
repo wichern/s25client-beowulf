@@ -32,6 +32,7 @@ public:
     static constexpr unsigned DefaultExpiredTokenCooldownGf = 1000;
 
     bool load(const boost::filesystem::path& file) { return model_.load(file); }
+    void unload() { model_ = BuildOrderModel(); }
     bool isLoaded() const { return model_.isLoaded(); }
     bool hasNoOp() const { return model_.hasNoOp(); }
     FeatureVersion getFeatureVersion() const { return model_.getFeatureVersion(); }

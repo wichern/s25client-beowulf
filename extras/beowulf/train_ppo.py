@@ -167,6 +167,13 @@ def parse_args():
     ap.add_argument("--supply-milestone-reward", type=float, default=0.0, metavar="SCALE",
                     help="Beowulf unified construction: one-time bonuses for early supply production "
                          "(0 = off). See common/rollout.py for production thresholds and deadlines.")
+    ap.add_argument("--opening-examples", action="store_true",
+                    help="Add masked imitation targets for missing smelting capacity in early construction decisions.")
+    ap.add_argument("--conversion-reward", action="store_true",
+                    help="Reward early iron, processing and recruitment, then changes in territory share. "
+                         "Score terminal wins/losses and give timeouts zero terminal reward.")
+    ap.add_argument("--sustained-supply-reward", type=float, default=0.0, metavar="SCALE",
+                    help="Reward sustained production, early chains, recruitment, promotions and military lead.")
     ap.add_argument("--timeout-land-reward", type=float, default=0.0, metavar="SCALE",
                     help="actor=beowulf: a game that hits --max-gf ends with the terminal reward "
                          "tanh(SCALE * log(own land / opponent land)) (times --terminal-coef) instead of a value "
@@ -331,6 +338,9 @@ def make_task(args, policy_states, norm_stats, weight_vec, seed, episode_index, 
         "relative_military_coef": args.relative_military_coef * args.shaping_scale,
         "relative_land_coef": args.relative_land_coef * args.shaping_scale,
         "timeout_land_reward": args.timeout_land_reward,
+        "opening_examples": args.opening_examples,
+        "conversion_reward": args.conversion_reward,
+        "sustained_supply_reward": args.sustained_supply_reward,
         "supply_milestone_reward": args.supply_milestone_reward,
         "timeout_land_metric": args.timeout_land_metric,
         "decision_interval_gf": args.decision_interval,
@@ -486,6 +496,15 @@ def _eval_row(args, eval_csv_path, iteration, label, mode, map_name, episodes, s
 
 def main():
     args = parse_args()
+    if args.opening_examples and (not args.conversion_reward or not np.isfinite(args.bc_coef) or args.bc_coef <= 0):
+        raise SystemExit("--opening-examples requires --conversion-reward and a positive --bc-coef")
+    if args.conversion_reward and (not args.unified_construction or args.max_gf <= 0 or args.timeout_land_reward
+                                   or args.supply_milestone_reward or args.sustained_supply_reward):
+        raise SystemExit("--conversion-reward requires unified construction, a finite horizon and no other supply "
+                         "or timeout reward")
+    if (not np.isfinite(args.sustained_supply_reward) or args.sustained_supply_reward < 0
+            or (args.sustained_supply_reward and not args.unified_construction)):
+        raise SystemExit("--sustained-supply-reward requires a finite nonnegative scale and unified construction")
     if (not np.isfinite(args.supply_milestone_reward) or args.supply_milestone_reward < 0
             or (args.supply_milestone_reward and not args.unified_construction)):
         raise SystemExit("--supply-milestone-reward requires a finite nonnegative scale and unified construction")
@@ -702,8 +721,10 @@ def main():
             anneal = args.teacher_anneal_iters or args.iterations
             frac = min(1.0, (iteration - 1) / max(1, anneal - 1))
             guard_prob = args.teacher_guard_prob[0] + frac * (args.teacher_guard_prob[1] - args.teacher_guard_prob[0])
+            # Continue the map rotation across batches, keeping each pair on the same map.
+            map_offset = (iteration - 1) * (args.episodes_per_iter // 2 * 2)
             tasks = [make_task(args, policy_states, norm_stats, weight_vec,
-                              args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, ep),
+                              args.seed * 1_000_000 + iteration * 1000 + ep, ep, train_map(args, map_offset + ep),
                               supply_guard=bool(guard_rng.random() < guard_prob),
                               policy_mode="runtime" if args.attack_only else "sample",
                               attack_sample=args.attack_only)
@@ -730,6 +751,11 @@ def main():
             losses = sum(1 for e in episodes if e.terminated and not e.won)
             truncations = sum(1 for e in episodes if e.truncated and not e.terminated)
             mean_return = float(np.mean([e.total_shaped_return for e in episodes]))
+            if args.sustained_supply_reward:
+                means = np.mean([e.sustained_components for e in episodes], axis=0)
+                print("  sustained food/output/recruits/promotions/chains/lead:", means.round(5), flush=True)
+            if args.conversion_reward:
+                print(f"  mean conversion reward {np.mean([e.supply_bonus for e in episodes]):.4f}", flush=True)
             if args.supply_milestone_reward:
                 print(f"  supply milestones: mean bonus {np.mean([e.supply_bonus for e in episodes]):.4f}", flush=True)
             mean_final_phi = float(np.mean([e.final_phi for e in episodes]))

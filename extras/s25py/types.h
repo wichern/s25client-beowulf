@@ -90,7 +90,8 @@ struct StepResult
 /// GameEnvironment::runEpisode.
 struct RecordedStep
 {
-    int kind = 0; ///< 0 = BuildOrder, 1 = BuildLocation, 2 = Supply (BuildOrder layout), 3 = Attack (candidates = wait + targets)
+    int kind = 0; ///< 0 = BuildOrder, 1 = BuildLocation, 2 = Supply (BuildOrder layout), 3 = Attack (candidates = wait
+                  ///< + targets)
     unsigned gf = 0;
     std::vector<float> global;     ///< policy input: BuildOrder (196) or BuildLocation (84) global features
     std::vector<float> candidates; ///< BuildLocation: flat [numCandidates * candidateFeatureDim]
@@ -116,11 +117,12 @@ struct EpisodeRecord
     bool won = false;  ///< terminated and leading (same rule as StepResult::won)
     bool lost = false; ///< the player was defeated
     unsigned gf = 0;   ///< final GF
+    std::vector<unsigned> mineFoodFrames, recruitFrames, promotionFrames;
     std::vector<float> finalMetrics;
     std::vector<float> finalGlobal; ///< BuildOrder global at the end (value bootstrap)
     std::vector<float> opponentMetrics;
-    unsigned usableLand = 0;         ///< owned land without water/impassable terrain at the end
-    unsigned opponentUsableLand = 0; ///< same for the (first) opponent
+    unsigned usableLand = 0;           ///< owned land without water/impassable terrain at the end
+    unsigned opponentUsableLand = 0;   ///< same for the (first) opponent
     unsigned buildingSitesOrdered = 0; ///< build tokens spent
     unsigned buildingSitesRefunded = 0;
 };
